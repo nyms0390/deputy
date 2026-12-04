@@ -35,6 +35,7 @@ from computer_use.adapters import (
 from computer_use.computers import Computer
 from computer_use.config import APPROVALS, FOLLOW, RunChoices, Settings
 from computer_use.desktop.control import ApprovalFile, ControlSyncError, DesktopBusy, RunLock
+from computer_use.desktop.keepawake import KeepAwake
 from computer_use.desktop.routes import desktop_routes
 from computer_use.desktop.webrtc import ScreenShare
 from computer_use.agent.history import can_continue
@@ -107,6 +108,8 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
     )
     runner = Runner(store, start_turn, Titles(settings))
     run_lock = RunLock(settings.run_lock_path)
+    keep_awake = (KeepAwake(computer, control, settings.keep_awake_seconds, lambda: run_lock.holder() is not None)
+                  if settings.keep_awake_seconds else None)
     asked = ApprovalFile(settings.approval_path)
     share = ScreenShare(computer, control)
     ice_servers = []
@@ -631,6 +634,9 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
             if code_runner is not None:
                 cleanup.push_async_callback(code_runner.close)
             cleanup.push_async_callback(runner.close)
+            if keep_awake is not None:
+                keep_awake.start()
+                cleanup.push_async_callback(keep_awake.close)
             yield
 
     async def http_error(request: Request, error: HTTPException) -> JSONResponse:
