@@ -33,10 +33,11 @@ SCROLL_BUTTONS = {"up": 4, "down": 5, "left": 6, "right": 7}
 KEYSYMS = {
     "win": "super",
     "enter": "Return",
-    # Keysyms without text on these keys (rdp-entrypoint.sh): FreeRDP would send Escape, Tab and Delete as characters.
+    # Keysyms without text on these keys (rdp-entrypoint.sh): FreeRDP would send Escape, Tab, Backspace and Delete as
+    # characters.
     "esc": "Cancel",
     "tab": "ISO_Left_Tab",
-    "backspace": "BackSpace",
+    "backspace": "Execute",
     "delete": "Select",
     "insert": "Insert",
     "up": "Up",

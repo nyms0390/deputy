@@ -15,13 +15,14 @@ rm -f "/tmp/.X${DISPLAY#:}-lock" "/tmp/.X11-unix/X${DISPLAY#:}"
 Xvfb "$DISPLAY" -screen 0 "${width}x${height}x24" -nolisten tcp -noreset &
 until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep 0.2; done
 # FreeRDP's Unicode input (unicode:on below, which its text pipe needs) sends a key whose keysym has text as that
-# text: Tab, Escape and Delete would reach Windows as characters that move no focus, close nothing and delete nothing.
+# text: Tab, Escape, Backspace and Delete would reach Windows as characters (U+0009, U+001B, U+0008, U+007F) that move
+# no focus, close nothing and delete nothing.
 # Their keys get keysyms without text, so their scancodes go through; computers/rdp.py names them so (KEYSYMS).
 python -c '
 from Xlib import XK, display
 XK.load_keysym_group("xkb")
 d = display.Display()
-for code, name in ((23, "ISO_Left_Tab"), (9, "Cancel"), (119, "Select")):
+for code, name in ((23, "ISO_Left_Tab"), (9, "Cancel"), (22, "Execute"), (119, "Select")):
     d.change_keyboard_mapping(code, [[XK.string_to_keysym(name)] * 2])
 d.sync()
 '

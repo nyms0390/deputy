@@ -1,5 +1,6 @@
 import asyncio
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ from Xlib import XK, X
 
 import computer_use.computers.rdp
 from computer_use.computers import ComputerError
-from computer_use.computers.rdp import RdpComputer, ScreenChanges, full_keysym, xdotool_combo
+from computer_use.computers.rdp import RdpComputer, ScreenChanges, full_keysym, keysym, xdotool_combo
 from computer_use.desktop.keys import parse_combos
 
 
@@ -40,17 +41,26 @@ def sent(rdp: RecordingRdp) -> list[tuple]:
 
 
 def test_keys_map_to_xdotool_keysyms():
-    combos = parse_combos("ctrl+S win Enter alt+F4 pagedown ctrl+/ BackSpace")
+    combos = parse_combos("ctrl+S win Enter alt+F4 pagedown ctrl+/")
     assert [xdotool_combo(combo) for combo in combos] == [
-        "ctrl+s", "super", "Return", "alt+F4", "Next", "ctrl+slash", "BackSpace",
+        "ctrl+s", "super", "Return", "alt+F4", "Next", "ctrl+slash",
     ]
 
 
-def test_tab_escape_and_delete_go_by_keysyms_without_text():
+def test_tab_escape_backspace_and_delete_go_by_keysyms_without_text():
     # FreeRDP sends a key whose keysym has text as that text; rdp-entrypoint.sh puts these keysyms on their keys.
-    combos = parse_combos("Tab shift+Tab Escape Delete")
-    assert [xdotool_combo(combo) for combo in combos] == ["ISO_Left_Tab", "shift+ISO_Left_Tab", "Cancel", "Select"]
-    assert all(XK.string_to_keysym(full_keysym(key)) for key in ["tab", "esc", "delete"])
+    combos = parse_combos("Tab shift+Tab Escape BackSpace ctrl+Backspace Delete")
+    assert [xdotool_combo(combo) for combo in combos] == [
+        "ISO_Left_Tab", "shift+ISO_Left_Tab", "Cancel", "Execute", "ctrl+Execute", "Select",
+    ]
+    assert all(XK.string_to_keysym(full_keysym(key)) for key in ["tab", "esc", "backspace", "delete"])
+
+
+def test_entrypoint_puts_the_textless_keysyms_on_their_keys():
+    # The keymap rdp-entrypoint.sh sets and the keysyms the tools send must agree, or the key finds no keycode.
+    script = (Path(__file__).parents[2] / "rdp-entrypoint.sh").read_text()
+    for key in ["tab", "esc", "backspace", "delete"]:
+        assert f'"{keysym(key)}")' in script
 
 
 def test_keys_map_to_full_keysyms_for_xtest():
