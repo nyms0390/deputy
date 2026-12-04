@@ -46,6 +46,8 @@ export type Status = {
   code_runner: { connected: boolean; detail: string } | null
   /** Commands on the Windows machine itself; null when no host is set. */
   windows_tools: { connected: boolean; detail: string } | null
+  /** The OCR service the agents' ocr tool reads through; null when none is set. */
+  ocr: { connected: boolean; detail: string } | null
   ice_servers: RTCIceServer[] // for the live view; a TURN server when the runtime runs in Docker
 }
 

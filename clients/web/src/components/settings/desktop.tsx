@@ -1,7 +1,7 @@
 import { useId } from "react"
 import { cn } from "cn"
 
-import { MonitorIcon, TerminalIcon } from "@/components/icons"
+import { DocumentIcon, MonitorIcon, TerminalIcon } from "@/components/icons"
 import {
   Tooltip,
   TooltipContent,
@@ -15,7 +15,7 @@ import { connectionOf } from "@/lib/format"
 import { useT } from "@/lib/i18n"
 import { Card, Section } from "@/components/settings/layout"
 
-/** Show desktop, Windows-command and code-runner connection status, with copyable failure details; and whether the
+/** Show desktop, Windows-command, code-runner and OCR-service connection status, with copyable failure details; and whether the
  * agent may run commands on Windows (kept in this browser and sent with each message, lib/choices.ts). */
 export function Desktop({
   status,
@@ -29,6 +29,7 @@ export function Desktop({
   const { commands: allowed } = useChoices()
   const desktop = connectionOf(status, offline)
   const runner = status?.code_runner && !offline ? status.code_runner : null
+  const ocr = status?.ocr && !offline ? status.ocr : null
   const commands =
     status?.windows_tools && !offline ? status.windows_tools : null
   const state = (connected: boolean) =>
@@ -82,6 +83,13 @@ export function Desktop({
             icon={TerminalIcon}
             name={t.settings.codeRunner}
             state={{ ...runner, label: state(runner.connected) }}
+          />
+        )}
+        {ocr && (
+          <Connection
+            icon={DocumentIcon}
+            name={t.settings.ocrService}
+            state={{ ...ocr, label: state(ocr.connected) }}
           />
         )}
       </Card>

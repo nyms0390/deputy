@@ -459,6 +459,7 @@ export const en: Messages = {
     foreground: "Foreground",
     windowsDesktop: "Windows desktop",
     codeRunner: "Code runner",
+    ocrService: "OCR service",
     windowsCommands: "Windows commands",
     runCommands: {
       label: "Let the agent run commands",

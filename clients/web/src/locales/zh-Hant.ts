@@ -485,6 +485,7 @@ export const zhHant = {
     foreground: "前景",
     windowsDesktop: "Windows 桌面",
     codeRunner: "程式執行環境",
+    ocrService: "OCR 服務",
     windowsCommands: "Windows 指令",
     runCommands: {
       label: "讓 agent 執行指令",
