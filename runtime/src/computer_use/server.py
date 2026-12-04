@@ -100,9 +100,10 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
     computer = computer if computer is not None else build_computer(settings)
     code_runner = build_code_runner(settings)
     windows = build_windows_tools(settings, control)
+    ocr = build_text_reader(settings)
     start_turn = partial(
         run_turn, settings, computer=computer, control=control, code_runner=code_runner, memory=memory,
-        judge=build_screen_judge(settings), windows=windows, ocr=build_text_reader(settings),
+        judge=build_screen_judge(settings), windows=windows, ocr=ocr,
     )
     runner = Runner(store, start_turn, Titles(settings))
     run_lock = RunLock(settings.run_lock_path)
@@ -269,6 +270,7 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
             "computer": {"connected": connected, "detail": detail},
             "code_runner": asdict(await code_runner.status()) if code_runner else None,
             "windows_tools": asdict(await windows.status()) if windows else None,  # None when no host is set
+            "ocr": asdict(await ocr.status()) if ocr else None,  # None when no OCR service is set
             "ice_servers": ice_servers,
         })
 

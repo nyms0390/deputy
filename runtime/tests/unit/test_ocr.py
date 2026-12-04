@@ -10,7 +10,10 @@ from PIL import Image
 
 from computer_use.adapters import build_text_reader
 from computer_use.desktop.ocr import Block, Line, OcrError
-from computer_use.desktop.paddleocr import CALLER, LAYOUT_PATH, TEXT_PATH, PaddleOcrReader
+from computer_use.computers import Status
+from computer_use.desktop import paddleocr
+from computer_use.desktop.paddleocr import CALLER, LAYOUT_PATH, PROBE_PATH, TEXT_PATH, PaddleOcrReader
+from computer_use import server
 from computer_use.agent import coding_agent
 from computer_use.tools.ocr import MAX_PAGES, file_ocr_tools, ocr_tools
 
@@ -77,12 +80,45 @@ async def test_an_unreachable_service_is_an_ocr_error():
         await reader.blocks(b"png")
 
 
+@pytest.mark.parametrize("status, body, connected, says", [
+    (200, {"status": "ok", "loaded": True, "error": None}, True, "OCR service: connected"),
+    (200, {"status": "ok", "loaded": False, "error": "PP-OCRv6 failed"}, False, "not every model has loaded (PP-OCRv6 failed)"),
+    (500, {"detail": "boom"}, False, "not reachable at http://ocr.test/ (HTTPStatusError"),
+    (200, ["not", "an", "object"], False, "answered its probe with something unexpected"),
+])
+async def test_status_asks_the_servers_probe(status, body, connected, says):
+    seen: list[httpx.Request] = []
+    found = await reader_answering(status, body, seen).status()
+    assert found.connected is connected and says in found.detail and seen[0].url.path == PROBE_PATH
+
+
+async def test_an_unreachable_service_says_where_it_was_looked_for_and_is_asked_again_only_later(monkeypatch):
+    asked = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        raise httpx.ConnectError("All connection attempts failed", request=request)
+
+    clock = [100.0]
+    monkeypatch.setattr(paddleocr.time, "monotonic", lambda: clock[0])
+    reader = PaddleOcrReader("http://ocr.test:8080", transport=httpx.MockTransport(refuse))
+    found = await reader.status()
+    assert found == Status(False, "OCR service: not reachable at http://ocr.test:8080 (ConnectError: All connection attempts failed)")
+    assert await reader.status() == found and len(asked) == 1
+    clock[0] += paddleocr.STATUS_SECONDS
+    await reader.status()
+    assert len(asked) == 2
+
+
 class FakeReader:
     """Answers with fixed results and keeps the images it was given."""
 
     def __init__(self, lines=(), blocks=(), fail: str | None = None):
         self.given: list[Image.Image] = []
         self._lines, self._blocks, self.fail = list(lines), list(blocks), fail
+
+    async def status(self) -> Status:
+        return Status(self.fail is None, self.fail or "OCR service: connected")
 
     async def lines(self, png: bytes) -> list[Line]:
         return self._answer(png, self._lines)
@@ -266,3 +302,18 @@ async def test_a_coding_task_has_the_ocr_tools_only_with_a_reader(settings, comp
 
     assert {"bash", "ocr"} <= await offered(ocr=FakeReader())
     assert "ocr" not in await offered()
+
+
+async def test_the_status_says_whether_the_ocr_service_answers_only_when_one_is_set(settings, computer, monkeypatch):
+    async def status_with(reader) -> dict | None:
+        monkeypatch.setattr(server, "build_text_reader", lambda _: reader)
+        app = server.create_app(settings, max_steps=10, computer=computer)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+        ) as api:
+            return (await api.get("/api/status")).json()["ocr"]
+
+    assert await status_with(None) is None
+    assert await status_with(FakeReader()) == {"connected": True, "detail": "OCR service: connected"}
+    refused = "OCR service: not reachable at http://ocr.test (ConnectError: refused)"
+    assert await status_with(FakeReader(fail=refused)) == {"connected": False, "detail": refused}

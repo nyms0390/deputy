@@ -4,9 +4,11 @@ Each endpoint takes one image as a multipart upload and answers with a list of p
 lines in `rec_texts`, `rec_scores` and `rec_boxes`, layout blocks in `parsing_res_list`."""
 
 import math
+import time
 
 import httpx
 
+from computer_use.computers import Status
 from computer_use.desktop.ocr import Block, Box, Line, OcrError
 
 TEXT_PATH = "/infer/v6/raw"
@@ -15,6 +17,11 @@ LAYOUT_PATH = "/infer/vl/raw"
 TIMEOUT_SECONDS = 120
 # The server's request log tells callers apart by this header.
 CALLER = "computer-use"
+# The server's own check, which answers while a model is busy: whether it is up and every model has loaded.
+PROBE_PATH = "/probe"
+PROBE_SECONDS = 3
+# How long a status read stands, so the settings page, which asks every second or two, does not ask the server as often.
+STATUS_SECONDS = 30.0
 
 
 class PaddleOcrReader:
@@ -22,6 +29,30 @@ class PaddleOcrReader:
         self._http = httpx.AsyncClient(
             base_url=url.rstrip("/"), headers={"X-Caller": CALLER}, timeout=TIMEOUT_SECONDS, transport=transport,
         )
+        self.url = url
+        self._status: tuple[float, Status] | None = None
+
+    async def status(self) -> Status:
+        if self._status is not None and time.monotonic() - self._status[0] < STATUS_SECONDS:
+            return self._status[1]
+        try:
+            response = await self._http.get(PROBE_PATH, timeout=PROBE_SECONDS)
+            response.raise_for_status()
+            probe = response.json()
+            if not isinstance(probe, dict):
+                raise ValueError("not a JSON object")
+            if probe.get("loaded") is False:
+                why = probe.get("error")
+                status = Status(False, f"OCR service: at {self.url}, but not every model has loaded"
+                                       + (f" ({why})" if isinstance(why, str) and why else ""))
+            else:
+                status = Status(True, "OCR service: connected")
+        except httpx.HTTPError as error:
+            status = Status(False, f"OCR service: not reachable at {self.url} ({type(error).__name__}: {error})")
+        except ValueError as error:
+            status = Status(False, f"OCR service: {self.url} answered its probe with something unexpected ({error})")
+        self._status = (time.monotonic(), status)
+        return status
 
     async def lines(self, png: bytes) -> list[Line]:
         lines = []

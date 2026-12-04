@@ -6,6 +6,8 @@ reader, the ocr tools are not offered. Boxes are pixels of the image the reader 
 from dataclasses import dataclass
 from typing import Protocol
 
+from computer_use.computers import Status
+
 Box = tuple[int, int, int, int]  # x0, y0, x1, y1
 
 
@@ -32,5 +34,6 @@ class OcrError(RuntimeError):
 
 
 class TextReader(Protocol):
+    async def status(self) -> Status: ...  # whether the service answers and has its models loaded, for the settings page
     async def lines(self, png: bytes) -> list[Line]: ...  # exact text, line by line
     async def blocks(self, png: bytes) -> list[Block]: ...  # layout: tables, reading order, structure
