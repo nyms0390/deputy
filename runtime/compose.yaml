@@ -29,6 +29,7 @@ services:
       - CU_COMPUTER_EFFORT
       - CU_TITLE_MODEL
       - CU_OCR_URL
+      - CU_KEEP_AWAKE_SECONDS
       - OPENAI_API_KEY
       - ANTHROPIC_API_KEY
       - LANGSMITH_TRACING

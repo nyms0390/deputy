@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # (coding agent), e.g. "http://ocr-host:8080"; not offered when unset.
     ocr_url: str | None = None
 
+    # Every this many seconds while the desktop is idle and the agent's, nudge the pointer so Windows does not lock the
+    # session (desktop.keepawake); 0 turns it off. Shorter than the machine's lock timeout, e.g. 240 for 5 minutes.
+    keep_awake_seconds: float = Field(default=0, ge=0)
+
     web_url: str = "http://localhost:5173"
     # A TURN server the browser relays the live view through when it cannot reach the runtime's own addresses,
     # as from the Mac into a Docker container, e.g. "turn:localhost:3478?transport=tcp".
