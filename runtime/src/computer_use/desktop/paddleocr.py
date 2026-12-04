@@ -3,8 +3,10 @@
 Each endpoint takes one image as a multipart upload and answers with a list of pages, each `{"res": {...}}`: text
 lines in `rec_texts`, `rec_scores` and `rec_boxes`, layout blocks in `parsing_res_list`."""
 
+import logging
 import math
 import time
+from collections.abc import Callable
 
 import httpx
 
@@ -22,6 +24,8 @@ PROBE_PATH = "/probe"
 PROBE_SECONDS = 3
 # How long a status read stands, so the settings page, which asks every second or two, does not ask the server as often.
 STATUS_SECONDS = 30.0
+
+logger = logging.getLogger(__name__)
 
 
 class PaddleOcrReader:
@@ -51,41 +55,31 @@ class PaddleOcrReader:
             status = Status(False, f"OCR service: not reachable at {self.url} ({type(error).__name__}: {error})")
         except ValueError as error:
             status = Status(False, f"OCR service: {self.url} answered its probe with something unexpected ({error})")
+        if self._status is None or self._status[1].connected != status.connected:  # each change, not each check
+            (logger.info if status.connected else logger.warning)("%s", status.detail)
         self._status = (time.monotonic(), status)
         return status
 
     async def lines(self, png: bytes) -> list[Line]:
-        lines = []
-        for res in await self._pages(TEXT_PATH, png):
-            texts, scores, boxes = res.get("rec_texts"), res.get("rec_scores"), res.get("rec_boxes")
-            if not (isinstance(texts, list) and isinstance(scores, list) and isinstance(boxes, list)
-                    and len(texts) == len(scores) == len(boxes)):
-                raise OcrError("the OCR service answered without aligned text lines, scores and boxes")
-            for text, score, box in zip(texts, scores, boxes):
-                lines.append(Line(_text(text), _box(box), _score(score)))
-        return lines
+        return await self._read(TEXT_PATH, png, _lines)
 
     async def blocks(self, png: bytes) -> list[Block]:
-        blocks = []
-        for res in await self._pages(LAYOUT_PATH, png):
-            parsed = res.get("parsing_res_list")
-            if not isinstance(parsed, list):
-                raise OcrError("the OCR service answered without layout blocks")
-            for block in parsed:
-                if not isinstance(block, dict):
-                    raise OcrError("the OCR service answered with a malformed layout block")
-                box = block.get("block_bbox")
-                blocks.append(Block(
-                    _text(block.get("block_label")), _text(block.get("block_content")),
-                    None if box is None else _box(box),
-                ))
-        return blocks
+        return await self._read(LAYOUT_PATH, png, _blocks)
+
+    async def _read[T](self, path: str, png: bytes, parse: Callable[[list[dict]], list[T]]) -> list[T]:
+        """The image read at `path`; a failure is also logged, with the cause the model is not told."""
+        try:
+            return parse(await self._pages(path, png))
+        except OcrError as error:
+            cause = f" ({type(error.__cause__).__name__}: {error.__cause__})" if error.__cause__ else ""
+            logger.warning("OCR request to %s%s failed: %s%s", self.url.rstrip("/"), path, error, cause)
+            raise
 
     async def _pages(self, path: str, png: bytes) -> list[dict]:
         try:
             response = await self._http.post(path, files={"file": ("screen.png", png, "image/png")})
         except httpx.HTTPError as error:
-            raise OcrError(f"the OCR service could not be reached ({type(error).__name__})") from None
+            raise OcrError(f"the OCR service could not be reached ({type(error).__name__})") from error
         if response.status_code in (429, 503):
             raise OcrError(f"the OCR service is busy or its model is not loaded (HTTP {response.status_code})")
         if response.status_code != 200:
@@ -98,6 +92,35 @@ class PaddleOcrReader:
                                                   for page in pages):
             raise OcrError("the OCR service answered without a list of page results")
         return [page["res"] for page in pages]
+
+
+def _lines(pages: list[dict]) -> list[Line]:
+    lines = []
+    for res in pages:
+        texts, scores, boxes = res.get("rec_texts"), res.get("rec_scores"), res.get("rec_boxes")
+        if not (isinstance(texts, list) and isinstance(scores, list) and isinstance(boxes, list)
+                and len(texts) == len(scores) == len(boxes)):
+            raise OcrError("the OCR service answered without aligned text lines, scores and boxes")
+        for text, score, box in zip(texts, scores, boxes):
+            lines.append(Line(_text(text), _box(box), _score(score)))
+    return lines
+
+
+def _blocks(pages: list[dict]) -> list[Block]:
+    blocks = []
+    for res in pages:
+        parsed = res.get("parsing_res_list")
+        if not isinstance(parsed, list):
+            raise OcrError("the OCR service answered without layout blocks")
+        for block in parsed:
+            if not isinstance(block, dict):
+                raise OcrError("the OCR service answered with a malformed layout block")
+            box = block.get("block_bbox")
+            blocks.append(Block(
+                _text(block.get("block_label")), _text(block.get("block_content")),
+                None if box is None else _box(box),
+            ))
+    return blocks
 
 
 def _text(value) -> str:

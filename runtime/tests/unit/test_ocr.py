@@ -110,6 +110,43 @@ async def test_an_unreachable_service_says_where_it_was_looked_for_and_is_asked_
     assert len(asked) == 2
 
 
+async def test_a_failed_request_is_logged_with_the_address_and_cause_the_model_is_not_told(caplog):
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("All connection attempts failed", request=request)
+
+    reader = PaddleOcrReader("http://ocr.test:8080/", transport=httpx.MockTransport(refuse))
+    with pytest.raises(OcrError) as failed:
+        await reader.lines(b"png")
+    assert str(failed.value) == "the OCR service could not be reached (ConnectError)"
+    assert caplog.messages == [
+        f"OCR request to http://ocr.test:8080{TEXT_PATH} failed: the OCR service could not be reached (ConnectError) "
+        "(ConnectError: All connection attempts failed)"
+    ]
+    caplog.clear()
+    with pytest.raises(OcrError):
+        await reader_answering(200, [{"res": {}}]).blocks(b"png")
+    assert caplog.messages == [f"OCR request to http://ocr.test{LAYOUT_PATH} failed: the OCR service answered without layout blocks"]
+
+
+async def test_the_status_is_logged_when_it_changes_not_at_each_check(monkeypatch, caplog):
+    up = [False]
+
+    def probe(request: httpx.Request) -> httpx.Response:
+        if not up[0]:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"loaded": True})
+
+    clock = [0.0]
+    monkeypatch.setattr(paddleocr.time, "monotonic", lambda: clock[0])
+    reader = PaddleOcrReader("http://ocr.test", transport=httpx.MockTransport(probe))
+    caplog.set_level("INFO", logger=paddleocr.__name__)
+    for state in (False, False, True):
+        up[0] = state
+        clock[0] += paddleocr.STATUS_SECONDS
+        await reader.status()
+    assert caplog.messages == ["OCR service: not reachable at http://ocr.test (ConnectError: refused)", "OCR service: connected"]
+
+
 class FakeReader:
     """Answers with fixed results and keeps the images it was given."""
 
