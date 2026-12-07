@@ -352,16 +352,13 @@ export default function App() {
   const edits = useRef<ConversationEdits>(null)
   const projectName = (id: string) =>
     projects?.find((each) => each.id === id)?.name
-  // Of the computer shown, once the runtime has said which are connected.
-  const connection = status || offline ? connectionOf(shown, offline) : null
-
   // A computer's tab lights up in the takeover color while the user has it, which they are to hand back. The agent
   // having it is the usual state, so it is the plain icon; and nobody has a computer that can't be reached. With none
   // connected, one tab stands for the computer.
   const computers: ComputerTabInfo[] =
     status && status.desktops.length && !offline
       ? status.desktops.map((each) => {
-          const reached = connectionOf(each, offline)
+          const reached = connectionOf(each)
           return {
             id: each.id,
             name: each.name,
@@ -369,7 +366,17 @@ export default function App() {
             yours: reached.connected && each.control.owner === "user",
           }
         })
-      : [{ id: null, name: say.tabs.computer, connection, yours: false }]
+      : [
+          {
+            id: null,
+            name: say.tabs.computer,
+            // A red dot while the service can't be reached; none while no computer is connected, or before it answers.
+            connection: offline
+              ? { connected: false, label: say.connection.offline }
+              : null,
+            yours: false,
+          },
+        ]
   // Other conversations go on while one uses a computer; only a service that can't be reached stops a message.
   const blocked = offline ? say.home.blockedOffline : null
   // Said once it happens, not only when a message is turned away, and kept up until the runtime answers again. Nothing

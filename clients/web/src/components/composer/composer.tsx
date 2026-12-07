@@ -28,13 +28,14 @@ import {
   ArrowUpIcon,
   PaperclipIcon,
   PlusIcon,
+  SpinnerIcon,
   StopIcon,
 } from "@/components/icons"
 import { preloadMarkdown } from "@/components/markdown/markdown"
 import { showError } from "@/components/notice"
 import { ScreenshotViewer } from "@/components/screenshot-viewer"
 import { useAttachments, useFileDrop } from "@/hooks/use-attachments"
-import { setDraft, useDraft } from "@/hooks/use-drafts"
+import { editDraft, setDraft, useDraft } from "@/hooks/use-drafts"
 import { NUDGE_MS } from "@/hooks/use-flash"
 import { type Approval, type Decision, type Pending } from "@/lib/api"
 import { type Attachment } from "@/lib/attachments"
@@ -104,6 +105,9 @@ function fits(words: string, query: string) {
 // The list's row for adding files; a computer's row is keyed by its id.
 const FILES = "files"
 
+// How long a message may be on its way before the send button turns: a wait shorter than this reads as instant.
+const SLOW_SEND_MS = 150
+
 // The text box's height with one line in it, and with a second line begun.
 const ONE_LINE = 40
 const SECOND_LINE = ONE_LINE + 12
@@ -169,6 +173,17 @@ export function Composer({
     setDraft(draftKey, text)
   }
   const [sending, setSending] = useState(false)
+  // The send button turns once a message has been on its way a moment, as to a runtime on another machine; sooner, it
+  // would flash on every send.
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!sending) return
+    const timer = window.setTimeout(() => setSlow(true), SLOW_SEND_MS)
+    return () => {
+      window.clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [sending])
   const attachments = useAttachments(draftKey)
   const canSend =
     goal.trim() !== "" && !blocked && !sending && attachments.ready
@@ -479,8 +494,12 @@ export function Composer({
     if (!canSend) return
     setSending(true)
     const sent = attachments.list
+    // What was sent leaves the draft; what was written after it while it went stays. A draft changed before that point
+    // is left as it is.
     const clear = () => {
-      setDraft(draftKey, "", goal)
+      editDraft(draftKey, (now) =>
+        now.startsWith(goal) ? now.slice(goal.length).trimStart() : now
+      )
       attachments.clear(sent)
     }
     if (approval && onAnswer) {
@@ -834,10 +853,20 @@ export function Composer({
                     type="submit"
                     size="icon-sm"
                     className={CORNER_BUTTON}
-                    aria-label={running ? t.composer.send : t.composer.start}
+                    aria-label={
+                      slow
+                        ? t.composer.sending
+                        : running
+                          ? t.composer.send
+                          : t.composer.start
+                    }
                     disabled={!canSend}
                   >
-                    <ArrowUpIcon className="size-6" />
+                    {slow ? (
+                      <SpinnerIcon className="size-5" />
+                    ) : (
+                      <ArrowUpIcon className="size-6" />
+                    )}
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>

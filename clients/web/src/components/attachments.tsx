@@ -119,7 +119,7 @@ export function AttachmentTiles({
         )
           gone(leaving)
       }}
-      className="flex attach-row [scrollbar-width:none] gap-2 overflow-x-auto rounded-t-[calc(2rem-1px)] pt-2 pr-4 pl-2"
+      className="flex attach-row [scrollbar-width:none] gap-2 overflow-x-auto rounded-t-[calc(var(--radius-4xl)-1px)] pt-2 pr-4 pl-2"
     >
       {list.map((each) => {
         const image = each.kind === "image"

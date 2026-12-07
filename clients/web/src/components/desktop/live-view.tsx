@@ -18,6 +18,7 @@ import {
   CursorEnterIcon,
   HandIcon,
   KeyboardIcon,
+  MonitorIcon,
   OfflineIcon,
   PointingHandIcon,
   SpinnerIcon,
@@ -55,6 +56,7 @@ import { useT } from "@/lib/i18n"
 import { reducedMotion } from "@/lib/motion"
 import { themeStyle, useAppearance } from "@/lib/appearance"
 import { mergeSession } from "@/lib/logs"
+import { openSettings } from "@/lib/settings"
 import { runningTask, stepUnderWay, type Task } from "@/lib/thread"
 
 // After the pill switches, its button ignores clicks this long: the return button appears where the takeover
@@ -214,6 +216,29 @@ function Unavailable({ problem }: { problem: Problem }) {
   )
 }
 
+/** No computer connected. Not an error: it sends the user to the settings, where one is added or connected. */
+function NoComputer() {
+  const t = useT()
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-6 text-center text-sm">
+      <MonitorIcon className="mb-0.5 size-6 text-muted-foreground" />
+      <p className="font-medium">{t.liveView.none}</p>
+      <Button
+        variant="outline"
+        size="sm"
+        className="mt-2"
+        onClick={() => {
+          // The settings open on the page, which can't be seen while the live view is full screen.
+          if (document.fullscreenElement) void document.exitFullscreen()
+          openSettings("computers")
+        }}
+      >
+        {t.liveView.openSettings}
+      </Button>
+    </div>
+  )
+}
+
 /**
  * What the agent using the desktop is doing, over the screen's top edge: its step under way, or that it is thinking
  * about the next one, and how long it has worked, as the conversation's work group shows it. The live view can cover
@@ -352,8 +377,9 @@ export function LiveView({
   // What the pill says: who has control, or, while a slow takeover waits on the runtime, only the button, saying so.
   const face = waiting && slow && !user ? "taking" : owner
 
-  // None until the runtime has said which computers are connected.
-  const problem = status || offline ? problemOf(desktop, offline) : null
+  const problem = problemOf(desktop, offline)
+  // The runtime answers and has no computer connected.
+  const none = !!status && !offline && !desktop
   // Not while the desktop can't be reached: the screen says so, and nothing typed there would arrive.
   const interactive = user && state === "live" && !problem
   // Why there is no picture, over the screen; once there is one it fades away.
@@ -534,9 +560,11 @@ export function LiveView({
         ref={stage}
         data-control={problem ? undefined : owner}
         data-liquid={liquid || undefined}
+        inert={none}
         className={cn(
           "flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5",
-          fullscreen ? "py-4" : "py-12"
+          fullscreen ? "py-4" : "py-12",
+          none && "invisible"
         )}
       >
         {/* The screen, as wide as the panel allows while it still fits its height, less the stage's padding, the
@@ -754,6 +782,7 @@ export function LiveView({
           />
         )}
       </div>
+      {none && <NoComputer />}
     </aside>
   )
 }

@@ -151,6 +151,8 @@ export const zhHant = {
     start: "開始任務",
     // Sends what is written to the run in progress.
     send: "送出",
+    // On the send button while a message is still on its way to the runtime, after a moment.
+    sending: "傳送中",
     // On the send button while the run works, with ⌘/Ctrl+Enter: the message waits for the run to end.
     queue: "排隊",
     // Takes back a message waiting above the composer, before the agent reads it.
@@ -463,6 +465,8 @@ export const zhHant = {
     unavailable: "桌面暫時無法使用",
     recovering: "正在自動重新連線",
     stillDown: "一直沒有恢復嗎？請把錯誤資訊傳給管理員。",
+    none: "沒有連接的電腦",
+    openSettings: "開啟設定",
     exitFullscreen: "結束全螢幕",
     holdFullscreen: "長按全螢幕",
     connecting: "連線中…",

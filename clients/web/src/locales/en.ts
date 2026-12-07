@@ -139,6 +139,8 @@ export const en: Messages = {
     stop: "Stop",
     start: "Start the task",
     send: "Send",
+    // On the send button while a message is still on its way to the runtime, after a moment.
+    sending: "Sending",
     queue: "Queue",
     withdraw: "Delete",
     attachments: {
@@ -438,6 +440,8 @@ export const en: Messages = {
     unavailable: "The desktop is unavailable",
     recovering: "Reconnecting",
     stillDown: "Still not back? Send the error details to your admin.",
+    none: "No computer connected",
+    openSettings: "Open settings",
     exitFullscreen: "Exit full screen",
     holdFullscreen: "Hold for full screen",
     connecting: "Connecting…",

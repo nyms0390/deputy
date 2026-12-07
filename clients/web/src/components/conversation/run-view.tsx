@@ -787,7 +787,9 @@ export function RunView({
         style={{
           paddingRight: docked && planShown && written ? PLAN_SPACE : 0,
         }}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto transition-[padding-right] duration-300 ease-(--ease-drawer) motion-reduce:transition-none"
+        // A scrollbar that takes room gets a strip kept for it, so the conversation and the composer stay put when it
+        // appears.
+        className="flex min-h-0 flex-1 [scrollbar-gutter:stable] flex-col overflow-y-auto transition-[padding-right] duration-300 ease-(--ease-drawer) motion-reduce:transition-none"
       >
         <div
           ref={content}
@@ -925,8 +927,8 @@ export function RunView({
                   in="soft"
                   in2="map"
                   scale={lens.scale}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
+                  xChannelSelector="A"
+                  yChannelSelector="R"
                 />
               </filter>
             </svg>

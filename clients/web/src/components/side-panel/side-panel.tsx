@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { previewOf } from "@/lib/attachments"
+import type { Connection } from "@/lib/format"
 import { useT } from "@/lib/i18n"
 import { reducedMotion } from "@/lib/motion"
 import {
@@ -63,14 +64,12 @@ const fill = (selected: boolean) =>
     ? "bg-secondary"
     : "text-muted-foreground hover:bg-muted hover:text-foreground"
 
-type Connection = { label: string; connected: boolean } | null
-
 /** A connected computer's tab: its name, how it is reached and whether the user has it. With none connected, one tab
  * stands for the computer, with no id. */
 export type ComputerTabInfo = {
   id: string | null
   name: string
-  connection: Connection
+  connection: Connection | null
   yours: boolean
 }
 
@@ -80,7 +79,7 @@ function ComputerGlyph({
   connection,
   yours,
 }: {
-  connection: Connection
+  connection: Connection | null
   yours: boolean
 }) {
   return (

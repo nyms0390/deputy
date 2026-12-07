@@ -637,7 +637,7 @@ export function AppSidebar({
                     <SidebarGroupAction
                       aria-label={t.sidebar.newProject}
                       onClick={() => setCreating(true)}
-                      className="top-0 right-0 size-8 text-muted-foreground group-hover/heading:opacity-100 focus-visible:opacity-100 [&>svg]:size-4 [@media(hover:hover)]:opacity-0"
+                      className="top-0 right-row-end size-8 text-muted-foreground group-hover/heading:opacity-100 focus-visible:opacity-100 [&>svg]:size-4 [@media(hover:hover)]:opacity-0"
                     >
                       {/* Its class for the 16px line (index.css); the size is the button's. */}
                       <FolderPlusIcon className="size-4" />
@@ -729,7 +729,7 @@ export function AppSidebar({
                     </>
                   )}
                 </div>
-                <SettingsButton className="group-data-[collapsible=icon]:hidden">
+                <SettingsButton className="mr-row-end group-data-[collapsible=icon]:hidden pointer-coarse:mr-0">
                   <GearIcon className="size-5" />
                 </SettingsButton>
                 {/* The rail's own, its circle where the one above was, so closing and opening the sidebar swap nothing

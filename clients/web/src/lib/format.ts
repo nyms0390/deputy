@@ -333,25 +333,16 @@ export function formatDollars(dollars: number): string {
 export const formatCost = (cost: Cost) =>
   formatDollars(cost.input + cost.cached + cost.cache_write + cost.output)
 
-// Said of the computer's tab while no computer is connected, as the runtime words its own details.
-const NONE_CONNECTED = "no computer is connected"
+/** Whether a computer is reached, and that in a few words. */
+export type Connection = { connected: boolean; label: string }
 
-/** Whether a computer can be reached, in a few words, and the detail: of `desktop`, or of none connected (null). */
-export function connectionOf(
-  desktop: Pick<DesktopStatus, "computer"> | null,
-  offline: boolean
-): { connected: boolean; label: string; detail: string } {
+export function connectionOf({
+  computer,
+}: Pick<DesktopStatus, "computer">): Connection {
   const say = t().connection
-  if (offline)
-    return { connected: false, label: say.offline, detail: say.offlineDetail }
-  const { connected, detail } = desktop?.computer ?? {
-    connected: false,
-    detail: NONE_CONNECTED,
-  }
   return {
-    connected,
-    label: connected ? say.connected : say.disconnected,
-    detail,
+    connected: computer.connected,
+    label: computer.connected ? say.connected : say.disconnected,
   }
 }
 
@@ -368,8 +359,8 @@ export function problemOf(
   offline: boolean
 ): Problem | null {
   if (offline) return { code: "E-SERVICE", detail: "" }
-  const { connected, detail } = connectionOf(desktop, false)
-  return connected ? null : { code: "E-DESKTOP", detail }
+  if (!desktop || desktop.computer.connected) return null
+  return { code: "E-DESKTOP", detail: desktop.computer.detail }
 }
 
 /** What the user copies to report a problem: in English whatever the interface's language, for whoever fixes it. */

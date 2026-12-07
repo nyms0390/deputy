@@ -131,7 +131,8 @@ describe("a computer's connection", () => {
   const down = { computer: { connected: false, detail: "gone", final: false } }
 
   it("is the computer's own, and no problem while it is reached", () => {
-    expect(connectionOf(up, false)).toMatchObject({ connected: true })
+    expect(connectionOf(up).connected).toBe(true)
+    expect(connectionOf(down).connected).toBe(false)
     expect(problemOf(up, false)).toBeNull()
     expect(problemOf(down, false)).toEqual({
       code: "E-DESKTOP",
@@ -139,20 +140,12 @@ describe("a computer's connection", () => {
     })
   })
 
-  it("says none is connected when there is no computer", () => {
-    expect(connectionOf(null, false)).toEqual({
-      connected: false,
-      label: "Desktop not connected",
-      detail: "no computer is connected",
-    })
-    expect(problemOf(null, false)).toEqual({
-      code: "E-DESKTOP",
-      detail: "no computer is connected",
-    })
+  it("is no problem while no computer is connected", () => {
+    expect(problemOf(null, false)).toBeNull()
   })
 
   it("is the service's while the runtime cannot be reached", () => {
-    expect(connectionOf(up, true).connected).toBe(false)
     expect(problemOf(null, true)).toEqual({ code: "E-SERVICE", detail: "" })
+    expect(problemOf(up, true)).toEqual({ code: "E-SERVICE", detail: "" })
   })
 })

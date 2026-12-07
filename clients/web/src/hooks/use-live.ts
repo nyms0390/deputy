@@ -71,6 +71,16 @@ export function useLive(
   // A new array arrives with every status poll; reconnect only when the servers themselves change.
   const servers = iceServers === null ? null : JSON.stringify(iceServers)
   const visible = useSyncExternalStore(onVisibility, pageVisible)
+  // A connection to another computer, or one opened again as the page comes back, starts afresh: the last
+  // one's picture is old, and it isn't live until the new one is.
+  const target = visible ? desktop : null
+  const [last, setLast] = useState(target)
+  if (last !== target) {
+    setLast(target)
+    setStream(null)
+    setPointer(null)
+    setState("connecting")
+  }
 
   useEffect(() => {
     if (servers === null || !visible || desktop === null) return

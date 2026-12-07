@@ -11,7 +11,6 @@ import {
 import { ChatIcon, ComposeIcon, FolderPlusIcon } from "@/components/icons"
 import { PAGES } from "@/components/settings/settings-dialog"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { Kbd } from "@/components/ui/kbd"
 import { SidebarMenuSkeleton } from "@/components/ui/sidebar"
 import { useNow } from "@/hooks/use-now"
 import { useSearch } from "@/hooks/use-search"
@@ -270,7 +269,8 @@ function SearchBody({
                         {names[project]}
                       </span>
                     )}
-                    <span className="shrink-0 text-xs text-muted-foreground">
+                    {/* As wide as the language's longest (20 小時前, 20 minutes ago), so a project's name keeps a column. */}
+                    <span className="min-w-14 shrink-0 text-right text-xs text-muted-foreground [&:lang(en)]:min-w-22">
                       {timeAgo(item.conversation.last, now)}
                     </span>
                   </span>
@@ -360,12 +360,11 @@ function ActionRow({
         <span className="min-w-0 flex-1 truncate">
           <Marked text={action.label(t)} query={query} />
         </span>
-        {/* No keyboard to press it on a touch screen. 6px from the row's end as from its top and bottom, so its corner
-            (6) is concentric with the row's (12). */}
+        {/* No keyboard to press it on a touch screen. Plain words as the times are, ending on their column. */}
         {action.shortcut && (
-          <Kbd row className="-mr-0.5 pointer-coarse:hidden">
+          <kbd className="shrink-0 font-sans text-xs text-muted-foreground pointer-coarse:hidden">
             {shortcutLabel(action.shortcut)}
-          </Kbd>
+          </kbd>
         )}
       </span>
     </Row>

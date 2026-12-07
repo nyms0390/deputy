@@ -10,12 +10,15 @@
  * over it, drawn once for the light mode and once for the dark, which has no dark line and half the light. Only
  * Chromium bends a backdrop with an SVG filter: Safari and Firefox drop the whole backdrop-filter, and no CSS test
  * tells them apart, so the glass is lensed where the browser has user agent client hints, which only Chromium does,
- * and is index.css's plain glass elsewhere.
+ * and is index.css's plain glass elsewhere. The queue card's rim (below) bends the same way.
  */
 
-// The button's size (run-view.tsx's size-8), and how finely the images are drawn: four pixels to a CSS pixel.
+// The button's size (run-view.tsx's size-8), and how finely the images are drawn: the light four pixels to a CSS
+// pixel, the map two. The filter reads every pixel of the map each frame, so the coarser map costs a fifth as much,
+// and it is no less true to the bend.
 export const SIZE = 32
 const RES = 4
+const MAP_RES = 2
 // The rim: how far in from the edge the dome bends the page, and how far in the edge itself shows it from, the bend
 // growing towards the edge as this power. Less than the radius, so the edge never shows the page from beyond the
 // middle.
@@ -43,13 +46,17 @@ export const LENSED =
   typeof navigator !== "undefined" && "userAgentData" in navigator
 
 export type Lens = {
-  /** The displacement map, a data URL the button's size: red and green hold the shift along x and y, 0.5 for none. */
+  /** The displacement map, a data URL the button's size: alpha holds the shift along x and grey the shift along y,
+   * 0.5 for none. Chromium turns a map's colours into the display's before it reads them, which on a wide-gamut
+   * display bends a coloured map sideways; it leaves alpha alone, and grey grey. */
   map: string
   /** The light, a data URL: the dark line and the bright ring over the rim. */
   glint: string
   /** The light for the dark mode, the ring and lift only, dimmer. */
   glintDark: string
-  /** The displacement map's largest shift, both ways (feDisplacementMap's scale), in CSS px. */
+  /** The queue card's displacement map, in pieces, drawn as the button's is. */
+  rim: Rim
+  /** Either displacement map's largest shift, both ways (feDisplacementMap's scale), in CSS px. */
   scale: number
 }
 
@@ -62,29 +69,99 @@ export function bend(edge: number): number {
 
 type Fragment = (nx: number, ny: number, edge: number) => number[]
 
-/** `fragment` run for each pixel of the button's image, given the outward direction from the middle and how far in
- * from the rim the pixel is (negative outside the disc), for its red, green, blue and alpha in 0..1; the image as a
- * data URL, or null where there is no canvas to draw on. */
-function shade(fragment: Fragment): string | null {
-  const n = SIZE * RES
+/** A piece of glass to draw: its size in CSS px, and for a point in it (from its top left), the outward direction of
+ * the nearest edge and how far in from that edge the point is (negative outside the glass). */
+type Piece = {
+  width: number
+  height: number
+  at: (x: number, y: number) => [nx: number, ny: number, edge: number]
+}
+
+const disc: Piece = {
+  width: SIZE,
+  height: SIZE,
+  at(x, y) {
+    const dx = x - SIZE / 2
+    const dy = y - SIZE / 2
+    const r = Math.hypot(dx, dy)
+    return [dx / (r || 1), dy / (r || 1), SIZE / 2 - r]
+  },
+}
+
+/** `fragment` run for each pixel of the piece's image, `res` pixels to a CSS pixel, for its red, green, blue and
+ * alpha in 0..1; the image as a data URL, or null where there is no canvas to draw on. */
+function shade(fragment: Fragment, piece = disc, res = RES): string | null {
+  const columns = Math.round(piece.width * res)
+  const rows = Math.round(piece.height * res)
   const canvas = document.createElement("canvas")
-  canvas.width = canvas.height = n
+  canvas.width = columns
+  canvas.height = rows
   const context = canvas.getContext("2d")
   if (!context) return null
-  const image = context.createImageData(n, n)
-  for (let py = 0; py < n; py++) {
-    for (let px = 0; px < n; px++) {
-      const x = (px + 0.5) / RES - SIZE / 2
-      const y = (py + 0.5) / RES - SIZE / 2
-      const r = Math.hypot(x, y) || 1
-      const color = fragment(x / r, y / r, SIZE / 2 - Math.hypot(x, y))
-      const i = (py * n + px) * 4
+  const image = context.createImageData(columns, rows)
+  for (let py = 0; py < rows; py++) {
+    for (let px = 0; px < columns; px++) {
+      const color = fragment(...piece.at((px + 0.5) / res, (py + 0.5) / res))
+      const i = (py * columns + px) * 4
       for (let k = 0; k < 4; k++)
         image.data[i + k] = Math.round(Math.min(Math.max(color[k], 0), 1) * 255)
     }
   }
   context.putImageData(image, 0, 0)
   return canvas.toDataURL()
+}
+
+/** The displacement map's pixel: half its range each way is the deepest bend, so the scale is twice it; inward is
+ * against the outward direction. Past the edge it keeps the edge's bend, so the coarse pixels the edge cuts read no
+ * flat glass. */
+const pull: Fragment = (nx, ny, edge) => {
+  const d = bend(edge) / DEEPEST
+  const y = 0.5 - 0.5 * d * ny
+  return [y, y, y, 0.5 - 0.5 * d * nx]
+}
+
+// The queue card (composer/queue.tsx): a box rounded only at its top corners, its foot under the composer, so with no
+// rim there. Its rim bends as the button's does. Away from the corners the rim is the same all along each side, so the
+// map is five small pieces the filter stretches along the card: nothing is drawn again as the card grows or the window
+// narrows, and the filter reads the rim alone, not the whole card.
+export const CARD_RADIUS = 16
+const corner = (cx: number): Piece => ({
+  width: CARD_RADIUS,
+  height: CARD_RADIUS,
+  at(x, y) {
+    const dx = x - cx
+    const dy = y - CARD_RADIUS
+    const r = Math.hypot(dx, dy)
+    return [dx / (r || 1), dy / (r || 1), CARD_RADIUS - r]
+  },
+})
+export type Rim = {
+  /** The top corners, each CARD_RADIUS square. */
+  topLeft: string
+  topRight: string
+  /** The top edge, CARD_RADIUS tall, to stretch across between the corners. */
+  top: string
+  /** The sides, CARD_RADIUS wide, to stretch down from under the corners. */
+  left: string
+  right: string
+}
+
+function drawRim(): Rim | null {
+  const R = CARD_RADIUS
+  const pieces: Record<keyof Rim, Piece> = {
+    topLeft: corner(R),
+    topRight: corner(0),
+    top: { width: 1, height: R, at: (_, y) => [0, -1, y] },
+    left: { width: R, height: 1, at: (x) => [-1, 0, x] },
+    right: { width: R, height: 1, at: (x) => [1, 0, R - x] },
+  }
+  const rim: Partial<Rim> = {}
+  for (const name of Object.keys(pieces) as (keyof Rim)[]) {
+    const image = shade(pull, pieces[name], MAP_RES)
+    if (!image) return null
+    rim[name] = image
+  }
+  return rim as Rim
 }
 
 const bump = (at: number, width: number, edge: number) =>
@@ -122,16 +199,11 @@ const light = (dark: boolean) =>
 
 /** The lens drawn; null where the browser has no canvas to draw it on. */
 export function drawLens(): Lens | null {
-  // Half the map's range each way is the deepest bend, so the scale is twice it; inward is against the direction from
-  // the middle.
-  const map = shade((nx, ny, edge) => {
-    if (edge <= 0) return [0.5, 0.5, 0.5, 1]
-    const d = bend(edge) / DEEPEST
-    return [0.5 - 0.5 * d * nx, 0.5 - 0.5 * d * ny, 0.5, 1]
-  })
+  const map = shade(pull, disc, MAP_RES)
   const glint = light(false)
   const glintDark = light(true)
-  return map && glint && glintDark
-    ? { map, glint, glintDark, scale: 2 * DEEPEST }
+  const rim = drawRim()
+  return map && glint && glintDark && rim
+    ? { map, glint, glintDark, rim, scale: 2 * DEEPEST }
     : null
 }

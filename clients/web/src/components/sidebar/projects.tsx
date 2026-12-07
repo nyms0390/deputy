@@ -240,11 +240,11 @@ export function ProjectGroup({
               className={cn(
                 "min-w-0 flex-1 overflow-hidden mask-[linear-gradient(to_right,#000_calc(100%-2rem),transparent)] text-clip! whitespace-nowrap",
                 (spinning || mark) &&
-                  "mask-[linear-gradient(to_right,#000_calc(100%-3.375rem),transparent_calc(100%-1.875rem))]",
-                "group-hover/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.375rem),transparent_calc(100%-3.875rem))] group-has-data-popup-open/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.375rem),transparent_calc(100%-3.875rem))] group-has-[:focus-visible]/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.375rem),transparent_calc(100%-3.875rem))]",
+                  "mask-[linear-gradient(to_right,#000_calc(100%-3.625rem),transparent_calc(100%-2.125rem))]",
+                "group-hover/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.625rem),transparent_calc(100%-4.125rem))] group-has-data-popup-open/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.625rem),transparent_calc(100%-4.125rem))] group-has-[:focus-visible]/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.625rem),transparent_calc(100%-4.125rem))]",
                 working
-                  ? "[@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-7.375rem),transparent_calc(100%-5.875rem))]"
-                  : "[@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-5.375rem),transparent_calc(100%-3.875rem))]"
+                  ? "[@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-7.625rem),transparent_calc(100%-6.125rem))]"
+                  : "[@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-5.625rem),transparent_calc(100%-4.125rem))]"
               )}
             >
               {name}
@@ -252,9 +252,9 @@ export function ProjectGroup({
             {(spinning || mark) && (
               <span
                 className={cn(
-                  "pointer-events-none absolute inset-y-0 right-0 flex w-8 items-center justify-center group-hover/menu-item:opacity-0 group-has-data-popup-open/menu-item:opacity-0 group-has-[:focus-visible]/menu-item:opacity-0",
+                  "pointer-events-none absolute inset-y-0 right-row-end flex w-8 items-center justify-center group-hover/menu-item:opacity-0 group-has-data-popup-open/menu-item:opacity-0 group-has-[:focus-visible]/menu-item:opacity-0",
                   working
-                    ? "[@media(hover:none)]:right-16"
+                    ? "[@media(hover:none)]:right-17"
                     : "[@media(hover:none)]:opacity-0"
                 )}
               >
@@ -291,7 +291,7 @@ export function ProjectGroup({
             </div>
           )}
           {/* Shown on hover where a pointer can hover, and while the menu is open; on a touch screen they stay. */}
-          <span className="absolute inset-y-0 right-0 flex group-hover/menu-item:opacity-100 group-has-data-popup-open/menu-item:opacity-100 group-has-[:focus-visible]/menu-item:opacity-100 [@media(hover:hover)]:opacity-0">
+          <span className="absolute inset-y-0 right-row-end flex group-hover/menu-item:opacity-100 group-has-data-popup-open/menu-item:opacity-100 group-has-[:focus-visible]/menu-item:opacity-100 [@media(hover:hover)]:opacity-0">
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label={t.sidebar.more}
