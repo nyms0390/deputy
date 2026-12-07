@@ -1,0 +1,6 @@
+#!/bin/sh
+# open-app CLASS COMMAND...: bring forward the window of the app whose window class is CLASS, restoring it when it is
+# minimized, or start COMMAND when it has none; what a click on the dock does.
+class=$1
+shift
+wmctrl -x -a "$class" 2>/dev/null || exec "$@"

@@ -83,7 +83,7 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
 
     @tool
     async def screenshot(*, call_id: CallId) -> ToolMessage:
-        """Take a screenshot of the Windows desktop."""
+        """Take a screenshot of the desktop."""
         return await run("screenshot", call_id)
 
     @tool

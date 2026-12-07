@@ -7,7 +7,7 @@ import {
 import { reducedMotion } from "@/lib/motion"
 
 /**
- * The takeover's blue as one liquid surface, drawn on a canvas by a fragment shader: the tab (the pill's button
+ * The takeover's tint as one liquid surface, drawn on a canvas by a fragment shader: the tab (the pill's button
  * widening to the whole tab, up to the screen) and the frame (a stroke drawn on from the tab's ends both ways round
  * the screen, meeting at the top), joined by a smooth union so they always meet in a curve. With motion reduced it is
  * placed at once; where it can't be drawn, live-view.tsx shows a plain ring instead (index.css).
@@ -16,7 +16,7 @@ import { reducedMotion } from "@/lib/motion"
 // The timing (index.css: --ease-out, --ease-in-out). Taking over, the tab widens out of the button on the strong
 // ease-out, answering the click at once and settling into place; the frame leaves its ends as it
 // is about done and runs round both ways on the strong ease-in-out, so its two heads leave the tab gently and slow
-// into each other at the top instead of stopping dead. Returning, quicker, the blue drains back as one: the frame
+// into each other at the top instead of stopping dead. Returning, quicker, the tint drains back as one: the frame
 // runs back into the tab's ends, then the tab narrows into the button, on one strong ease-in-out, each for its share
 // of the way by how far it moves. So it hands over at one speed, at the moment the frame is all in, with nothing of it
 // left behind, and slows into the button. A switch midway turns back from where it got to, over the time left.
@@ -139,11 +139,11 @@ void main() {
     else if (n.y < tail) line = max(length(f - pathAt(tail, hx, hy)) - W, body);
     else { float behind = (head - n.y) / 22.0; line = body - swell * exp(-behind * behind); }
   }
-  // Never over the screen: there the blue ends at the screen's own edge, crisp, however the smooth union swells
+  // Never over the screen: there the tint ends at the screen's own edge, crisp, however the smooth union swells
   // where tab and frame meet (it reaches some 4px over).
   float shape = max(smin(tab, line, FUSE), -box(p, uScreen, vec4(${SCREEN_RADIUS.toFixed(1)})));
   // But for the screen's outermost pixel, wherever tab or frame meets it: covered by their plain union, 1px wider,
-  // so the blue and the screen don't meet edge to edge, where their antialiasing would leave a light hairline.
+  // so the tint and the screen don't meet edge to edge, where their antialiasing would leave a light hairline.
   float rim = max(
     min(tab, line) - 1.0,
     max(-box(p, uScreen + vec4(1.0, 1.0, -1.0, -1.0), vec4(${Math.max(SCREEN_RADIUS - 1, 0).toFixed(1)})),
@@ -325,7 +325,7 @@ export function createLiquidTakeover(
   const easeOut = cubicBezier(tokens.getPropertyValue("--ease-out"))
   const easeInOut = cubicBezier(tokens.getPropertyValue("--ease-in-out"))
   // Taking over, the tab, 0 (the button) to 1 (the whole tab), and the frame, 0 (at the tab's ends) to 1 (closed at
-  // the top), each on its own. Returning, both from one drain, 0 (all of it blue) to 1 (back in the button): the frame
+  // the top), each on its own. Returning, both from one drain, 0 (all of it tint) to 1 (back in the button): the frame
   // over its first `share`, the tab over the rest.
   let tab = still(0)
   let run = still(0)
@@ -456,16 +456,19 @@ export function createLiquidTakeover(
     if (!frame) draw()
   })
   resized.observe(canvas)
-  // Light or dark, from the system or from 設定, ends up on <html data-mode> (lib/appearance.ts); full screen, the
-  // live view sets its own mode.
-  const scheme = new MutationObserver(() => {
+  // Light or dark, from the system or from 設定, ends up on <html data-mode>, and the theme's takeover color in
+  // <html>'s style (lib/appearance.ts); full screen, the live view sets its own mode and colors.
+  const recolor = () => {
     readColor()
     if (!frame) draw()
-  })
+  }
+  const scheme = new MutationObserver(recolor)
   scheme.observe(document.documentElement, {
     attributeFilter: ["data-mode"],
     subtree: true,
   })
+  const theme = new MutationObserver(recolor)
+  theme.observe(document.documentElement, { attributeFilter: ["style"] })
   // The GPU may drop the context; draw again once it is back.
   const lost = (event: Event) => event.preventDefault()
   const restored = () => {
@@ -535,6 +538,7 @@ export function createLiquidTakeover(
       cancelAnimationFrame(frame)
       resized.disconnect()
       scheme.disconnect()
+      theme.disconnect()
       canvas.removeEventListener("webglcontextlost", lost)
       canvas.removeEventListener("webglcontextrestored", restored)
       // Let go of what the GPU holds for it now, not when the canvas is collected: the program, and the drawing

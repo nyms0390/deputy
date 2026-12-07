@@ -10,9 +10,9 @@ links are relative to this skill.
 
 ## The system
 
-The runtime (`runtime/`, Python in Docker) runs the agents and serves the HTTP API on port 8000. It drives one Windows
-desktop over RDP, and one run uses the desktop at a time (`RunLock`); conversations without the desktop run in
-parallel. The web page (`clients/web/`, React, bun) and the CLI (`clients/cli/`, stdlib only) are clients of that API
+The runtime (`runtime/`, Python in Docker) runs the agents and serves the HTTP API on port 8000. It drives the
+computers the user saved (Windows over RDP, Linux as an X display), several connected at once; one task uses a computer
+at a time (its `RunLock`), and conversations without one run in parallel. The web page (`clients/web/`, React, bun) and the CLI (`clients/cli/`, stdlib only) are clients of that API
 and nothing else. The eval (`eval/`) serves the version under test on port 8001 beside the main server and drives it
 through the CLI's client. Each area's README has its layout table; read it before editing the area.
 

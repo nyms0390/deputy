@@ -7,15 +7,18 @@ import {
   api,
   approvalFor,
   runningOf,
-  waitingOf,
-  waitingSession,
+  sessionOf,
+  type Waiting,
+  waitingsOf,
   type Decision,
+  type DesktopStatus,
   type Owner,
   type Pending,
   type Started,
   type Status,
 } from "@/lib/api"
 import { sentWith, type Attachment } from "@/lib/attachments"
+import { currentChoices } from "@/lib/choices"
 import { t, useT } from "@/lib/i18n"
 
 // What a 404 means depends on the action: one that continues a conversation, unless it says otherwise.
@@ -34,6 +37,7 @@ export function useConversationActions({
   thread,
   project,
   status,
+  shown,
   liveOpen,
   open,
   showLive,
@@ -44,11 +48,12 @@ export function useConversationActions({
   thread: string | null
   project: string | null // the project whose home is open: a new conversation begins in it
   status: Status | null
+  shown: string | null // the computer the live view shows, by id
   liveOpen: boolean
   open: (thread: string | null) => void
-  showLive: (focus?: boolean) => void
+  showLive: (focus?: boolean, desktop?: string) => void
   refreshStatus: () => void
-  confirmControl: (control: Status["control"]) => void
+  confirmControl: (desktop: string, control: DesktopStatus["control"]) => void
   refreshConversations: () => Promise<void>
 }) {
   const say = useT()
@@ -154,22 +159,26 @@ export function useConversationActions({
     input.current?.focus()
   }, [thread])
 
-  // `queue`: while the session works, the message waits for it to end rather than steering it.
+  // `queue`: while the session works, the message waits for it to end rather than steering it. `computers`: the saved
+  // computers it names, by id.
   async function start(
     goal: string,
     queue = false,
     onAccepted?: (sent: Started) => void,
-    attachments: Attachment[] = []
+    attachments: Attachment[] = [],
+    computers: string[] = []
   ) {
     const queued = current !== null && queue
     const sent = await act(() =>
-      api.start(
+      api.start({
         goal,
-        thread ?? undefined,
-        project ?? undefined,
-        queued,
-        attachments.flatMap((each) => (each.id ? [each.id] : []))
-      )
+        choices: currentChoices(),
+        thread,
+        project,
+        queue: queued,
+        attachments: attachments.flatMap((each) => (each.id ? [each.id] : [])),
+        computers,
+      })
     )
     if (!sent) return false
     const message = sent.message
@@ -243,11 +252,13 @@ export function useConversationActions({
     return act(() => api.deleteProject(project), { conversations: true })
   }
 
-  // The live view presents control failures itself; only skipping a takeover reports one, in a notice.
-  async function setControl(owner: Owner) {
-    if (owner === "user") showLive()
+  // The live view presents control failures itself; only skipping a takeover reports one, in a notice. The computer
+  // the live view shows, unless another is named.
+  async function setControl(owner: Owner, desktop = shown) {
+    if (desktop === null) return false
+    if (owner === "user") showLive(false, desktop)
     try {
-      confirmControl(await api.control(owner))
+      confirmControl(desktop, await api.control(desktop, owner))
       return true
     } catch {
       refreshStatus()
@@ -255,29 +266,32 @@ export function useConversationActions({
     }
   }
 
-  const waiting = waitingOf(status)
-  // A task asks from its own log, so the wait is matched to this conversation's session by any of its logs.
+  // A task asks from its own log, so the wait is matched to this conversation's session by any of its logs; another
+  // computer may wait first, for another conversation.
   const asked =
-    waiting?.for === "takeover" && waitingSession(status)?.run === current
-      ? waiting
-      : null
+    waitingsOf(status).find(
+      (each): each is Extract<Waiting, { for: "takeover" }> =>
+        each.for === "takeover" && sessionOf(status, each.run)?.run === current
+    ) ?? null
   const [taken, setTaken] = useState<string | null>(null)
-  if (asked && liveOpen && taken !== asked.id) setTaken(asked.id)
+  // Seen once the live view shows the computer that asks, not another.
+  if (asked && liveOpen && shown === asked.desktop && taken !== asked.id)
+    setTaken(asked.id)
   const asking = asked !== null && taken !== asked.id ? asked : null
   function takeOver() {
-    showLive(true)
+    showLive(true, asked?.desktop)
   }
   async function skip() {
-    if (!(await setControl("agent")))
+    if (!asked || !(await setControl("agent", asked.desktop)))
       showError(say.composer.takeover.skipFailed)
   }
 
   // A step answered elsewhere disappears on refresh without reporting a conflict as an error.
   async function answer(decision: Decision, note: string) {
     if (!approval) return false
-    const { id } = approval
+    const { id, desktop } = approval
     const done = await act(
-      () => api.approval(id, decision, note).then(() => true),
+      () => api.approval(desktop, id, decision, note).then(() => true),
       {
         ignore: (error) => error instanceof ApiError && error.status === 409,
       }

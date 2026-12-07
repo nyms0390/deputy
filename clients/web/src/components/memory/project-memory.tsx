@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 
-import { MemoryEmpty, MemoryList } from "@/components/memory/list"
+import { MemoryIcon } from "@/components/icons"
+import { MemoryList } from "@/components/memory/list"
+import { Empty } from "@/components/settings/layout"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { useT } from "@/lib/i18n"
 import {
@@ -54,7 +56,8 @@ export function ProjectMemoryDialog({
             {failed ? t.settings.memoryLoadFailed : t.common.loading}
           </p>
         ) : rows.length === 0 ? (
-          <MemoryEmpty
+          <Empty
+            icon={MemoryIcon}
             title={t.sidebar.projectMemoryEmpty}
             hint={t.sidebar.projectMemoryEmptyHint}
           />

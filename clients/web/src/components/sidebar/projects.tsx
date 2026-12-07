@@ -14,7 +14,6 @@ import { cn } from "cn"
 import {
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarMenuSub,
   useSidebarSheet,
 } from "@/components/ui/sidebar"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
@@ -71,10 +70,7 @@ export function NewProjectRow({
       }}
     >
       <SidebarMenuButton
-        className={cn(
-          "h-8 pl-row-icon pointer-coarse:h-10",
-          isOver && carriedBy(active) && TAKES
-        )}
+        className={cn("pl-row-icon", isOver && carriedBy(active) && TAKES)}
         onClick={onCreate}
       >
         <FolderPlusIcon className="shrink-0" />
@@ -232,7 +228,7 @@ export function ProjectGroup({
             // Its folder as the commands' icons above it: 20px, in the text's color, on the same column.
             ref={setActivatorNodeRef}
             {...listeners}
-            className="h-8 pl-row-icon pointer-coarse:h-10"
+            className="pl-row-icon"
             isActive={selected}
             aria-expanded={shown}
             onClick={() => onOpen(!open)}
@@ -350,7 +346,7 @@ export function ProjectGroup({
           {/* The rows' gap above the first one too, as between any two rows. The room after the list is inside the
               panel, not on it: the panel's own padding would hold its height above zero until it unmounts, and the
               list below would jump by that much at the end. */}
-          <SidebarMenuSub className="mx-0 translate-x-0 gap-0.5 border-0 pt-0.5 pr-0 pb-1.5 pl-0">
+          <ul className="flex min-w-0 flex-col gap-0.5 pt-0.5 pb-1.5 group-data-[collapsible=icon]:hidden">
             {!lists.loaded(project) ? (
               <li className="flex h-8 items-center justify-center">
                 <Spinner />
@@ -364,7 +360,7 @@ export function ProjectGroup({
                 {t.sidebar.noChats}
               </li>
             )}
-          </SidebarMenuSub>
+          </ul>
         </CollapsibleContent>
       </Collapsible>
     </li>
@@ -422,7 +418,7 @@ function ProjectRows({
         (rows.length > limit + (appended ? 1 : 0) || more) && (
           <SidebarMenuItem>
             <SidebarMenuButton
-              className="h-8 pl-row-nested text-muted-foreground pointer-coarse:h-10"
+              className="pl-row-nested text-muted-foreground"
               onClick={(event) => {
                 const list = event.currentTarget.closest("ul")
                 if (list) grown.current = { list, from: list.offsetHeight }

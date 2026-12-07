@@ -1,1 +1,1 @@
-"""Run a computer use agent on a Windows desktop."""
+"""Run computer use agents on the user's Windows and Linux desktops."""

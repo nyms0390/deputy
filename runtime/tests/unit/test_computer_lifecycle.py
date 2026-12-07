@@ -5,6 +5,7 @@ from pyee.asyncio import AsyncIOEventEmitter
 
 import computer_use.server as server
 from computer_use.desktop.webrtc import ScreenShare
+from conftest import desktops_of
 
 
 @pytest.mark.parametrize("failure", [None, "runner"])
@@ -23,16 +24,14 @@ async def test_server_disposes_backend_after_its_callers_even_on_failure(setting
 
         monkeypatch.setattr(resource, "close", close)
 
-    for resource, name in zip(stores, ("runs", "projects", "memory")):
-        observe_close(resource, name)
+    observe_close(stores.runs, "runs")
     observe_close(computer, "computer")
     observe_close(server.Runner, "runner")
     observe_close(server.ScreenShare, "live")
 
     monkeypatch.setattr(server, "build_stores", lambda _: stores)
     monkeypatch.setattr(server, "build_code_runner", lambda _: None)
-    monkeypatch.setattr(server, "build_computer", lambda _: computer)
-    app = server.create_app(settings, max_steps=10)
+    app = server.create_app(settings, max_steps=10, desktops=desktops_of(computer, settings))
 
     async def serve():
         async with app.router.lifespan_context(app):
@@ -44,11 +43,10 @@ async def test_server_disposes_backend_after_its_callers_even_on_failure(setting
     else:
         await serve()
     assert computer.closed
-    assert sorted(order) == sorted(["runner", "live", "computer", "memory", "projects", "runs"])
+    assert sorted(order) == sorted(["runner", "live", "computer", "runs"])
     for caller in ("runner", "live"):
         assert order.index(caller) < order.index("computer")
-    for store in ("runs", "projects", "memory"):
-        assert order.index("computer") < order.index(store)
+    assert order.index("computer") < order.index("runs")
 
 
 @pytest.mark.parametrize("channel_closed", [False, True])
@@ -68,9 +66,9 @@ async def test_live_input_finishes_releasing_keys_before_backend_close(computer,
     channel = AsyncIOEventEmitter()
     channel.readyState = "open"
     channel.send = lambda _: None
-    share = ScreenShare(computer, control)
-    share._take_input(channel)
-    share._report_pointer(channel)
+    share = ScreenShare()
+    share._take_input(channel, computer, control)
+    share._report_pointer(channel, computer, control)
     await asyncio.sleep(0)
     if channel_closed:
         channel.emit("close")

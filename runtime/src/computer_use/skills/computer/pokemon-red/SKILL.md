@@ -1,6 +1,7 @@
 ---
 name: pokemon-red
 description: Pokémon Red, the Game Boy game, played in an emulator. Read before opening the game, continuing a save, or moving or choosing anything in it.
+os: windows
 ---
 
 ## Opening the game

@@ -58,8 +58,8 @@ def status():
     }
 
 
-def version(commit="abcdef123456", source="snapshot1234"):
-    return {"commit": commit, "source": source, "prompts": "prompts1234", "code": "code12345678", "dirty": False,
+def version():
+    return {"commit": "abcdef123456", "source": "snapshot1234", "prompts": "prompts1234", "code": "code12345678", "dirty": False,
             "subject": "Offline fixture", "date": "2026-10-27", "changes": [], "note": ""}
 
 
@@ -69,14 +69,14 @@ def trial(evaluator, attempt=1, effort="medium", **changes):
     return {
         "task": "paint-canvas", "attempt": attempt, "started": f"2026-10-27T12:{attempt:02d}:00",
         "goal": "Draw a box", "expect": "A box", "source": "offline fixture", "start": "Empty canvas",
-        "max_steps": 60, "feasible": True, "model": evaluator.model_names(agents), "setup": "ok",
+        "feasible": True, "model": evaluator.model_names(agents), "setup": "ok",
         "version": version(), "run": f"run-{attempt}", "stop_reason": "replied", "computer": "replied",
         "calls": 2, "main_calls": 1, "seconds": 10, "cost": .013, **changes,
     }
 
 
-def save_version(evaluator, record=None):
-    record = record or version()
+def save_version(evaluator):
+    record = version()
     folder = evaluator.RESULTS / evaluator.version_key(record)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "version.json").write_text(json.dumps(record))
@@ -117,7 +117,7 @@ def test_unsupported_choices_still_stop_before_a_run(evaluator, monkeypatch, cho
 
 
 def test_a_version_server_never_replaces_one_with_a_run_going(evaluator, monkeypatch):
-    busy = {"active": None, "running": [{"run": "r1", "thread": "r1"}]}
+    busy = {"desktops": [], "running": [{"run": "r1", "thread": "r1"}]}
     monkeypatch.setattr(evaluator.Client, "status", lambda self: busy)
     with pytest.raises(SystemExit, match="has a run going"):  # before compose, which the fixture forbids
         with evaluator.version_server("/tmp/ev-x/src"):
@@ -125,7 +125,7 @@ def test_a_version_server_never_replaces_one_with_a_run_going(evaluator, monkeyp
 
 
 def test_a_version_server_refuses_a_port_held_by_a_server_it_cannot_stop(evaluator, monkeypatch):
-    idle = {"active": None, "running": []}
+    idle = {"desktops": [], "running": []}
     monkeypatch.setattr(evaluator.Client, "status", lambda self: idle)  # still answering after stop_server
     monkeypatch.setattr(evaluator, "stop_server", lambda: None)
     with pytest.raises(SystemExit, match="holds port"):  # before it starts its own, which could not take the port
@@ -202,6 +202,7 @@ async def test_a_setup_presses_nothing_while_another_holder_has_the_desktop(wins
 
 def test_a_busy_desktop_stops_the_eval_instead_of_failing_the_setup(evaluator, monkeypatch):
     reply = {"ok": False, "busy": True, "detail": "another run has the desktop: eval setup"}
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "test", "os": "windows"})
     monkeypatch.setattr(evaluator, "compose", lambda *args, **kwargs: SimpleNamespace(stdout=json.dumps(reply), stderr=""))
     with pytest.raises(SystemExit, match=r"could not take the desktop \(another run has the desktop: eval setup\)"):
         evaluator.run_setup([{"type": "close-windows"}])
@@ -216,6 +217,7 @@ def test_run_records_the_effective_models_and_what_the_run_cost(evaluator, monke
     requested = {"computer": {"effort": "low"}}
     sent = []
     monkeypatch.setattr(evaluator.api, "status", status)
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "name": "PC", "os": "windows"})
     monkeypatch.setattr(evaluator, "desktop_busy", lambda: "")
     monkeypatch.setattr(evaluator, "prepare", lambda *args: (screen, "ok"))
     monkeypatch.setattr(evaluator, "run_agent", lambda *args: sent.append(args) or ("offline-run", "", False))
@@ -404,6 +406,7 @@ def waiting(evaluator, monkeypatch, logged):
     monkeypatch.setattr(evaluator, "Follow", session.follow)
     monkeypatch.setattr(evaluator, "approve_steps", lambda stop: None)
     monkeypatch.setattr(evaluator.api, "start", lambda *args, **kwargs: {"id": "run"})
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "test"})
     monkeypatch.setattr(evaluator.api, "stop", lambda thread: session.stopped.set())
     return session
 
@@ -414,7 +417,7 @@ def test_an_unattended_run_ends_the_session_when_the_agent_asks_the_user(evaluat
                 "result": "Shown to the user. Their next message answers it."}
     session = waiting(evaluator, monkeypatch, [{"type": "start", "kind": "turn"}, question])
 
-    run, output, stopped = evaluator.run_agent("Book the receipts", 60)
+    run, output, stopped = evaluator.run_agent("Book the receipts")
 
     assert session.stopped.is_set() and (run, stopped) == ("run", False) and "Which account?" in output
 
@@ -423,6 +426,66 @@ def test_a_quiet_session_is_stopped_at_the_run_timeout(evaluator, monkeypatch):
     session = waiting(evaluator, monkeypatch, [{"type": "start", "kind": "turn"}])
     monkeypatch.setattr(evaluator, "RUN_TIMEOUT", 0.05)
 
-    run, output, stopped = evaluator.run_agent("Book the receipts", 60)
+    run, output, stopped = evaluator.run_agent("Book the receipts")
 
     assert session.stopped.is_set() and stopped and "Stopped after 0.05 s." in output
+
+
+def test_a_linux_setup_runs_as_the_desktops_user_in_its_container(evaluator, monkeypatch):
+    ran = []
+
+    def run(command, **kwargs):
+        ran.append((command, kwargs["input"]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "lab", "os": "linux"})
+    monkeypatch.setattr(evaluator.subprocess, "run", run)
+    steps = [{"type": "folder", "path": "ev/t"}, {"type": "file", "path": "ev/t/a.txt", "text": "你好"},
+             {"type": "start", "target": "chromium", "args": ["ev/t/a.txt", "--new-window"]}]
+    assert evaluator.run_setup(steps) == {"ok": True, "detail": "ok"}
+    ((command, script),) = ran
+    assert command == ["docker", "exec", "-i", "-u", "desktop", evaluator.LINUX_CONTAINER, "bash", "-s"]
+    assert 'mkdir -p "$HOME/ev"/t' in script and "setsid -f chromium \"$HOME/ev\"/t/a.txt --new-window" in script
+
+
+def test_a_linux_setup_that_fails_says_why(evaluator, monkeypatch):
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "lab", "os": "linux"})
+    monkeypatch.setattr(evaluator.subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="mkdir: Permission denied"))
+    assert evaluator.run_setup([{"type": "folder", "path": "ev/t"}]) == {"ok": False, "detail": "mkdir: Permission denied"}
+
+
+def test_closing_windows_on_linux_leaves_the_dock(evaluator):
+    script = sys.modules["linuxsetup"].setup_script([{"type": "close-windows"}])
+    assert "awk '$2 != -1" in script  # the dock is on every workspace (-1)
+
+
+def test_a_task_for_another_system_is_not_run(evaluator, monkeypatch):
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "lab", "name": "Lab", "os": "linux"})
+    monkeypatch.setattr(evaluator, "models", lambda agents: {})
+    windows = next(name for name, task in evaluator.TASKS.items() if task["os"] == "windows")
+    with pytest.raises(SystemExit, match=f"{windows} run on another system than Lab"):
+        evaluator.run_tasks(1, [windows], version(), Path("."), None)
+
+
+def test_every_task_names_a_system_its_setup_runs_on(evaluator):
+    assert {task["os"] for task in evaluator.TASKS.values()} == {"windows", "linux"}
+
+
+def test_what_the_closing_script_leaves_open_goes_to_an_agent_run_with_the_default_models(
+    evaluator, monkeypatch, tmp_path
+):
+    screen, clean, started = tmp_path / "screen.png", iter([False, False, True]), []
+    monkeypatch.setattr(evaluator, "observe", lambda: screen)
+    monkeypatch.setattr(evaluator, "looks_clean", lambda _: next(clean))
+    monkeypatch.setattr(evaluator, "run_setup", lambda steps: {"ok": True})
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "name": "PC", "os": "windows"})
+
+    def start(goal, **options):
+        started.append((goal, options["agents"]))
+        raise evaluator.ApiError(0, None, "offline")
+
+    monkeypatch.setattr(evaluator.api, "start", start)
+
+    assert evaluator.reset(True) == screen
+    assert started == [(evaluator.RESET_GOAL, None)]

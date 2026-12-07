@@ -173,7 +173,6 @@ export function useAttachments(draft: string) {
       forgetTiles(keys, true)
       edit(draft, (all) => all.filter((each) => !keys.has(each.key)))
     },
-    // Every file is uploaded: the message can go with them.
     ready: list.every((each) => each.state === "ready"),
   }
 }

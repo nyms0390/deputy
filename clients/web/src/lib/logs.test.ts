@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
 
-import type { RunEvent } from "@/lib/api"
+import {
+  desktopFor,
+  userSince,
+  type DesktopStatus,
+  type RunEvent,
+} from "@/lib/api"
 import records from "../../../../runtime/tests/fixtures/events-v7.json"
 import { applyEventBatch, type EventState } from "@/lib/events"
 import { mergeSession, sameLogs, type SessionLog } from "@/lib/logs"
@@ -19,27 +24,6 @@ const logs: SessionLog[] = [
   { id: "turn-2", events: next },
 ]
 
-/** What the page draws of a conversation's events: its items, with each task's span and outcome. */
-function drawn(events: RunEvent[]) {
-  const thread = buildThread(events)
-  return {
-    goal: thread.goal,
-    items: thread.items.map((item) =>
-      item.kind === "task"
-        ? {
-            kind: item.kind,
-            started: item.task.started,
-            ended: item.task.ended,
-            outcome: item.task.outcome,
-            title: item.task.title,
-            entries: item.task.entries.map((entry) => entry.kind),
-          }
-        : { kind: item.kind }
-    ),
-    replied: thread.end?.summary,
-  }
-}
-
 describe("a session's logs", () => {
   it("end when its last log ended, a task after the turn that handed it over", () => {
     const { events } = mergeSession(logs.slice(0, 2), true)
@@ -57,9 +41,9 @@ describe("a session's logs", () => {
       [logs[0], { id: "task-1", events: failed }, logs[2]],
       true
     )
-    const items = drawn(events).items
+    const { items } = buildThread(events)
     expect(items.find((item) => item.kind === "task")).toMatchObject({
-      outcome: "failed",
+      task: { outcome: "failed" },
     })
   })
 
@@ -141,6 +125,23 @@ describe("a session's logs", () => {
     })
   })
 
+  it("a task under way finds the computer it uses by its own log, whichever is shown", () => {
+    const { events } = mergeSession(
+      [{ id: "task-1", events: task.slice(0, -1) }],
+      false
+    )
+    const record = runningTask(buildThread(events))?.record
+    expect(record).toBe("task-1")
+    // The user has taken the other computer; this task's is still the agent's.
+    const desktops = [
+      { id: "b", active: "task-9", control: { owner: "user", since: 42 } },
+      { id: "a", active: "task-1", control: { owner: "agent", since: 0 } },
+    ] as DesktopStatus[]
+    const own = desktopFor({ desktops }, [record!])
+    expect(own?.id).toBe("a")
+    expect(userSince(own)).toBeNull()
+  })
+
   it("map the replies seen being written to their places", () => {
     const { streamed } = mergeSession(
       [
@@ -168,7 +169,7 @@ describe("a task whose log comes before its turn hands it over", () => {
     expect(
       early.events.some((event) => event.type === "task" || event.task)
     ).toBe(false)
-    const later = drawn(mergeSession(logs, true).events)
+    const later = buildThread(mergeSession(logs, true).events)
     expect(later.items.map((item) => item.kind)).toEqual([
       "commentary",
       "task",

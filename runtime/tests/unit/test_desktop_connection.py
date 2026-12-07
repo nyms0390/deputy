@@ -4,24 +4,9 @@ import httpx
 import pytest
 
 from computer_use.computers import ComputerError, Status
-from computer_use.config import Settings
 from computer_use.desktop.control import ControlSyncError, hand_over
 from computer_use.server import create_app
-
-
-async def test_control_goes_back_and_forth_through_the_api(tmp_path, computer):
-    settings = Settings(_env_file=None, data_dir=tmp_path, database_url="", code_runner_url="")
-    app = create_app(settings, 10, computer)
-    async with app.router.lifespan_context(app), httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://localhost",
-    ) as client:
-        for _ in range(3):
-            assert (await client.post("/api/control", json={"owner": "user"})).status_code == 200
-            response = await client.post("/api/control", json={"owner": "agent"})
-            assert response.status_code == 200
-            assert response.json()["owner"] == "agent"
-        status = (await client.get("/api/status")).json()
-        assert status["control"]["owner"] == "agent" and status["computer"]["connected"]
+from conftest import desktops_of
 
 
 async def test_return_refuses_a_disconnected_desktop(control, computer):
@@ -37,9 +22,9 @@ async def test_return_refuses_a_disconnected_desktop(control, computer):
 
 
 async def test_http_return_requires_a_fresh_desktop_observation(settings, computer):
-    app = create_app(settings, 10, computer)
+    app = create_app(settings, 10, desktops_of(computer, settings))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
-        await client.post("/api/control", json={"owner": "user"})
+        await client.post("/api/desktops/test/control", json={"owner": "user"})
         observed = []
         screenshot = computer.screenshot
 
@@ -47,14 +32,14 @@ async def test_http_return_requires_a_fresh_desktop_observation(settings, comput
             raise ComputerError("capture failed")
 
         computer.screenshot = unavailable
-        failed = await client.post("/api/control", json={"owner": "agent"})
+        failed = await client.post("/api/desktops/test/control", json={"owner": "agent"})
         assert failed.status_code == 503
-        assert (await client.get("/api/status")).json()["control"]["owner"] == "user"
+        assert (await client.get("/api/status")).json()["desktops"][0]["control"]["owner"] == "user"
 
         async def capture():
             observed.append(True)
             return await screenshot()
 
         computer.screenshot = capture
-        returned = await client.post("/api/control", json={"owner": "agent"})
+        returned = await client.post("/api/desktops/test/control", json={"owner": "agent"})
         assert returned.status_code == 200 and returned.json()["owner"] == "agent" and observed == [True]

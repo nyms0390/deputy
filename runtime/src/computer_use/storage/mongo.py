@@ -1,11 +1,12 @@
-"""Runs in MongoDB. Every document carries its user and every unique key starts with it, so one user's view can
-neither reach nor collide with another's documents.
+"""Runs, projects and saved desktops in MongoDB. Every document carries its user and every unique key starts with it,
+so one user's view can neither reach nor collide with another's documents.
 
 events          {user, run, seq, said?, event}: `event` is the steps.jsonl line; `said` is what search reads (said_of)
 runs            {user, run, **row}: the run's row (storage.Row)
 conversations   {user, thread, v, project, title, goal, last, latest}: the sidebar pages over these
 revisions       {user, n}
 projects        {user, id, name, created}
+desktops        {user, id, saved, **spec}: a saved desktop (DesktopSpec), its secrets sealed
 
 Rows and conversations carry the event format (`v`) they were made in, and only the current one's are read: an
 older format's are left unlisted until `rebuild` erases them with their runs.
@@ -26,11 +27,13 @@ from pymongo import ASCENDING, DESCENDING, AsyncMongoClient, MongoClient, Replac
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
 
+from computer_use.users import user_id
 from computer_use.files import FileStore
+from computer_use.storage.desktops import DesktopNameTaken, DesktopSpec, Sealer, Secrets, record, secrets_of, spec_of
 from computer_use.storage import (
     ALL, CHANGE_FIELDS, FORMAT, HITS, LISTED, PAGE, Conversation, Cursor, Event, Hit, Page, Project, RunChange, RunFiles,
     RunId, RunSummary, Thread, conversations_of, decode_cursor, encode_cursor, named, page_limit, project_name, row_of,
-    run_change, said_of, snippet, summary_of, user_id,
+    run_change, said_of, snippet, summary_of,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,6 +56,7 @@ INDEXES = {
                       (["user", "project", "last", "thread"], {})],
     "revisions": [(["user"], UNIQUE)],
     "projects": [(["user", "id"], UNIQUE), (["user", "name"], UNIQUE)],
+    "desktops": [(["user", "id"], UNIQUE), (["user", "name"], UNIQUE), (["user", "saved"], {})],
 }
 NO_ID = {"_id": 0}
 # What the row is made from: not the model messages, most of the bytes.
@@ -347,9 +351,6 @@ class MongoProjectStore:
     def __init__(self, database: AsyncDatabase):
         self.projects = database.projects
 
-    async def close(self) -> None:
-        await self.projects.database.client.close()
-
     async def list(self, user: str) -> list[Project]:
         return [Project(**doc) async for doc in self.projects.find(_of(user), PROJECT).sort("created")]
 
@@ -380,3 +381,48 @@ class MongoProjectStore:
 
     async def delete(self, user: str, id: str) -> bool:
         return (await self.projects.delete_one(_of(user, id=id))).deleted_count == 1
+
+
+class MongoDesktopStore:
+    """A user's desktops, one document each, their secrets sealed."""
+
+    def __init__(self, database: AsyncDatabase, sealer: Sealer | None):
+        self.desktops = database.desktops
+        self.sealer = sealer
+
+    async def list(self, user: str) -> list[DesktopSpec]:
+        return [spec_of(doc) async for doc in self.desktops.find(_of(user), PROJECT).sort("saved")]
+
+    async def get(self, user: str, id: str) -> DesktopSpec | None:
+        found = await self.desktops.find_one(_of(user, id=id), PROJECT)
+        return spec_of(found) if found else None
+
+    async def save(self, user: str, spec: DesktopSpec, secrets: Secrets = Secrets()) -> DesktopSpec:
+        key = _of(user, id=spec.id)
+        while True:
+            before = await self.desktops.find_one(key)
+            kept = record(user, spec, secrets, before, self.sealer)
+            saved = before["saved"] if before is not None else time.time()
+            document = _of(user, **kept, saved=saved)
+            try:
+                if before is None:
+                    await self.desktops.insert_one(document)
+                elif not (await self.desktops.replace_one(before, document)).matched_count:
+                    # Another writer changed the record. Recompute any fields this request keeps.
+                    continue
+                return spec_of(kept)
+            except DuplicateKeyError as error:
+                pattern = (error.details or {}).get("keyPattern")
+                if pattern == {"user": 1, "name": 1}:
+                    if await self.desktops.find_one(_of(user, name=kept["name"], id={"$ne": spec.id}), {"_id": 1}):
+                        raise DesktopNameTaken(kept["name"]) from None
+                elif pattern != {"user": 1, "id": 1}:
+                    raise
+                # Concurrent insertion of this ID, or the conflicting name has since been released.
+
+    async def secrets(self, user: str, id: str) -> Secrets:
+        found = await self.desktops.find_one(_of(user, id=id), PROJECT)
+        return secrets_of(found, user, self.sealer) if found else Secrets("", "")
+
+    async def delete(self, user: str, id: str) -> bool:
+        return (await self.desktops.delete_one(_of(user, id=id))).deleted_count == 1

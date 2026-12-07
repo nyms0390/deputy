@@ -75,7 +75,7 @@ export function QuestionCard({
   return (
     <section
       aria-label={question}
-      className="w-full max-w-md arrive rounded-4xl border bg-background dark:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]"
+      className="w-full max-w-md arrive rounded-4xl border bg-composer"
     >
       <p className="px-4 pt-3.5 pb-1 text-sm leading-6 text-pretty wrap-break-word">
         {question}

@@ -53,6 +53,7 @@ export type Task = {
   agent: string // the agent it was handed to: computer or coding
   brief: string // what the main agent asked
   title: string // a few words for the user, the main agent's name for it
+  record: string | null // its own log, which names it on the computer it uses; null until it starts
   started: number
   ended: number | null // null while it runs
   outcome: "running" | "done" | "stopped" | "failed"
@@ -92,7 +93,14 @@ export type Item =
   // The runtime's notes outside any task.
   | { kind: "note"; key: string; text: string }
   // A message the user sent while the run worked, where an agent first read it.
-  | { kind: "message"; key: string; id: string; text: string; time: number }
+  | {
+      kind: "message"
+      key: string
+      id: string
+      text: string
+      time: number
+      computers: string[] // the saved computers it names, by id
+    }
   // What the main agent said, where it said it: in a run that works in the background, it talks as it goes.
   | { kind: "reply"; key: string; text: string; time: number; at: number }
   // What the main agent remembered, where it called remember, before what it said after: one chip for the rules one
@@ -140,6 +148,7 @@ export type Shot = { name: string; label: string }
 
 export type Thread = {
   goal: string | null
+  computers: string[] // the saved computers the goal names, by id
   // What the user attached to the message that began it: files of its first log.
   attachments: { file: string; name: string }[]
   // In the order to show them: each where it happened, a task where it was handed over, done or not.
@@ -231,6 +240,7 @@ function optionsOf(value: unknown): QuestionOption[] {
 export function buildThread(events: RunEvent[], messages = t()): Thread {
   const thread: Thread = {
     goal: null,
+    computers: [],
     attachments: [],
     items: [],
     end: null,
@@ -317,6 +327,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
       agent,
       brief,
       title,
+      record: null,
       started: time,
       ended: null,
       outcome: "running",
@@ -343,6 +354,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
     switch (event.type) {
       case "start":
         thread.goal = event.goal
+        thread.computers = event.computers ?? []
         thread.sent = event.sent ?? event.time
         thread.thinking = true
         break
@@ -354,8 +366,8 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
               each.task.agent === event.agent && each.task.brief === event.brief
           )
           if (at < 0) {
-            // Handed over by the runtime, as a message for the desktop the main agent's reply did not hand over
-            // (middleware/chat.py's Mention): its own line, where it started.
+            // No hand-over to match: a task's log read without its turn (lib/logs.ts): its own line, where it
+            // started.
             const handed = task(
               `task-${index}`,
               event.time,
@@ -363,6 +375,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
               event.brief,
               event.title
             )
+            handed.record = event.record ?? null
             add({ kind: "task", key: handed.key, task: handed }, index)
             handedAt.set(handed.key, index)
             running.set(event.id, handed)
@@ -370,6 +383,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
           }
           const [started] = handing.splice(at, 1)
           started.task.started = event.time
+          started.task.record = event.record ?? null
           running.set(event.id, started.task)
         } else {
           end(
@@ -428,6 +442,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
             id: event.id,
             text: event.text,
             time: event.time,
+            computers: event.computers ?? [],
           },
           index
         )

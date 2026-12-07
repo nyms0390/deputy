@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, ModelCallLimitMiddleware
@@ -28,7 +28,9 @@ StopReason = str
 Result = tuple[list[dict], dict]
 
 
-MakeAgent = Callable[[Trajectory, str], "Subagent"]
+# A task's agent, from its log, the rules it is handed and what it holds while it runs (None for an agent that holds
+# nothing).
+MakeAgent = Callable[[Trajectory, str, Any], "Subagent"]
 
 
 @dataclass(frozen=True)
@@ -55,7 +57,6 @@ class Subagent:
         self.context = context
         self.log = log
         self.stop_reason: StopReason | None = None  # None until its task has ended
-        self._start: HumanMessage | None = None  # the task's first message, once it is logged
         self.taught = taught  # the remembered rules its task was handed over with, word for word
         self.task_id = ""  # as the main agent knows it, once it runs
 
@@ -64,7 +65,7 @@ class Subagent:
         raise NotImplementedError
 
     async def steps(self) -> list[str]:
-        return await self.actions_since(self._start) if self._start else []
+        return action_lines(await self.log.store.events(self.log.run))
 
     def words(self) -> list[str]:
         """The user's messages in this run so far, word for word, those the main agent has read included."""
@@ -72,14 +73,6 @@ class Subagent:
 
     def opening(self, task: str, board: Board) -> str:
         return notes.opening(task, self.words(), board.text, self.taught)
-
-    async def actions_since(self, start: HumanMessage) -> list[str]:
-        return action_lines(await self.events_since(start))
-
-    async def events_since(self, start: HumanMessage) -> list[dict]:
-        events = await self.log.store.events(self.log.run)
-        begin = next(n for n, event in enumerate(events) if event.get("message", {}).get("data", {}).get("id") == start.id)
-        return events[begin:]
 
     async def invoke(
         self, model, tools: list, prompt: str, guard: SubagentMiddleware, start: HumanMessage,

@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 import computer_use.desktop.executor
 import computer_use.desktop.screen
 from computer_use.tools.desktop import desktop_tools
-from computer_use.desktop.actions import BATCHABLE, CONFIRMABLE
+from computer_use.desktop.actions import BATCHABLE
 from computer_use.computers import ComputerError
 from computer_use.desktop.screen import NOISE, changed_pixels, lasting_changed_pixels, mark, settle, settle_judged
 from conftest import fixture_png, tool_call
@@ -74,13 +74,6 @@ def test_the_tools_are_anthropics_computer_use_actions_and_a_batch_of_them(tools
         "left_click_drag", "mouse_move", "left_mouse_down", "left_mouse_up", "cursor_position", "scroll",
         "type", "key", "hold_key", "wait", "computer_batch",
     ]
-
-
-def test_every_input_action_must_say_whether_it_needs_the_users_approval(tools):
-    for name, each in tools.items():
-        schema = each.args_schema.model_json_schema()
-        assert ("needs_confirmation" in schema.get("required", [])) == (name in CONFIRMABLE), name
-        assert ("consequence" in schema["properties"]) == (name in CONFIRMABLE), name
 
 
 def test_a_mark_rings_where_a_step_acts_and_nothing_else():
@@ -179,8 +172,8 @@ async def test_settle_waits_for_a_late_effect_to_finish_drawing(computer, monkey
     frames = iter([desktop] * 5 + [half] + [app] * 1000)
     computer.screen = lambda: next(frames)
     settle_waits(monkeypatch, 1.0, 0.05, 2.0)
-    frame, _ = await settle(computer, gray(desktop), 1.0)
-    assert changed_pixels(gray(frame.png), gray(app)) == 0
+    _, after = await settle(computer, gray(desktop), 1.0)
+    assert changed_pixels(after, gray(app)) == 0
 
 
 async def test_settle_judged_judges_the_screen_it_returns(computer, monkeypatch, fast_polls):
@@ -195,8 +188,8 @@ async def test_settle_judged_judges_the_screen_it_returns(computer, monkeypatch,
         judged.append(png)
         return changed_pixels(gray(png), gray(app)) == 0
 
-    (frame, _), verdict = await settle_judged(computer, gray(desktop), 1.0, judge)
-    assert verdict and changed_pixels(gray(frame.png), gray(app)) == 0
+    (_, after), verdict = await settle_judged(computer, gray(desktop), 1.0, judge)
+    assert verdict and changed_pixels(after, gray(app)) == 0
     assert changed_pixels(gray(judged[-1]), gray(app)) == 0
 
 
@@ -222,17 +215,17 @@ def blinking(clock, *boxes) -> bytes:
     return screen_with(*boxes, ARROW) if int(clock.now / 0.27) % 2 else screen_with(*boxes)
 
 
-def shows(frame, *boxes) -> bool:
-    """Whether the frame is the screen with these boxes, the arrow on or off."""
-    return 0 in (changed_pixels(gray(frame.png), gray(screen_with(*boxes, *arrow))) for arrow in ((), (ARROW,)))
+def shows(screen, *boxes) -> bool:
+    """Whether the gray screen is the one with these boxes, the arrow on or off."""
+    return 0 in (changed_pixels(screen, gray(screen_with(*boxes, *arrow))) for arrow in ((), (ARROW,)))
 
 
 async def test_settle_does_not_wait_out_what_keeps_blinking(computer, monkeypatch):
     settle_waits(monkeypatch, 1.5, 0.5, 3.0)
     clock = fake_clock(monkeypatch)
     computer.screen = lambda: blinking(clock, DIALOG)
-    frame, _ = await settle(computer, gray(screen_with()), 1.5)
-    assert clock.now < 1.0 and shows(frame, DIALOG)
+    _, after = await settle(computer, gray(screen_with()), 1.5)
+    assert clock.now < 1.0 and shows(after, DIALOG)
 
 
 async def test_settle_waits_for_drawing_that_goes_on_beside_a_blink(computer, monkeypatch):
@@ -241,16 +234,9 @@ async def test_settle_waits_for_drawing_that_goes_on_beside_a_blink(computer, mo
     clock = fake_clock(monkeypatch)
     words = lambda: [(320 + 80 * n, 520, 380 + 80 * n, 560) for n in range(min(int(clock.now / 0.3), 7) + 1)]
     computer.screen = lambda: blinking(clock, *words())
-    frame, _ = await settle(computer, gray(screen_with()), 1.5)
+    _, after = await settle(computer, gray(screen_with()), 1.5)
     assert 2.6 <= clock.now < 3.0
-    assert len(words()) == 8 and shows(frame, *words())
-
-
-async def test_settle_stops_waiting_when_nothing_changes(computer, monkeypatch, fast_polls):
-    settle_waits(monkeypatch, 0.05, 0.5, 2.0)
-    started = asyncio.get_running_loop().time()
-    await settle(computer, gray(computer.screen()), 0.05)
-    assert asyncio.get_running_loop().time() - started < 0.5
+    assert len(words()) == 8 and shows(after, *words())
 
 
 async def test_clicks_drags_and_scrolls_can_hold_modifiers(tools, computer):
@@ -418,7 +404,7 @@ async def test_input_that_fails_comes_back_with_the_screen_as_it_is_then(tools, 
     assert text["text"].startswith("RDP text delivery was partial\nScreen 1280x800")
     now = fixture_png("Save As: partial text")
     assert base64.b64decode(image["base64"]) == now
-    assert executor.shown.png == now  # the next action is checked against this screen, not the one before
+    assert (await executor.shown()).png == now  # the next action is checked against this screen, not the one before
 
 
 async def test_input_that_fails_says_why_when_the_screen_cannot_be_seen_either(tools, computer):

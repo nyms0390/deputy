@@ -113,7 +113,7 @@ class Confirmations:
     async def _marked(self, name: str, args: dict) -> bytes | None:
         """The screen the agent decided from, where the step acts marked: its points, or the pointer for a click without
         one. Keys go wherever the focus is, so they mark nothing."""
-        shown = self.executor.shown
+        shown = await self.executor.shown()
         if shown is None:
             return None
         points = [tuple(args[key]) for key in ("start_coordinate", "coordinate") if args.get(key)]

@@ -1,19 +1,20 @@
 """Run lifecycle shared by the HTTP endpoints: task ownership, steering messages, drafts, and cancellation.
 
-Drafts and inboxes exist only while a run is active here. Another server sharing the desktop shows through the
-desktop lock.
+Drafts and inboxes exist only while a run is active here. Another server's run on a desktop shows through that
+desktop's run lock.
 """
 
 import asyncio
 import traceback
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 
 from computer_use.agent.session import Session
 from computer_use.agent.inbox import Inbox, Message
 from computer_use.agent.title import Titles
 from computer_use.streaming import Draft, Live
-from computer_use.storage import LOCAL_USER, TURN, RunStore
+from computer_use.storage import TURN, RunStore
+from computer_use.users import LOCAL_USER
 from computer_use.config import Approvals, RunChoices
 
 
@@ -55,12 +56,15 @@ class Runner:
         self.following: set[asyncio.Task] = set()  # runs being started with what an ended run did not read
         self.closing = False  # the server is shutting down: what its runs did not read goes nowhere
 
+    def active_sessions(self, user: str | None = None) -> Iterator[tuple[str, str, Running]]:
+        """Yield the conversation, first run ID and live state of each started session visible to the caller."""
+        for thread, session in self.runs.items():
+            if session.run is not None and user in (None, session.user):
+                yield thread, session.run, session
+
     def running(self, user: str | None = None) -> dict[str, str]:
         """The runs in progress, by conversation; only `user`'s, when given."""
-        return {
-            thread: each.run for thread, each in self.runs.items()
-            if each.run is not None and user in (None, each.user)
-        }
+        return {thread: run for thread, run, _ in self.active_sessions(user)}
 
     def session(self, run: str) -> Running | None:
         """The session `run` began, or None if it ended or was not started here."""
@@ -70,10 +74,11 @@ class Runner:
         return each.inbox if (each := self.session(run)) is not None else None
 
     def send(
-        self, thread: str, text: str, choices: RunChoices = RunChoices(), queued: bool = False
+        self, thread: str, text: str, choices: RunChoices = RunChoices(), queued: bool = False,
+        computers: Sequence[str] = (),
     ) -> tuple[str, Message] | None:
-        """Hand a message to the conversation's run, or `queued` for the run after it: (its id, the message), or None
-        when the conversation has no run here. ConversationBusy while its run is starting. The run keeps the models
+        """Hand a message, naming `computers` by id, to the conversation's run, or `queued` for the run after it: (its
+        id, the message), or None when the conversation has no run here. ConversationBusy while its run is starting. The run keeps the models
         it started with: those sent now are the next run's. Approvals apply from its next step that needs them."""
         running = self.runs.get(thread)
         if running is None:
@@ -81,7 +86,7 @@ class Runner:
         if running.run is None:
             raise ConversationBusy(None)
         running.choices = choices
-        return running.run, running.inbox.put(text, queued)
+        return running.run, running.inbox.put(text, queued, computers)
 
     def choose(self, run: str, approvals: Approvals) -> bool:
         """Sets how a run answers its next step that needs approval; False if it ended or is not here."""
@@ -107,8 +112,7 @@ class Runner:
         max_steps: int,
         *,
         thread: str | None = None,
-        force_computer: bool = False,
-        take_control: bool = False,
+        computers: Sequence[str] = (),
         choices: RunChoices = RunChoices(),
         project: str | None = None,
         user: str = LOCAL_USER,
@@ -116,10 +120,9 @@ class Runner:
         media: Sequence[dict] = (),
         kept: Callable[[], Awaitable[None]] | None = None,
     ) -> str:
-        """Starts a run in the background and returns its id once its log exists; `media` are the content blocks of what
-        the user attached to the message, and `kept` is called once the run has stored them.
-        ConversationBusy while the conversation has a run in progress; DesktopBusy, for a message for the desktop,
-        while another run has it."""
+        """Starts a run in the background and returns its id once its log exists; `computers` are the saved computers
+        the message names, by id, `media` the content blocks of what the user attached to it, and `kept` is called once the run has stored them.
+        ConversationBusy while the conversation has a run in progress."""
         running = Running(None, None, Inbox(), max_steps, Draft(), choices, user, goal)
         if thread is not None:
             if thread in self.runs:
@@ -150,7 +153,7 @@ class Runner:
         task = asyncio.create_task(
             self.start_turn(
                 goal, max_steps=max_steps, store=self.store.of(user),
-                listeners=listeners, thread=thread, force_computer=force_computer, take_control=take_control,
+                listeners=listeners, thread=thread, computers=computers,
                 inbox=running.inbox, draft=running.draft, choices=choices,
                 titles=self.titles, approvals=lambda: running.choices.approvals, project=project,
                 opened=lambda session: setattr(running, "session", session), sent=sent, media=media, kept=kept,
@@ -158,7 +161,7 @@ class Runner:
         )
         try:
             await asyncio.wait([started, task], return_when=asyncio.FIRST_COMPLETED)
-            if not started.done():  # it failed before it began, e.g. another run has the desktop
+            if not started.done():  # it failed before it began
                 started.cancel()
                 task.result()
         except BaseException:
@@ -197,13 +200,14 @@ class Runner:
         first, *rest = sorted(unread, key=lambda message: message.queued)  # stable: in the order sent
         try:
             await self.start(
-                first.text, max_steps, thread=thread, choices=choices, user=user, sent=first.time
+                first.text, max_steps, thread=thread, computers=first.computers, choices=choices, user=user,
+                sent=first.time,
             )
-        except Exception as error:  # e.g. another run took the desktop meanwhile
+        except Exception as error:  # it could not start: printed, and the messages go nowhere
             traceback.print_exception(error)
             return
         for message in rest:
-            self.runs[thread].inbox.put(message.text, message.queued)
+            self.runs[thread].inbox.put(message.text, message.queued, message.computers)
 
     async def stop_one(self, run: str) -> bool:
         """Stops one log of a session, a turn or a task; the rest goes on. False if not in progress here."""

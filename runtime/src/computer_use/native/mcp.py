@@ -35,7 +35,7 @@ class Connection:
         parts = urlsplit(url.strip())
         fingerprint = parts.path.strip("/").lower()
         if parts.scheme != "https" or not parts.hostname or not parts.username or not re.fullmatch("[0-9a-f]{64}", fingerprint):
-            raise ValueError(f"WINDOWS_TOOLS_URL must be {URL_SHAPE}.")
+            raise ValueError(f"A Windows Tools URL must be {URL_SHAPE}.")
         return cls(parts.hostname, parts.port or 8767, unquote(parts.username), fingerprint)
 
 
@@ -44,8 +44,8 @@ def check_certificate(connection: Connection, certificate: bytes) -> None:
     if hashlib.sha256(certificate).hexdigest() != connection.fingerprint:
         raise HostError(
             "certificate_changed",
-            "The Windows Tools host's certificate is not the one in WINDOWS_TOOLS_URL. If the host was set up again, "
-            "put its new line in WINDOWS_TOOLS_URL.",
+            "The Windows Tools host's certificate is not the one in the computer's Windows Tools URL. If the host was "
+            "set up again, put its new line in the computer's settings.",
             sent=False,
         )
 
@@ -66,7 +66,7 @@ def https(connection: Connection) -> Post:
                 raise HostError("unreachable", (
                     f"The Windows Tools host did not answer: {error}. Sign in to Windows as its account and allow port "
                     f"{connection.port}; if the computer's address changed, run the installer again and put its new "
-                    "line in WINDOWS_TOOLS_URL."
+                    "line in the computer's settings."
                 ), sent=False) from None
             try:
                 client.request("POST", path, json.dumps(body, ensure_ascii=False).encode(), {
@@ -79,8 +79,8 @@ def https(connection: Connection) -> Post:
                 raise HostError("no_reply", f"The Windows Tools host did not reply: {error}") from None
             if response.status == 401:
                 raise HostError("unauthorized", (
-                    "The Windows Tools host refused the token in WINDOWS_TOOLS_URL. Copy the installer's line into it "
-                    "again."
+                    "The Windows Tools host refused the token in the computer's Windows Tools URL. Copy the installer's "
+                    "line into the computer's settings again."
                 ), sent=False)
             if response.status not in (200, 202):
                 raise HostError("http_error", f"The Windows Tools host answered HTTP {response.status}.")

@@ -1,19 +1,15 @@
 """Shared model-facing content and call results."""
 
 import base64
-import re
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import InjectedToolCallId
 
 from computer_use.events import ActionReason
+from computer_use.files.media import EXTENSION, MEDIA_TYPES
 
 CallId = Annotated[str, InjectedToolCallId]
-# The media a model reads (screenshots, what the user attached), by type: the extension each is kept under.
-MEDIA_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "application/pdf": "pdf"}
-# Any other file the user attaches is kept under its own extension, as far as this reads one.
-EXTENSION = re.compile(r"\.([A-Za-z0-9]{1,10})$")
 
 
 def image_block(png: bytes) -> dict:

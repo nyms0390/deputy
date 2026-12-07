@@ -5,14 +5,15 @@ conversation's tasks share; tasks of one conversation run side by side. Commands
 use bash with only PATH, HOME, TMPDIR, LANG and PYTHONSAFEPATH, confined to their
 folder (sandbox.py), in a process group stopped as a unit when the command returns.
 The socket answers only callers outside this container, so a command cannot use
-it. Files persist until the conversation is deleted or the container restarts.
-The runtime uses HTTP over SOCKET in a shared volume; without SOCKET, the server
-listens on PORT.
+it. Files stay on the workspace volume until the conversation is deleted or goes
+unused for IDLE_DAYS (expire). The runtime uses HTTP over SOCKET in a shared
+volume; without SOCKET, the server listens on PORT.
 
 POST /run   {thread, task, script, seconds} -> {code, output, cut}; code null on timeout
 POST /write {thread, path, content}         -> {path, bytes}
 PUT /files?thread=&path=[&source=], the file -> {path, bytes, written}; keeps the same or a newer source run
 HEAD /files?thread=&path=[&source=]         -> 200 when that revision or newer is there, else 404
+GET /files?thread=&path=                    -> the file's bytes; 404 when missing
 POST /stop  {task}                          -> {stopped}
 POST /delete {thread}                       -> {deleted}; false when it had no folder
 GET /status                                -> {ok: true}
@@ -33,6 +34,7 @@ import socketserver
 import subprocess
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -50,12 +52,15 @@ MAX_BODY = 8 * 1024 * 1024
 # The largest file a download reads or a PUT writes.
 MAX_FILE = 32 * 1024 * 1024
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")  # a conversation's or a task's
+# A folder no request has used for this long goes, as do the folders of conversations never deleted (an eval's) or
+# deleted while the runner was out of reach. Checked at start and then hourly.
+IDLE_DAYS = 30
+EXPIRE_SECONDS = 3600
 
 running: dict[str, subprocess.Popen] = {}  # each task's command in progress
 lock = threading.Lock()
-files_lock = threading.Lock()  # a conditional PUT's check and write belong to the same operation
-# The originating run of each attachment. Like the workspace, this lasts until the runner restarts.
-sources: dict[str, dict[str, str]] = {}
+# A conditional PUT's check and write belong to the same operation, as do an expiry's check and delete.
+files_lock = threading.RLock()
 
 
 class Refused(ValueError):
@@ -63,12 +68,46 @@ class Refused(ValueError):
 
 
 def folder(thread: str) -> Path:
-    """The conversation's working folder, made on first use."""
+    """The conversation's working folder, made on first use and marked as used now."""
     if not isinstance(thread, str) or not ID.fullmatch(thread):
         raise Refused("thread must be a conversation id")
     path = WORKSPACE / thread
-    path.mkdir(parents=True, exist_ok=True)
+    with files_lock:
+        path.mkdir(parents=True, exist_ok=True)
+        mark_used(thread)
     return path
+
+
+def mark_used(thread: str) -> None:
+    """Note the conversation as used now; the caller holds files_lock. A mark that cannot be written, as on a full
+    disk, is let go: it only makes the folder look older, and a command must still be able to free the space."""
+    with contextlib.suppress(OSError):
+        save(thread, used=time.time())
+
+
+def record(thread: str) -> Path:
+    """What the runner keeps of a conversation, as JSON: when it was last used ("used") and the originating run of
+    each of its attachments ("sources"). Beside the folders, where commands cannot write, and under a name no
+    conversation's folder can have. The time is kept inside, not as the file's: a command can change that."""
+    return WORKSPACE / ".conversations" / f"{thread}.json"
+
+
+def load(thread: str) -> dict:
+    """The conversation's record; {} for none or a broken one, whose attachments are then put again. One a command
+    made unreadable raises PermissionError, so expiry passes over it."""
+    try:
+        return json.loads(record(thread).read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def save(thread: str, **changes) -> None:
+    """Change the conversation's record, whole or not at all. The caller holds files_lock."""
+    path = record(thread)
+    path.parent.mkdir(exist_ok=True)
+    written = path.with_name(f"{path.name}.tmp")
+    written.write_text(json.dumps({**load(thread), **changes}))
+    os.replace(written, path)
 
 
 def delete(thread: str) -> bool:
@@ -77,7 +116,7 @@ def delete(thread: str) -> bool:
     if not isinstance(thread, str) or not ID.fullmatch(thread):
         raise Refused("thread must be a conversation id")
     with files_lock:
-        sources.pop(thread, None)
+        record(thread).unlink(missing_ok=True)
         path = WORKSPACE / thread
         if path.is_symlink() or path.is_file():
             path.unlink()
@@ -86,6 +125,30 @@ def delete(thread: str) -> bool:
             return False
         shutil.rmtree(path)
         return True
+
+
+def expire() -> list[str]:
+    """Delete the conversations' folders no request has used for IDLE_DAYS; returns their ids."""
+    cutoff = time.time() - IDLE_DAYS * 24 * 3600
+    expired = []
+    for path in WORKSPACE.iterdir():
+        with files_lock, contextlib.suppress(OSError):  # one that cannot go now is tried again next time
+            if not ID.fullmatch(path.name):
+                continue
+            used = load(path.name).get("used")
+            if used is None:  # its record is broken or gone: its time starts now
+                mark_used(path.name)
+            elif used < cutoff:
+                delete(path.name)
+                expired.append(path.name)
+    return expired
+
+
+def expire_hourly() -> None:
+    while True:
+        with contextlib.suppress(OSError):  # as when the workspace cannot be listed: next time, then
+            expire()
+        time.sleep(EXPIRE_SECONDS)
 
 
 def inside(base: Path, name: str) -> Path:
@@ -161,7 +224,7 @@ def write(thread: str, path: str, content: str) -> dict:
 
 def current(thread: str, target: Path, source: str | None) -> bool:
     """An existing file from this source run or a later one (run ids sort by time), including the agent's edits."""
-    return target.is_file() and (source is None or sources.get(thread, {}).get(str(target), "") >= source)
+    return target.is_file() and (source is None or load(thread).get("sources", {}).get(str(target), "") >= source)
 
 
 def put(thread: str, path: str, data: bytes, source: str | None = None) -> dict:
@@ -174,7 +237,7 @@ def put(thread: str, path: str, data: bytes, source: str | None = None) -> dict:
             return {"path": shown, "bytes": target.stat().st_size, "written": False}
         write_beneath(thread, shown, data)
         if source is not None:
-            sources.setdefault(thread, {})[str(target)] = source
+            save(thread, sources={**load(thread).get("sources", {}), str(target): source})
         return {"path": shown, "bytes": len(data), "written": True}
 
 
@@ -242,6 +305,9 @@ def read(thread: str, path: str) -> bytes:
             os.close(descriptor)
         if len(data) > MAX_FILE:
             raise Refused(f"the file is over {MAX_FILE} bytes")
+        with files_lock:  # a download is a use, of a folder expiry has not taken meanwhile
+            if (WORKSPACE / thread).is_dir():
+                mark_used(thread)
         return data
     except FileNotFoundError:
         raise
@@ -312,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
                 there = url.path == "/files" and current(thread, inside(
                     folder(thread), query.get("path", [None])[0]
                 ), query.get("source", [None])[0])
-        except (Refused, ValueError):
+        except (ValueError, OSError):  # refused, or the folder or its record cannot be used
             there = False
         self.send_response(200 if there else 404)
         self.send_header("Content-Length", "0")
@@ -351,6 +417,7 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
 
 
 if __name__ == "__main__":
+    threading.Thread(target=expire_hourly, daemon=True).start()
     if SOCKET:
         Path(SOCKET).unlink(missing_ok=True)  # left by the runner's last start
         UnixHTTPServer(SOCKET, Handler).serve_forever()

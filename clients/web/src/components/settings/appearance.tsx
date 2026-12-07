@@ -31,7 +31,7 @@ import {
 } from "@/lib/appearance"
 import { PRESETS } from "@/lib/themes"
 import { useT } from "@/lib/i18n"
-import { Card, Group, Row } from "@/components/settings/layout"
+import { Group, Row, Rows } from "@/components/settings/layout"
 
 const MODES: Mode[] = ["system", "light", "dark"]
 
@@ -146,7 +146,7 @@ export function Appearance() {
   ]
   return (
     <Group title={t.settings.appearance}>
-      <Card>
+      <Rows>
         {/* The picture chosen is ringed, each named under it. */}
         <Row label={t.settings.mode}>
           <RadioGroup
@@ -221,7 +221,7 @@ export function Appearance() {
             ))}
           </CollapsibleContent>
         </Collapsible>
-      </Card>
+      </Rows>
     </Group>
   )
 }

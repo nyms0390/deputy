@@ -3,6 +3,7 @@ import { type CSSProperties } from "react"
 import { store } from "@/lib/store"
 import {
   DEFAULT_THEME,
+  takeoverOf,
   type Preset,
   type Seed,
   type Variant,
@@ -12,8 +13,8 @@ import {
 // two. A theme is three colors (lib/themes.ts) and the one it started from; the colors can
 // be changed one by one, and the theme stays named as it was. All of it is kept in this browser. It ends up on <html>:
 // the mode as data-mode, the mode's three colors as --theme-surface, --theme-ink and --theme-accent, which index.css
-// works every other color out from. index.html sets them once before the first paint, so the page never flashes other
-// colors; from then on they are kept here.
+// works every other color out from, and the theme's --takeover. index.html sets the three once before the first paint,
+// so the page never flashes other colors; from then on they are kept here.
 
 export type Mode = "system" | "light" | "dark"
 
@@ -75,9 +76,16 @@ function applied(mode: Mode, themes: Record<Variant, ThemeChoice>) {
   const resolved: Variant =
     mode === "system" ? (systemDark.matches ? "dark" : "light") : mode
   const root = document.documentElement
+  // The whole page takes the new colors in one frame (index.css): the styles are worked out once with no
+  // transitions, so none starts when they come back.
+  root.dataset.themeChanging = ""
   root.dataset.mode = resolved
-  for (const [name, value] of Object.entries(seedStyle(themes[resolved])))
+  for (const [name, value] of Object.entries(
+    themeStyle(themes[resolved], resolved)
+  ))
     root.style.setProperty(name, value)
+  void getComputedStyle(root).color
+  delete root.dataset.themeChanging
   return { mode, resolved, themes }
 }
 
@@ -113,6 +121,14 @@ export function seedStyle(seed: Seed) {
     "--theme-surface": seed.surface,
     "--theme-ink": seed.ink,
     "--theme-accent": seed.accent,
+  } as CSSProperties & Record<string, string>
+}
+
+/** A mode's theme as the properties index.css reads: its three colors, and its own takeover color. */
+export function themeStyle(choice: ThemeChoice, variant: Variant) {
+  return {
+    ...seedStyle(choice),
+    "--takeover": takeoverOf(choice.id, variant),
   } as CSSProperties & Record<string, string>
 }
 

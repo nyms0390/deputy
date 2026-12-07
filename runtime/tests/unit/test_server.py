@@ -6,6 +6,7 @@ import fractions
 import io
 import json
 from typing import Any
+from unittest.mock import AsyncMock
 
 import aioice.ice
 import httpx
@@ -15,27 +16,31 @@ from aiortc import RTCConfiguration, RTCPeerConnection, RTCRtpCodecParameters, R
 from av import VideoFrame
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import SecretStr
+from pymongo import AsyncMongoClient
 from pymongo.asynchronous.collection import AsyncCollection
 from pyee.asyncio import AsyncIOEventEmitter
 
 import computer_use.agent.main_agent as main_agent
 import computer_use.agent.title as title
 import computer_use.server as server
-from computer_use.prompts.computer import DESKTOP_ASKED, DESKTOP_BUSY
+from computer_use.prompts.computer import computers_named, desktop_busy
 from computer_use.desktop import webrtc
-from computer_use.desktop.control import ControlFile, RunLock
 from computer_use.desktop.webrtc import ScreenShare, ScreenTrack
 from computer_use.agent.history import has_title
 from computer_use.storage.files import FileRuns
 from computer_use.storage.mongo import MongoRuns
 from computer_use.server import create_app
-from computer_use.computers import ComputerError
+from computer_use.computers import ComputerClosed, ComputerError
 from computer_use.config import Settings
 from computer_use.adapters import build_stores
 from computer_use.runner import Runner
-from computer_use.storage import FORMAT, LOCAL_USER, summarize
+from computer_use.sandbox import CodeRunnerError
+from computer_use.storage import FORMAT, summarize
+from computer_use.users import LOCAL_USER
 from computer_use.streaming import LiveStream
-from conftest import BIG, OTHER, SMALL
+from conftest import TEST_DESKTOP
+from conftest import run_lock
+from conftest import BIG, OTHER, SMALL, desktops_of
 from conftest import (
     runner_of,
     DATABASES, SCRIPTED_TITLE, ScriptedModel, StreamingModel, delegate, listed_runs, listed_sessions, settings_for, tool_call,
@@ -51,7 +56,7 @@ def settings(request, tmp_path) -> Settings:
 
 @pytest.fixture
 async def client(settings, computer):
-    app = create_app(settings, max_steps=10, computer=computer)
+    app = create_app(settings, max_steps=10, desktops=desktops_of(computer, settings))
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
     ) as client:
@@ -61,13 +66,21 @@ async def client(settings, computer):
 @pytest.fixture
 async def runs(settings):
     """The local user's runs in the server's store, as another process sees them."""
-    store, _, _ = build_stores(settings)
+    store, *_ = build_stores(settings)
     yield store.of(LOCAL_USER)
     await store.close()
 
 
 async def test_stopping_the_server_stores_the_events_still_on_their_way(settings, computer, monkeypatch):
     insert = AsyncCollection.insert_one
+    close = AsyncMongoClient.close
+    closed = []
+
+    async def counted_close(client):
+        closed.append(client)
+        await close(client)
+
+    monkeypatch.setattr(AsyncMongoClient, "close", counted_close)
 
     async def slow_insert(collection, *args, **kwargs):  # a database that answers late
         await asyncio.sleep(0.2)
@@ -76,13 +89,14 @@ async def test_stopping_the_server_stores_the_events_still_on_their_way(settings
     monkeypatch.setattr(AsyncCollection, "insert_one", slow_insert)
     built = []
     monkeypatch.setattr(server, "build_stores", lambda settings: built.append(build_stores(settings)) or built[-1])
-    app = create_app(settings, max_steps=10, computer=computer)
+    app = create_app(settings, max_steps=10, desktops=desktops_of(computer, settings))
     async with app.router.lifespan_context(app):
-        runs = built[0][0].of(LOCAL_USER)
+        runs = built[0].runs.of(LOCAL_USER)
         run = await runs.create()
         runs.append(run, {"type": "note", "text": "on its way"})  # not flushed: the server stops at once
 
-    store, _, _ = build_stores(settings)
+    assert len(closed) == (1 if settings.database else 0)
+    store, *_ = build_stores(settings)
     assert [event["text"] for event in await store.of(LOCAL_USER).events(run)] == ["on its way"]
     await store.close()
 
@@ -101,28 +115,10 @@ async def png(runs, run: str, name: str, size: tuple[int, int], color: str = "bl
 async def until_idle(client) -> dict:
     for _ in range(200):
         status = (await client.get("/api/status")).json()
-        if not status["running"] and status["active"] is None:
+        if not status["running"] and not any(each["active"] for each in status["desktops"]):
             return status
         await asyncio.sleep(0.01)
     raise AssertionError("the run did not end")
-
-
-async def test_the_agent_uses_the_control_supplied_by_the_server(settings, computer, monkeypatch):
-    control = ControlFile(settings.data_dir / "injected-control.json")
-    control.write("user", "manual work")
-    monkeypatch.setattr(server, "build_control", lambda _: control)
-    monkeypatch.setattr(server, "build_code_runner", lambda _: None)
-    use_script(monkeypatch, [AIMessage("Checked the screen.")])
-    app = create_app(settings, max_steps=10, computer=computer)
-    async with app.router.lifespan_context(app), httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://localhost",
-    ) as api:
-        response = await api.post("/api/runs", json={"goal": "check the screen", "computer": True, "take_control": True})
-        assert response.status_code == 201
-        status = await until_idle(api)
-        assert status["error"] is None
-        assert control.read().allows_input("agent")
-        assert not settings.control_path.exists()
 
 
 @pytest.mark.parametrize(("password", "offered"), [
@@ -131,7 +127,7 @@ async def test_the_agent_uses_the_control_supplied_by_the_server(settings, compu
 ])
 async def test_a_turn_server_is_offered_only_with_its_password(settings, computer, password, offered):
     update = {"turn_url": "turn:localhost:3478", "turn_password": SecretStr(password) if password else None}
-    app = create_app(settings.model_copy(update=update), max_steps=10, computer=computer)
+    app = create_app(settings.model_copy(update=update), max_steps=10, desktops=desktops_of(computer, settings))
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
     ) as api:
@@ -139,15 +135,12 @@ async def test_a_turn_server_is_offered_only_with_its_password(settings, compute
 
 
 async def test_generated_files_download_as_attachments(settings, computer, code_runner, monkeypatch):
-    from unittest.mock import AsyncMock
-    from computer_use.sandbox import CodeRunnerError
-
     data = "方案,金額\nA,90720\n".encode()
     code_runner.read = AsyncMock(return_value=data)
     code_runner.delete = AsyncMock(side_effect=CodeRunnerError("gone"))  # deleting goes on without it
     monkeypatch.setattr("computer_use.server.build_code_runner", lambda _: code_runner)
     use_script(monkeypatch, [], main=[AIMessage("Done.")])
-    app = create_app(settings, max_steps=10, computer=computer)
+    app = create_app(settings, max_steps=10, desktops=desktops_of(computer, settings))
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost",
     ) as api:
@@ -199,7 +192,7 @@ async def test_a_run_streams_its_events_and_shows_in_the_list(client, monkeypatc
     events = sse((await client.get(f"/api/runs/{run}/events")).text)
     assert events[0][1] | {"time": 0} == {
         "type": "start", "v": FORMAT, "kind": "turn", "run": run, "thread": run, "session": run, "goal": "open start",
-        "time": 0, "model": "openai:gpt-6.1-terra", "main_model": "openai:gpt-6.1-terra", "computer": False,
+        "time": 0, "model": "openai:gpt-6.1-terra", "main_model": "openai:gpt-6.1-terra", "computers": [],
         "approvals": "ask", "project": None, "user": "local",
     }
     end = next(data for _, data in events if data.get("type") == "end")  # the title may come after it
@@ -500,7 +493,7 @@ async def test_a_project_keeps_its_id_when_renamed_and_names_are_one_each(client
     assert [each["name"] for each in (await client.get("/api/projects")).json()] == ["大客戶"]
 
 
-def test_the_list_says_when_a_run_ended_and_whether_it_failed(tmp_path):
+def test_the_list_says_when_a_run_ended_and_whether_it_failed():
     start = {"type": "start", "v": FORMAT, "kind": "turn", "session": "s", "thread": "t1", "goal": "open start", "time": 10}
 
     def ended(reason: str) -> dict:
@@ -547,29 +540,24 @@ async def test_a_task_is_stopped_by_its_log_and_the_conversation_goes_on(client,
     assert (await client.post(f"/api/conversations/{run}/stop")).status_code == 409
 
 
-async def test_one_run_has_the_desktop_and_a_stopped_run_carries_on_in_its_conversation(client, computer, monkeypatch):
+async def test_a_task_holds_the_desktop_by_its_log_and_a_stopped_run_carries_on_in_its_conversation(
+    client, computer, monkeypatch,
+):
     held, pressing, presses = blocking_press(computer)
     use_script(monkeypatch, [
         AIMessage(content="", tool_calls=[tool_call("c1", "key", text="win")]),
         AIMessage(content="Done."),
     ])
-    first, second = await asyncio.gather(  # sent together, both for the desktop: only one may start
-        client.post("/api/runs", json={"goal": "open start", "computer": True}),
-        client.post("/api/runs", json={"goal": "other", "computer": True}),
-    )
-    run = (first if first.status_code == 201 else second).json()["id"]
+    run = (await client.post("/api/runs", json={"goal": "open start", "computers": [TEST_DESKTOP]})).json()["id"]
 
     await pressing.wait()
-    busy = await client.post("/api/runs", json={"goal": "something else", "computer": True})
     status = (await client.get("/api/status")).json()
     stopped = await client.post(f"/api/conversations/{run}/stop")
     events = sse((await client.get(f"/api/runs/{run}/events")).text)
 
-    assert sorted([first.status_code, second.status_code]) == [201, 409]
     # The desktop is held by the task at work on it, by its log.
     (task,) = status["running"][0]["tasks"]
-    assert busy.status_code == 409 and busy.json() | {"error": ""} == {"error": "", "reason": "desktop", "run": task}
-    assert (status["active"], status["running"]) == (
+    assert (status["desktops"][0]["active"], status["running"]) == (
         task, [{"run": run, "thread": run, "goal": "open start", "turn": None, "tasks": [task], "pending": [], "queued": [], "read": []}]
     )
     assert [item["id"] for item in await listed_sessions(client)] == [run]
@@ -596,10 +584,10 @@ async def test_one_run_has_the_desktop_and_a_stopped_run_carries_on_in_its_conve
     assert len(presses) == 1
 
 
-async def test_other_conversations_go_on_while_one_uses_the_desktop(client, settings, computer, monkeypatch):
+async def test_other_conversations_go_on_while_one_uses_the_desktop(client, computer, monkeypatch):
     held, pressing, _ = blocking_press(computer)
     use_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("c1", "key", text="win")])])
-    desktop = (await client.post("/api/runs", json={"goal": "open start", "computer": True})).json()["id"]
+    desktop = (await client.post("/api/runs", json={"goal": "open start", "computers": [TEST_DESKTOP]})).json()["id"]
     await pressing.wait()
 
     use_script(monkeypatch, [], main=[AIMessage("Paris.")])
@@ -618,18 +606,16 @@ async def test_other_conversations_go_on_while_one_uses_the_desktop(client, sett
             break
         await asyncio.sleep(0.01)
     again = await client.post("/api/runs", json={"goal": "next", "thread": desktop})
-    forced = await client.post("/api/runs", json={"goal": "open notepad", "computer": True, "thread": question["thread"]})
 
     answered = sse((await client.get(f"/api/runs/{question['id']}/events")).text)
     # The run's title is written as it comes, which may be after its end.
     assert next(data for _, data in answered if data.get("type") == "end")["summary"] == "Paris."
     events = [data for _, data in sse((await client.get(f"/api/runs/{refused.json()['id']}/events")).text)]
     handed = next(event for event in events if event.get("type") == "action")
-    assert (handed["status"], handed["result"]) == ("error", "Not executed: " + DESKTOP_BUSY)
+    assert (handed["status"], handed["result"]) == ("error", "Not executed: " + desktop_busy(0))
     end = next(event for event in events if event.get("type") == "end")
     assert end["stop_reason"] == "replied"
     assert again.status_code == 202 and again.json()["id"] == desktop  # it goes to that run, stopped below
-    assert forced.status_code == 409 and forced.json()["reason"] == "desktop"
     assert computer.calls == []  # only the first task's key press, which never finished
     held.set()
     await client.post(f"/api/conversations/{desktop}/stop")
@@ -674,7 +660,7 @@ async def test_a_message_sent_while_the_conversation_works_goes_to_its_run(
         AIMessage(content="", tool_calls=[tool_call("c2", "key", text="esc")]),
         AIMessage(content="Opened and closed Start."),
     ])
-    run = (await client.post("/api/runs", json={"goal": "open start", "computer": True})).json()["id"]
+    run = (await client.post("/api/runs", json={"goal": "open start", "computers": [TEST_DESKTOP]})).json()["id"]
     await pressing[0].wait()
 
     sent = await client.post("/api/runs", json={"goal": "and close it", "thread": run})
@@ -827,7 +813,7 @@ async def test_a_title_made_after_its_run_ended_reaches_the_list_but_not_the_run
 
 
 @pytest.mark.parametrize("action", ["rename", "delete"])
-async def test_a_late_title_respects_conversation_changes(client, settings, monkeypatch, action):
+async def test_a_late_title_respects_conversation_changes(client, monkeypatch, action):
     use_script(monkeypatch, [], main=[AIMessage("Paris.")])
     namer = GatedModel(
         messages=iter([AIMessage('{"title":"Capital of France"}')]), received=[], bindings=[],
@@ -915,9 +901,9 @@ async def test_how_steps_are_approved_changes_for_a_run_in_progress_and_only_for
     assert (wrong.status_code, ended.status_code, unknown.status_code) == (400, 409, 404)
 
 
-async def test_what_runs_did_not_read_goes_nowhere_as_the_server_shuts_down(settings, computer, control, monkeypatch):
+async def test_what_runs_did_not_read_goes_nowhere_as_the_server_shuts_down(settings, computer, monkeypatch):
     main = gated_main_agent(monkeypatch, "Paris.")
-    runner = runner_of(settings, computer, control)
+    runner = runner_of(settings, computer)
     run = await runner.start("capital of France?", 10)
     await main.asked.wait()
 
@@ -928,12 +914,12 @@ async def test_what_runs_did_not_read_goes_nowhere_as_the_server_shuts_down(sett
     assert runner.running() == {}
 
 
-async def test_stopping_with_no_runs_or_two(settings, computer, control, monkeypatch):
-    await runner_of(settings, computer, control).stop()
+async def test_stopping_with_no_runs_or_two(settings, computer, monkeypatch):
+    await runner_of(settings, computer).stop()
     held, pressing, _ = blocking_press(computer)
     use_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("c1", "key", text="win")])])
-    runner = runner_of(settings, computer, control)
-    desktop = await runner.start("open start", 10, force_computer=True)
+    runner = runner_of(settings, computer)
+    desktop = await runner.start("open start", 10, computers=[TEST_DESKTOP])
     await pressing.wait()
     blocked, answering = asyncio.Event(), asyncio.Event()
 
@@ -960,15 +946,13 @@ async def test_a_run_of_another_server_sharing_the_desktop_holds_it_and_shows_wh
     start = runs.append(run, {"type": "start", "v": FORMAT, "kind": "turn", "session": run, "run": run, "thread": run, "goal": "save", "history": []})
     await runs.flush(run)
 
-    with RunLock(settings.run_lock_path) as lock:  # as the eval's server holds it for its run
+    with run_lock(settings) as lock:  # as the eval's server holds it for its run
         lock.name(run)
         status = (await client.get("/api/status")).json()
-        busy = await client.post("/api/runs", json={"goal": "something else", "computer": True})
         events = sse((await client.get(f"/api/runs/{run}/events")).text)
         stopped = await client.post(f"/api/runs/{run}/stop")
 
-    assert (status["active"], status["running"]) == (run, [])  # running: this server's runs
-    assert (busy.status_code, busy.json()["reason"], busy.json()["run"]) == (409, "desktop", run)
+    assert (status["desktops"][0]["active"], status["running"]) == (run, [])  # running: this server's runs
     assert events == [("message", start), ("done", {})]
     assert stopped.status_code == 409  # its own server stops it
     assert [item["id"] for item in await listed_sessions(client)] == [run]
@@ -991,7 +975,7 @@ async def test_a_follow_up_continues_the_conversation(client, monkeypatch):
 
 
 async def test_deleting_a_conversation_erases_its_runs_and_nothing_brings_them_back(
-    client, settings, computer, monkeypatch
+    client, computer, monkeypatch
 ):
     done = AIMessage(content="Done.")
     use_script(monkeypatch, [done])
@@ -1085,8 +1069,8 @@ async def test_a_deleted_runs_events_and_screenshots_are_gone(client, monkeypatc
     shot = next(name for name in (await client.get(f"/api/runs/{task}/events?full=1")).text.split('"') if name.endswith(".png"))
     assert (await client.get(f"/api/runs/{task}/files/{shot}")).status_code == 200
     assert (await client.delete(f"/api/conversations/{run}")).status_code == 200
-    assert (await client.get(f"/api/runs/{run}/events")).status_code == 404
-    assert (await client.get(f"/api/runs/{run}/files/{shot}")).status_code == 404
+    assert (await client.get(f"/api/runs/{task}/events")).status_code == 404
+    assert (await client.get(f"/api/runs/{task}/files/{shot}")).status_code == 404
 
 
 async def test_moving_a_conversation_lists_it_under_another_project_or_none(client, monkeypatch):
@@ -1114,7 +1098,7 @@ async def test_moving_a_conversation_lists_it_under_another_project_or_none(clie
     assert (await client.patch(f"/api/conversations/{first}", json={})).status_code == 400
 
 
-def test_the_users_title_stands_over_the_runtimes_whichever_came_last(tmp_path):
+def test_the_users_title_stands_over_the_runtimes_whichever_came_last():
     start = {"type": "start", "v": FORMAT, "kind": "turn", "session": "s", "thread": "t1", "goal": "open start", "time": 10}
     made = {"type": "title", "text": "Opening Start", "usage": {}, "seconds": 1.2, "time": 12}
     given = {"type": "title", "text": "Start menu", "by": "user", "time": 11}
@@ -1122,19 +1106,21 @@ def test_the_users_title_stands_over_the_runtimes_whichever_came_last(tmp_path):
     assert asdict(summarize("r1", [start, made, {**given, "text": "Start again"}]))["title"] == "Start again"
 
 
-async def test_a_message_sent_for_the_desktop_goes_to_it(client, monkeypatch):
+async def test_a_message_naming_a_computer_says_so_to_the_main_agent(client, monkeypatch):
     _, main_model = use_script(monkeypatch, [AIMessage(content="Opened Start.")])
-    assert (await client.post("/api/runs", json={"goal": "open start", "computer": "yes"})).status_code == 400
-    run = (await client.post("/api/runs", json={"goal": "open start", "computer": True})).json()["id"]
+    assert (await client.post("/api/runs", json={"goal": "open start", "computers": "test"})).status_code == 400
+    run = (await client.post("/api/runs", json={"goal": "open start", "computers": [TEST_DESKTOP]})).json()["id"]
     await until_idle(client)
 
     first = sse((await client.get(f"/api/runs/{run}/events")).text)[0][1]
-    assert (first["goal"], first["computer"]) == ("open start", True)
-    assert DESKTOP_ASKED in main_model.received[0][-1].text
+    assert (first["goal"], first["computers"]) == ("open start", [TEST_DESKTOP])
+    assert computers_named([("Test", TEST_DESKTOP)]) in main_model.received[0][-1].text
+    refused = await client.post("/api/runs", json={"goal": "open start", "computers": ["nowhere"]})
+    assert refused.status_code == 400 and "no saved computer nowhere" in refused.json()["error"]
 
 
 async def test_the_screen_now_comes_as_a_png_or_says_why_it_cannot(client, computer):
-    shown = await client.get("/api/screen")
+    shown = await client.get("/api/desktops/test/screen")
     assert (shown.status_code, shown.headers["content-type"]) == (200, "image/png")
     assert shown.content == computer.screen() and shown.headers["cache-control"] == "no-store"
 
@@ -1142,18 +1128,8 @@ async def test_the_screen_now_comes_as_a_png_or_says_why_it_cannot(client, compu
         raise ComputerError("no display")
 
     computer.screen = gone
-    failed = await client.get("/api/screen")
+    failed = await client.get("/api/desktops/test/screen")
     assert failed.status_code == 503 and "no display" in failed.json()["error"]
-
-
-async def test_a_failed_return_of_control_refuses_the_run_as_the_control_route_does(client, computer):
-    await client.post("/api/control", json={"owner": "user"})
-    computer.connected = False
-
-    refused = await client.post("/api/runs", json={"goal": "open start", "computer": True, "take_control": True})
-
-    assert refused.status_code == 503 and "Reconnect" in refused.json()["error"]
-    assert (await client.get("/api/status")).json()["control"]["owner"] == "user"
 
 
 async def test_a_run_that_fails_to_start_says_why(client, monkeypatch):
@@ -1188,16 +1164,16 @@ async def test_control_says_where_it_was_taken_and_returned(client):
         ({"owner": "user"}, "taken over from web"), ({"owner": "agent"}, "returned from web"),
         ({"owner": "user", "by": "cli"}, "taken over from cli"), ({"owner": "agent", "by": "cli"}, "returned from cli"),
     ):
-        await client.post("/api/control", json=body)
-        assert (await client.get("/api/status")).json()["control"]["reason"] == reason
+        await client.post("/api/desktops/test/control", json=body)
+        assert (await client.get("/api/status")).json()["desktops"][0]["control"]["reason"] == reason
 
 
 async def test_control_and_bad_requests(client, computer):
-    taken = await client.post("/api/control", json={"owner": "user"})
+    taken = await client.post("/api/desktops/test/control", json={"owner": "user"})
 
     assert taken.json()["owner"] == "user" and computer.releases == 1
     status = (await client.get("/api/status")).json()
-    assert status["control"]["owner"] == "user"
+    assert status["desktops"][0]["control"]["owner"] == "user"
     assert (await client.post("/api/runs", json={"goal": " "})).status_code == 400
     assert (await client.post("/api/runs", json={"goal": "x", "max_steps": 0})).status_code == 400
     assert (await client.get("/api/runs/a.b/events")).status_code == 404
@@ -1213,25 +1189,25 @@ async def test_a_step_awaiting_approval_shows_in_the_status_and_is_answered_from
         ]),
         AIMessage(content="Submitted."),
     ])
-    await client.post("/api/runs", json={"goal": "submit the form", "computer": True})
+    await client.post("/api/runs", json={"goal": "submit the form", "computers": [TEST_DESKTOP]})
     for _ in range(500):
-        if approval := (await client.get("/api/status")).json()["approval"]:
+        if approval := (await client.get("/api/status")).json()["desktops"][0]["approval"]:
             break
         await asyncio.sleep(0.01)
 
     (task,) = (await client.get("/api/status")).json()["running"][0]["tasks"]  # it asks from the task's log
     assert (approval["id"], approval["run"], approval["tool"], approval["consequence"]) == ("c1", task, "key", "送出表單")
     assert approval["decision"] is None and approval["screenshot"].endswith("-confirm.png")
-    bad = await client.post("/api/approval", json={"id": "c1", "decision": "maybe"})
-    other = await client.post("/api/approval", json={"id": "c9", "decision": "approve"})
+    bad = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "maybe"})
+    other = await client.post("/api/desktops/test/approval", json={"id": "c9", "decision": "approve"})
     assert (bad.status_code, other.status_code) == (400, 409)
-    nowhere = await client.post("/api/approval", json={"id": "c1", "decision": "approve", "by": "phone"})
+    nowhere = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "approve", "by": "phone"})
     assert nowhere.status_code == 400
-    answered = await client.post("/api/approval", json={"id": "c1", "decision": "approve", "by": "cli"})
-    again = await client.post("/api/approval", json={"id": "c1", "decision": "reject"})
+    answered = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "approve", "by": "cli"})
+    again = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "reject"})
     assert (answered.status_code, again.status_code) == (200, 409)
 
-    assert (await until_idle(client))["approval"] is None
+    assert (await until_idle(client))["desktops"][0]["approval"] is None
     events = [data for _, data in sse((await client.get(f"/api/runs/{task}/events")).text)]
     decision = next(event for event in events if event.get("type") == "decision")
     assert (decision["outcome"], decision["by"]) == ("approved", "cli")
@@ -1276,7 +1252,8 @@ async def test_a_run_works_with_the_choices_sent_with_its_message_and_the_runtim
     assert [path for path in settings.data_dir.iterdir() if path.is_file()] == []
 
     for bad in ({"approvals": "always"}, {"agents": ["main"]}, {"agents": {"main": {"temperature": "1"}}},
-                {"agents": {"main": {"model": 4}}}):
+                {"agents": {"main": {"model": 4}}}, {"timezone": "Mars/Base"}, {"memory": {"learn": "yes"}},
+                {"memory": {"forget": True}}, {"commands": "no"}):
         assert (await client.post("/api/runs", json={"goal": "hi", **bad})).status_code == 400
 
 
@@ -1308,11 +1285,14 @@ class PageChannel(AsyncIOEventEmitter):
     def send(self, message: str) -> None:
         self.received.put_nowait(json.loads(message))
 
+    def close(self) -> None:
+        self.readyState = "closed"
+
 
 async def test_the_live_view_answers_the_pages_offer_with_the_screen(client, no_candidates):
     page = await offer()
 
-    answer = (await client.post("/api/live", json={"type": "offer", "sdp": page.localDescription.sdp})).json()
+    answer = (await client.post("/api/desktops/test/live", json={"type": "offer", "sdp": page.localDescription.sdp})).json()
     await page.setRemoteDescription(RTCSessionDescription(**answer))
     directions = [transceiver.currentDirection for transceiver in page.getTransceivers()]
     await page.close()
@@ -1321,8 +1301,8 @@ async def test_the_live_view_answers_the_pages_offer_with_the_screen(client, no_
 
 
 async def test_the_live_view_tells_the_page_the_agents_pointer_and_takes_the_users_input(computer, control, no_candidates):
-    page, share, channel = await offer(), ScreenShare(computer, control), PageChannel()
-    await share.answer(page.localDescription.sdp)
+    page, share, channel = await offer(), ScreenShare(), PageChannel()
+    await share.answer(page.localDescription.sdp, computer, control)
     (peer,) = share.peers
     tracks = [type(sender.track) for sender in peer.getSenders()]
 
@@ -1362,21 +1342,21 @@ async def test_the_live_view_tells_the_page_the_agents_pointer_and_takes_the_use
 
 
 async def test_live_view_input_is_dropped_while_the_agent_has_control(computer, control):
-    share = ScreenShare(computer, control)
+    share = ScreenShare()
     control.write("agent")
 
-    await share.apply({"type": "key", "key": "a", "down": True})
+    await share.apply({"type": "key", "key": "a", "down": True}, computer, control)
     control.write("user")
-    await share.apply({"type": "key", "key": "nonsense", "down": True})
-    await share.apply({"type": "move", "x": "1", "y": 2})
+    await share.apply({"type": "key", "key": "nonsense", "down": True}, computer, control)
+    await share.apply({"type": "move", "x": "1", "y": 2}, computer, control)
 
     assert computer.calls == []
 
 
 async def test_live_text_bursts_are_merged_without_crossing_a_key_or_pointer_event(computer, control):
-    share, channel = ScreenShare(computer, control), PageChannel()
+    share, channel = ScreenShare(), PageChannel()
     control.write("user")
-    share._take_input(channel)
+    share._take_input(channel, computer, control)
     for event in [
         *({"type": "text", "text": ch} for ch in "abcdefghij"),
         {"type": "key", "key": "Left", "down": True},
@@ -1406,12 +1386,10 @@ async def test_live_text_bursts_are_merged_without_crossing_a_key_or_pointer_eve
 
 
 async def test_live_text_waits_for_the_end_of_a_continuous_burst(computer, control, monkeypatch):
-    import computer_use.desktop.webrtc as live
-
-    monkeypatch.setattr(live, "TEXT_BATCH_SECONDS", 0.03)
-    share, channel = ScreenShare(computer, control), PageChannel()
+    monkeypatch.setattr(webrtc, "TEXT_BATCH_SECONDS", 0.03)
+    share, channel = ScreenShare(), PageChannel()
     control.write("user")
-    share._take_input(channel)
+    share._take_input(channel, computer, control)
     # The whole burst lasts longer than the batching interval; the interval restarts with each character.
     for char in "逐字中文輸入":
         channel.emit("message", json.dumps({"type": "text", "text": char}))
@@ -1542,7 +1520,20 @@ async def test_a_search_lists_a_page_at_a_time_and_goes_on_from_its_next(client,
     assert (await client.get("/api/search", params={"q": "會議", "limit": "0"})).status_code == 400
 
 
-async def test_a_message_says_the_users_time_zone_and_whether_memory_learns_and_is_used(client):
-    for wrong in ({"timezone": "Mars/Base"}, {"memory": {"learn": "yes"}}, {"memory": {"forget": True}},
-                  {"commands": "no"}):
-        assert (await client.post("/api/runs", json={"goal": "reply"} | wrong)).status_code == 400
+async def test_the_live_view_of_a_disconnected_computer_closes_so_the_page_connects_afresh(computer, control,
+                                                                                           no_candidates):
+    page, share, channel = await offer(), ScreenShare(), PageChannel()
+    await share.answer(page.localDescription.sdp, computer, control)
+    (peer,) = share.peers
+
+    async def closed():
+        raise ComputerClosed("X display :1: this connection was closed")
+
+    computer.cursor_position = closed
+    peer.emit("datachannel", channel)
+    for _ in range(100):
+        if channel.readyState == "closed":
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.gather(share.close(), page.close())
+    assert channel.readyState == "closed"

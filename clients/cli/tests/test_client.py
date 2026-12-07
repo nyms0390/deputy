@@ -21,7 +21,7 @@ def test_server_sent_events_are_read_with_their_index_and_kind_and_keepalives_sa
 def test_a_refused_request_raises_with_the_apis_reason(api, client):
     api.on("POST", "/api/runs", 409, {"error": "another run is using the desktop", "reason": "desktop", "run": "r9"})
     with pytest.raises(ApiError) as raised:
-        client.start("open start", computer=True)
+        client.start("open start", computers=["pc"])
     assert (raised.value.status, raised.value.body["run"], str(raised.value)) == (
         409, "r9", "another run is using the desktop"
     )
@@ -30,14 +30,14 @@ def test_a_refused_request_raises_with_the_apis_reason(api, client):
 def test_a_message_sends_only_what_was_given(api, client):
     api.on("POST", "/api/runs", 201, {"id": "r1", "thread": "r1"})
     client.start("open start")
-    client.start("open start", thread="r0", project="eval", max_steps=5, computer=True,
+    client.start("open start", thread="r0", project="eval", max_steps=5, computers=["pc"],
                  agents={"main": {"model": "openai:gpt-6-luna"}})
-    client.start("open start", computer=True, commands=False, attachments=["u1"])
+    client.start("open start", computers=["pc"], commands=False, attachments=["u1"])
     first, second, third = (request["body"] for request in api.sent("POST", "/api/runs"))
-    assert first == {"goal": "open start", "computer": False}
-    assert second == {"goal": "open start", "computer": True, "thread": "r0", "project_name": "eval", "max_steps": 5,
-                      "agents": {"main": {"model": "openai:gpt-6-luna"}}}
-    assert third == {"goal": "open start", "computer": True, "commands": False, "attachments": ["u1"]}
+    assert first == {"goal": "open start"}
+    assert second == {"goal": "open start", "thread": "r0", "project_name": "eval", "max_steps": 5,
+                      "agents": {"main": {"model": "openai:gpt-6-luna"}}, "computers": ["pc"]}
+    assert third == {"goal": "open start", "commands": False, "attachments": ["u1"], "computers": ["pc"]}
 
 
 def test_an_upload_sends_the_files_bytes_typed_by_its_name(api, client, tmp_path):

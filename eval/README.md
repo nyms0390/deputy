@@ -1,6 +1,6 @@
-# Windows evaluation
+# Desktop evaluation
 
-Run Windows desktop tasks through the runtime, grade the results by hand, and compare code versions or models. These tasks make real changes on the connected Windows test machine and call model APIs.
+Run desktop tasks through the runtime on a Windows machine or a Linux desktop, grade the results by hand, and compare code versions or models. These tasks make real changes on the connected computer and call model APIs.
 
 ## Quick start
 
@@ -30,12 +30,12 @@ eval/ev report             # pass rates, the grading sheet and the HTML report
 
 To try a version by hand the same way, `eval/ev serve [--version REF]` serves it on port 8001 until Ctrl-C. Docker commands use your current Docker context (`docker context use` or `DOCKER_CONTEXT`).
 
-The eval and web servers share stored runs and the desktop lock. Only one run can use the desktop at a time. Task setups and the cleanup script hold the same lock while they type; if something else holds it, the eval stops. Eval conversations appear under the eval project in the web UI. To follow them live, run `CU_API_URL=http://127.0.0.1:8001 bun run dev` in `clients/web/`. Versions predating the CLI's HTTP API client are unsupported.
+The eval runs on the computer `CU_EVAL_DESKTOP` names, else the only one connected. The eval and web servers share stored runs and each computer's lock. Only one run can use a computer at a time. Task setups and the cleanup script hold the same lock while they type; if something else holds it, the eval stops. Eval conversations appear under the eval project in the web UI. To follow them live, run `CU_API_URL=http://127.0.0.1:8001 bun run dev` in `clients/web/`. Versions predating the CLI's HTTP API client are unsupported.
 
 ## Tasks
 
-[tasks.jsonl](tasks.jsonl) holds 24 tasks, one per line. `eval/ev tasks excel-sort` shows one task in full, with the
-PowerShell that sets it up.
+[tasks.jsonl](tasks.jsonl) holds 29 tasks, one per line: 24 on Windows and 5 on Linux. `eval/ev tasks excel-sort` shows one
+task in full, with the script that sets it up.
 
 | Kind | Tasks |
 |---|---|
@@ -47,10 +47,13 @@ PowerShell that sets it up.
 | Distractor: a similar open file must be left alone | notepad-distractor |
 | Keyboard only: a submenu ignores the mouse | submenu-keys |
 | Professional system: function codes, query mode, value lists, maker-checker | pro-system: a local mock, change a party's phone and leave it unauthorized |
+| Linux, in Chromium and the terminal | web-form-linux, submenu-keys-linux, web-paged-lookup-linux, pro-system-linux (the Windows tasks of those names, in Chromium), count-linux (notepad-count with any tool) |
 
 Each line defines one task: its ID (`id`), which names its results folder, source, starting state (`start`), goal (`goal`),
-expected result (`expect`) and setup steps (`setup`). The setup steps are converted to PowerShell by
-`step_script` in [winsetup.py](winsetup.py). Optional fields are `feasible: false` and `max_steps` (default 60).
+expected result (`expect`) and setup steps (`setup`). Optional fields are `os` (`windows`, the default, or `linux`)
+and `feasible: false`. The setup steps become PowerShell on Windows (`step_script` in
+[winsetup.py](winsetup.py)), typed through the Run dialog, and bash on Linux ([linuxsetup.py](linuxsetup.py)), run as the
+desktop's user in its container.
 
 The `{name}` placeholder becomes `ev-<version>-<task digest>-<attempt>`, giving each attempt its own files without naming the task to the agent.
 
@@ -62,9 +65,21 @@ eval/ev run excel-sort --version HEAD                     # use the latest commi
 eval/ev run excel-sort --computer openai:gpt-6-luna medium # override the desktop model and effort
 ```
 
-Name no tasks to run all 22. Without `--version`, the evaluator uses the current working-tree source, including uncommitted changes under `runtime/src`.
+Name no tasks to run all of them; a task for another system than the computer's stops the eval before it starts. Without `--version`, the evaluator uses the current working-tree source, including uncommitted changes under `runtime/src`.
 
-Before each task, `run` checks that the desktop is connected, available and matches the local `clean-desktop.png` baseline. It waits up to a minute for reconnection. It then sets up the task through PowerShell, runs the goal and closes any windows it opened without saving.
+Before each task, `run` checks that the desktop is connected, available and matches its local clean baseline (`clean-desktop.png` on Windows, `clean-desktop-linux.png` on Linux). It waits up to a minute for reconnection. It then sets up the task, runs the goal and closes any windows it opened without saving.
+
+### On Linux
+
+Start the Linux desktop (`docker compose --profile linux up -d` in `runtime/`), save it as an x11 computer and connect it, then run the Linux tasks on it:
+
+```bash
+export CU_EVAL_DESKTOP=linux        # the saved computer's id, when more than one is connected
+eval/ev reset --accept              # once: the clean desktop is the dock on its backdrop
+eval/ev run count-linux web-form-linux --trials 3
+```
+
+The setup runs in the container `computer-use-linux-desktop-1`; set `CU_EVAL_CONTAINER` for another, such as a second desktop started with `DISPLAY=:98`.
 
 Close unrelated windows yourself before testing. If only the wallpaper changed, update the baseline with `eval/ev reset --accept`.
 
@@ -86,6 +101,10 @@ eval/ev run excel-sort word-zh --trials 3 --note "shorter plan steps"
 Each version saves its tested source in `src/`, including uncommitted prompts. Its `version.json` records separate digests for `runtime/src/computer_use/prompts/` and the remaining code. The report identifies comparisons where only prompts changed and shows their diff below the results.
 
 ## Grading
+
+Each goal names the computer the eval runs on, as an @ on the page does; the main agent judges whether it needs the
+desktop, so a run may end with the desktop not used, and is graded on what came of it all the same. Runs from before
+2026-11-24 always handed the goal to the desktop: compare their share of "not used" with care.
 
 Open `results/<version>/grade.md`. Each run shows the goal, what to expect, the agent's reply, the start and end
 screens and the actions. Write `pass` or `fail` after `Grade:`, then why. Leave a run ungraded to leave it out.

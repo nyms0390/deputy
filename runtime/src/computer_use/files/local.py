@@ -7,6 +7,17 @@ import uuid
 from pathlib import Path, PurePosixPath
 
 
+def atomic_write(path: Path, data: bytes) -> None:
+    """Publish complete bytes by rename. Each writer owns its temporary file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
+    try:
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 class LocalFileStore:
     def __init__(self, root: Path):
         self.root = root
@@ -18,15 +29,7 @@ class LocalFileStore:
         return self.root.joinpath(*parts)
 
     async def put(self, key: str, data: bytes) -> None:
-        path = self._path(key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Written beside it and renamed over it, so a write cut short leaves no partial file under the key.
-        part = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
-        try:
-            part.write_bytes(data)
-            part.replace(path)
-        finally:
-            part.unlink(missing_ok=True)
+        atomic_write(self._path(key), data)
 
     async def get(self, key: str) -> bytes:
         try:

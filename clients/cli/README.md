@@ -7,7 +7,8 @@ Control the runtime from any machine that can reach its HTTP API. The CLI needs 
 From the repository root, with the runtime up ([runtime setup](../../runtime/README.md#setup)):
 
 ```bash
-uv run --project clients/cli computer-use run "<goal>"                    # send the desktop a goal and follow the run
+uv run --project clients/cli computer-use run "<goal>"                    # send the agent a goal and follow the run
+uv run --project clients/cli computer-use run "<goal>" --desktop ID      # name a saved computer, as an @ on the page does
 uv run --project clients/cli computer-use run "<next goal>" --thread RUN  # continue the conversation containing RUN
 uv run --project clients/cli computer-use run "<goal>" --project eval     # list the conversation under eval
 uv run --project clients/cli computer-use run "<goal>" --attach FILE      # send a file with the goal (up to 5)
@@ -36,7 +37,7 @@ Its exit codes are:
 - `2`: the task ended another way, the desktop was not used, or the runtime turned the message away.
 - `130`: the run was stopped.
 
-`status --idle` exits `1` while a run is going, you have control of the desktop, or remote lease synchronization is pending, so a restart can wait on it:
+`status --idle` exits `1` while a run is going or you have control of a desktop, so a restart can wait on it:
 `computer-use status --idle && docker compose up -d --build`.
 
 ## Development

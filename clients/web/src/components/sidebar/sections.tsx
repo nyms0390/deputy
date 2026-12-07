@@ -22,6 +22,9 @@ import { carriedBy, RECENTS, TAKES } from "@/components/sidebar/drag"
 import { FOLD } from "@/components/sidebar/motion"
 import type { Lists } from "@/hooks/use-api"
 
+// How long the recents' end waits to ask for a page again after one did not load.
+const RETRY_MS = 5000
+
 function LoadingRows({ ref }: { ref?: Ref<HTMLLIElement> }) {
   const t = useT()
   return (
@@ -94,6 +97,7 @@ export function RecentsGroup({
   // State reattaches the observer when the mobile sheet remounts the list.
   const [end, setEnd] = useState<HTMLLIElement | null>(null)
   const more = lists.more(null)
+  const failed = lists.failed(null)
   const { load } = lists
   useEffect(() => {
     if (!end || !more) return
@@ -101,9 +105,17 @@ export function RecentsGroup({
       ([entry]) => entry.isIntersecting && load(null),
       { root: scroller.current, rootMargin: "200px" }
     )
-    observer.observe(end)
-    return () => observer.disconnect()
-  }, [end, more, load, scroller])
+    // After a page that did not load, the end waits before asking again: a runtime that cannot be reached answers at
+    // once, and each answer puts a new end in view.
+    const waited = setTimeout(
+      () => observer.observe(end),
+      failed ? RETRY_MS : 0
+    )
+    return () => {
+      clearTimeout(waited)
+      observer.disconnect()
+    }
+  }, [end, more, failed, load, scroller])
   const group = useRef<HTMLDivElement | null>(null)
   return (
     <SidebarGroup
@@ -129,7 +141,7 @@ export function RecentsGroup({
       />
       <Collapsible open={open}>
         <CollapsibleContent className={FOLD}>
-          <SidebarMenu className="gap-0.5">
+          <SidebarMenu>
             {children}
             {/* Animate placeholders only while loading. Reobserve each replacement so a visible end
                 keeps loading pages until it fills the viewport. */}

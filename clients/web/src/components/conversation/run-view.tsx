@@ -26,13 +26,7 @@ import { useSessionEvents, type StreamPhase } from "@/hooks/use-run-events"
 import { useLiquidGlass } from "@/hooks/use-liquid-glass"
 import { usePresence } from "@/hooks/use-presence"
 import { useThread } from "@/hooks/use-thread"
-import {
-  approvalFor,
-  runningOf,
-  userSince,
-  type Pending,
-  type Status,
-} from "@/lib/api"
+import { approvalFor, runningOf, type Pending, type Status } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { SIZE as GLASS } from "@/lib/liquid-glass"
 import { reducedMotion } from "@/lib/motion"
@@ -226,9 +220,8 @@ function RunTurn({
         loaded={done || phase === "missing"}
         active={active}
         error={status?.error?.run === run ? status.error.message : null}
-        userSince={userSince(status)}
+        desktops={status?.desktops}
         models={status?.models}
-        disconnected={status?.computer.connected === false}
         approving={approvalFor(status, known)?.consequence ?? null}
         takingOver={takingOver}
         steering={steering}
@@ -896,9 +889,8 @@ export function RunView({
           ref={dock}
           className="sticky bottom-0 mx-auto w-full max-w-[calc(var(--container-3xl)+2rem)] px-4 pb-4 before:pointer-events-none before:absolute before:inset-0 before:bg-linear-to-t before:from-background before:to-transparent"
         >
-          {/* Down to the latest while it is out of view, glass over the words it floats on, fading in and out on
-          the even curve (the sharp ones here drop it in a frame or two), shrinking and blurring a
-          little on its way as the plan does. While the agent works down there, the thinking lights pass on it in place of
+          {/* Down to the latest while it is out of view, glass over the words it floats on, fading in and out.
+          While the agent works down there, the thinking lights pass on it in place of
           the arrow, which comes back under the pointer. A plain button: the glass is its whole surface, with no
           variant's to undo. Once the lens is drawn, the glass softens what is under it a touch and bends it with the
           lens's map, through this filter, and wears the lens's light. */}

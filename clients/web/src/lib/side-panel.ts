@@ -29,6 +29,7 @@ export const COMPUTER = "computer"
 export type Panel = {
   open: boolean
   tab: string // COMPUTER or a file tab's key
+  desktop: string | null // the computer COMPUTER shows, as chosen from the tabs; null for the one the page picks
   draft: string | null // the conversation whose tab is selected
   otherTabs: Record<string, string>
   files: FileTab[] // in the order they were opened, as their tabs are
@@ -42,6 +43,7 @@ export type Panel = {
 export const CLOSED: Panel = {
   open: false,
   tab: COMPUTER,
+  desktop: null,
   draft: null,
   otherTabs: {},
   files: [],
@@ -177,13 +179,19 @@ export const openFile = (source: Source, thumb?: Thumb) =>
 export const setPanelOpen = (open: boolean) =>
   change((each) => ({ ...each, open }))
 export const selectTab = (tab: string) => change((each) => ({ ...each, tab }))
-/** The computer's tab, with the panel open: where the desktop is taken over and its steps approved. */
-export const showComputer = (draft?: string) =>
-  change((each) =>
-    draft === undefined || draft === each.draft
-      ? { ...each, open: true, tab: COMPUTER }
-      : { ...each, open: true, otherTabs: { ...each.otherTabs, [draft]: COMPUTER } }
-  )
+/** The computer's tab, with the panel open: where a desktop is taken over and its steps approved; of `desktop` when
+ * one is named, as a tab click or a wait on that computer names it. */
+export const showComputer = (draft?: string, desktop?: string) =>
+  change((each) => {
+    const shown = desktop === undefined ? each : { ...each, desktop }
+    return draft === undefined || draft === each.draft
+      ? { ...shown, open: true, tab: COMPUTER }
+      : {
+          ...shown,
+          open: true,
+          otherTabs: { ...each.otherTabs, [draft]: COMPUTER },
+        }
+  })
 export const closeFile = (key: string, shown: string[]) =>
   change((each) => closedFile(each, key, shown))
 export const setMarkup = (key: string, markup: Markup | null) =>

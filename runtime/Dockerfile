@@ -1,5 +1,5 @@
-# One container: virtual display, RDP session to Windows, the runtime and its HTTP API, and a TURN server that
-# relays the live view's WebRTC stream to the browser.
+# One container: the runtime and its HTTP API, a TURN server that relays the live view's WebRTC stream to the browser,
+# and the RDP sessions to the desktops the user connects, each on a virtual display of its own.
 FROM python:3.15-slim-trixie
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /bin/
@@ -24,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
 COPY src ./src
 RUN uv sync --locked --no-dev
 COPY entrypoint.sh /usr/local/bin/desktop-entrypoint
-COPY rdp-entrypoint.sh /usr/local/bin/rdp-entrypoint
+COPY rdp-session.sh /usr/local/bin/rdp-session
 ENV PATH="/app/.venv/bin:$PATH"
 
-CMD ["rdp-entrypoint"]
+CMD ["desktop-entrypoint"]

@@ -1,9 +1,6 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { decoded, previewOf, unique } from "@/lib/attachments"
-
-// Uploads carry the browser's choices, which naming a file doesn't touch.
-vi.mock("@/lib/choices", () => ({ currentChoices: () => ({}) }))
 
 describe("decoded", () => {
   const bytes = (values: number[]) => new Uint8Array(values).buffer

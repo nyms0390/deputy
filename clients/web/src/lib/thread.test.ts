@@ -112,7 +112,14 @@ describe("v4 event projection", () => {
       {
         type: "note",
         code: "controlReturned",
-        data: { seconds: 7 },
+        data: { seconds: 75 },
+        text: "Changed wording",
+        time: 101,
+      },
+      {
+        type: "note",
+        code: "gone",
+        data: { seconds: 90 },
         text: "Changed wording",
         time: 101,
       },
@@ -139,36 +146,11 @@ describe("v4 event projection", () => {
     expect(
       thread.items.map((item) => item.kind === "note" && item.text)
     ).toEqual([
-      "Control is back (you had it for 7s); the agent looks at the screen again and carries on.",
+      "Control is back (you had it for 1m 15s); the agent looks at the screen again and carries on.",
+      "Stopped: the desktop didn't reconnect within 1m 30s.",
       "Stopped: the last 5 actions didn't change the screen.",
       "The last run stopped during left_click; whether that action happened is unknown.",
       "Finished after this sentence, but only as free text.",
-    ])
-  })
-
-  it("writes a note's seconds as every other duration is written", () => {
-    const thread = buildThread([
-      fixture[0],
-      {
-        type: "note",
-        code: "controlReturned",
-        data: { seconds: 75 },
-        text: "Desktop resumed.",
-        time: 101,
-      },
-      {
-        type: "note",
-        code: "gone",
-        data: { seconds: 90 },
-        text: "Desktop gone.",
-        time: 102,
-      },
-    ])
-    expect(
-      thread.items.map((item) => item.kind === "note" && item.text)
-    ).toEqual([
-      "Control is back (you had it for 1m 15s); the agent looks at the screen again and carries on.",
-      "Stopped: the desktop didn't reconnect within 1m 30s.",
     ])
   })
 
@@ -520,54 +502,6 @@ describe("v4 event projection", () => {
       ])
       expect(citedMemories(buildThread(fixture))).toEqual([])
     })
-  })
-
-  it("shows a coding task as the coding agent's, which does not use the computer", () => {
-    const thread = buildThread([
-      fixture[0],
-      {
-        type: "model",
-        agent: "main",
-        text: "I will add them.",
-        tool_calls: [
-          {
-            name: "start_task",
-            args: { agent: "coding", task: "Add 2 and 2" },
-          },
-        ],
-        time: 101,
-      },
-      {
-        type: "task",
-        state: "started",
-        id: "t1",
-        agent: "coding",
-        brief: "Add 2 and 2",
-        title: "",
-        time: 102,
-      },
-      {
-        type: "model",
-        text: "",
-        tool_calls: [
-          { name: "bash", args: { script: "python3 add.py\necho done" } },
-        ],
-        task: "t1",
-        time: 103,
-      },
-    ])
-    const item = thread.items.find((each) => each.kind === "task")
-    if (item?.kind !== "task") throw new Error("Expected task")
-    expect(item.task).toMatchObject({
-      agent: "coding",
-      brief: "Add 2 and 2",
-      outcome: "running",
-    })
-    expect(item.task.entries).toHaveLength(1)
-    expect(thread.items.map((each) => each.kind)).toEqual([
-      "commentary",
-      "task",
-    ])
   })
 
   it("does not treat an execution error as an intentionally held task", () => {
@@ -1295,5 +1229,31 @@ describe("a question to the user", () => {
 
   it("is not shown when the call failed", () => {
     expect(openQuestion(buildThread([asked(1, "error")]))).toBeUndefined()
+  })
+})
+
+describe("the computers a message names", () => {
+  it("come by id with the goal and with each message sent while it worked", () => {
+    const thread = buildThread([
+      {
+        type: "start",
+        v: 7,
+        goal: "@Linux 2 上開終端機",
+        computers: ["lab"],
+        time: 1,
+      },
+      {
+        type: "message",
+        id: "u1",
+        text: "@Linux 二號 也是",
+        sent: 2,
+        time: 2,
+        computers: ["lab2"],
+      },
+    ])
+    expect(thread.computers).toEqual(["lab"])
+    expect(thread.items).toEqual([
+      expect.objectContaining({ kind: "message", computers: ["lab2"] }),
+    ])
   })
 })

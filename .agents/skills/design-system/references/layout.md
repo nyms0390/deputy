@@ -45,7 +45,7 @@ A menu opened from a row keeps the row's columns: the account menu's icons are c
 
 ### Page card
 
-From `md` up the page is a card on the sidebar's color: 4 from the window's top, right and bottom, flush with the
+From `md` up the page is a card on the sidebar's color: 8 from the window's top, right and bottom, flush with the
 sidebar, `rounded-2xl`, its 1px edge drawn over its contents (a border would push them 1 in; a ring outside it would
 go under the sidebar on its left). The live view opens inside it, beside the conversation; the line between them
 stops 8 short of the card's top and bottom, apart from its edge.
@@ -54,8 +54,8 @@ stops 8 short of the card's top and bottom, apart from its edge.
 
 In the card, buttons are 36 with a 20 icon, 8 from its top and right, as a dialog's close button is: the icon is 16 from
 the edge. The open conversation's name starts on that 16 column, `text-sm font-medium`. A card docked under the header,
-such as the plan, is also 8 from the edge. The header's middle is 30 from the window's top, and the sidebar's toggle
-is on that line (`md:pt-2.5` on its header, open or closed).
+such as the plan, is also 8 from the edge. The header's middle is 34 from the window's top, and the sidebar's toggle
+is on that line (`md:pt-3.5` on its header, open or closed).
 
 On a phone there is no card: buttons are 10 from the window's edge and 6 from the top, the sidebar's toggle at the left
 on the same line and the name after it.
@@ -95,8 +95,11 @@ Every edge sits on a column drawn from top to bottom; check it with lines (Measu
 
 The settings page's content keeps its own 32 margin inside the dialog; only its close button is on the dialog's column.
 
-A settings card is `rounded-xl` with 20 inside (`px-5`); its controls are 36 tall, as a dialog's buttons and text field are. What follows a card
-without one of its own (a link, a plain list) starts where the card's words do (`px-5`).
+Settings have no card, as in ChatGPT's settings: rows lie on the page, 56 tall, a hairline between them and none
+around. The page title, a group's heading and note, and every row's words start on one column, and the controls end on
+one; a ghost button at either edge is pulled out by its own padding so its words are on the column. The page title is
+24 above the first rows or heading; groups are 32 apart; a heading is 36 tall, 8 above its rows; what acts on a whole
+group (刪除全部記憶) is 8 under its last row. Controls are 36 tall, as a dialog's buttons and text field are.
 
 A mark to choose with, a radio or a check circle, is 20.
 
@@ -142,7 +145,7 @@ A rounded shape inside another, close to its corner, has the outer radius less t
   and right edge, and 6 from the words on its left.
 - A round button in a rounded box sits the same distance from the top, the side and the bottom (the composer's send).
 - When the gap is as large as the outer radius, the inner shape is clear of the corner and keeps its own radius (a
-  select in a settings card, a button in a dialog with `p-4`).
+  button in a dialog with `p-4`).
 - The composer, and what takes its place, keeps its 28 in the page card's corner. A narrow conversation (a side
   panel open, a small window) puts it 16 from the card's side and bottom, inside the card's 20: the rule's 4 would
   make it a box, and 16 is nearly clear of the corner.

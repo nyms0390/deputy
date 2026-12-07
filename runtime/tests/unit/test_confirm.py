@@ -7,12 +7,12 @@ import computer_use.agent.computer_agent as computer_agent
 import computer_use.desktop.executor
 from computer_use.agent.inbox import Inbox
 from computer_use.agent.review import Verdict
+from conftest import approval_file, control_file
 from conftest import BIG
 from conftest import desktop_ended, run_turn, runner_of
 from conftest import events_of, first_run, run_file, task_states
 from computer_use.config import RunChoices
 from computer_use.storage import MAIN
-from computer_use.desktop.control import ApprovalFile, ControlFile
 from conftest import (
     computer_use_result,
     delegate,
@@ -41,7 +41,7 @@ def raw_call(call_id, name, **args) -> AIMessage:
 
 async def the_user_answers(settings, computer, decision: str, note: str = "", times: int = 1) -> list:
     """The user answering each step the agent asks about, in turn; returns what had reached the computer by then."""
-    approvals, answered, sent = ApprovalFile(settings.approval_path), [], []
+    approvals, answered, sent = approval_file(settings), [], []
     for _ in range(times):
         while (pending := approvals.read()) is None or pending.id in answered or pending.decision is not None:
             await asyncio.sleep(0.01)
@@ -66,7 +66,7 @@ async def test_a_step_runs_only_once_the_user_approves_it(settings, computer, mo
     assert confirm["consequence"] == "寄出週報給 bob@example.com" and confirm["args"] == {"coordinate": [1180, 92]}
     assert run_file(settings, result.run, confirm["screenshot"]).exists()
     assert (decision["outcome"], decision["by"]) == ("approved", "web")
-    assert not settings.approval_path.exists()
+    assert not approval_file(settings).path.exists()
     assert handed_back(result)["reply"] == "Sent it."
     assert "asked the user to approve: 寄出週報給 bob@example.com" in computer_use_result(result)["result"]
 
@@ -89,7 +89,7 @@ async def test_a_declined_step_never_runs_and_the_agent_hears_why(settings, comp
 
 async def test_taking_the_desktop_answers_a_step_awaiting_approval(settings, computer, monkeypatch):
     use_script(monkeypatch, [asking(), AIMessage(content="The user sent it themselves.")])
-    approvals, control = ApprovalFile(settings.approval_path), ControlFile(settings.control_path)
+    approvals, control = approval_file(settings), control_file(settings)
 
     async def user_does_it():
         while approvals.read() is None:
@@ -161,7 +161,7 @@ async def test_a_flag_in_quotes_still_asks_and_a_missing_one_sends_nothing(setti
 
 async def test_stopping_a_run_while_it_waits_for_approval_sends_nothing(settings, computer, monkeypatch):
     use_script(monkeypatch, [asking()])
-    approvals = ApprovalFile(settings.approval_path)
+    approvals = approval_file(settings)
 
     async def asked():
         while approvals.read() is None:
@@ -173,7 +173,7 @@ async def test_stopping_a_run_while_it_waits_for_approval_sends_nothing(settings
     with pytest.raises(asyncio.CancelledError):
         await run
 
-    assert computer.calls == [] and not settings.approval_path.exists()
+    assert computer.calls == [] and not approval_file(settings).path.exists()
     # The turn that handed it over had ended; the task waiting for approval ends stopped.
     assert task_states(settings, first_run(settings)) == [("t1", "started"), ("t1", "stopped")]
 
@@ -182,7 +182,7 @@ async def test_a_step_approved_after_the_screen_changed_where_it_lands_is_asked_
     monkeypatch.setattr(computer_use.desktop.executor, "MOVING_WATCH_SECONDS", 0)
     step = {"coordinate": [300, 90], "needs_confirmation": True, "consequence": "刪除 report.txt"}
     use_script(monkeypatch, [asking("c1", **step), asking("c2", **step), AIMessage(content="Deleted.")])
-    approvals = ApprovalFile(settings.approval_path)
+    approvals = approval_file(settings)
 
     async def user():
         while (first := approvals.read()) is None:
@@ -209,7 +209,7 @@ async def test_an_approved_key_goes_out_though_the_screen_changed_while_it_waite
     monkeypatch.setattr(computer_use.desktop.executor, "MOVING_WATCH_SECONDS", 0)
     use_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("c1", "key", **DELETE)]),
                              AIMessage(content="Deleted it.")])
-    approvals = ApprovalFile(settings.approval_path)
+    approvals = approval_file(settings)
 
     async def user():
         while (pending := approvals.read()) is None:
@@ -286,7 +286,7 @@ async def test_with_auto_review_on_a_step_it_lets_through_goes_ahead_without_the
     review, decision = events[1], events[2]
     assert review["allow"] and review["reason"] == "a.txt 是這段對話剛建立的"
     assert (decision["outcome"], decision["by"], decision["note"]) == ("approved", "auto", "a.txt 是這段對話剛建立的")
-    assert not settings.approval_path.exists()
+    assert not approval_file(settings).path.exists()
     (question,) = asked
     assert "建立 a.txt 再刪掉" in question["context"] and "The actions of this task so far" in question["context"]
     assert question["step"].startswith('key {"text": "Delete"') and "刪到資源回收筒" in question["step"]
@@ -339,7 +339,7 @@ async def test_auto_review_turned_off_while_a_run_works_asks_the_user_from_its_n
     monkeypatch.setattr(computer_agent, "review_step", review_step)
     use_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("c1", "key", **DELETE)]), asking("c2"),
                              AIMessage(content="Sent it.")])
-    runner = runner_of(settings, computer, control)
+    runner = runner_of(settings, computer)
     run = await runner.start("刪掉 a.txt 再寄出週報", 10, choices=AUTO)
     task = runner.runs[run].task
 
@@ -359,7 +359,7 @@ async def test_auto_review_turned_off_while_a_run_works_asks_the_user_from_its_n
 async def test_without_auto_review_for_the_run_every_step_waits_for_the_user(settings, computer, monkeypatch):
     asked = reviewing(monkeypatch, allow=True)
     use_script(monkeypatch, [asking("c1"), AIMessage(content="Sent it.")])
-    approvals = ApprovalFile(settings.approval_path)
+    approvals = approval_file(settings)
 
     async def user():
         while (pending := approvals.read()) is None:

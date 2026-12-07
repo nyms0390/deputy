@@ -8,9 +8,10 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage
 
-from computer_use.adapters import build_windows_tools
+from computer_use.adapters import build_desktops
+from computer_use.storage.desktops import Secrets
 from computer_use.computers import Status
-from computer_use.config import RunChoices, Settings
+from computer_use.config import RunChoices
 from computer_use.native import HostError
 from computer_use.desktop.screen import capture
 from computer_use.native.execution import MAX_OUTPUT_CHARACTERS, PROGRAM_SECONDS, Commands, page_report, report
@@ -20,7 +21,7 @@ from computer_use.native.mcp import Connection, McpChannel, check_certificate
 from computer_use.prompts.computer import BROWSER
 from computer_use.tools.native import browser_tools, command_tools
 
-from computer_use.desktop.control import ApprovalFile
+from conftest import approval_file
 from conftest import run_turn, use_script
 
 TARGET = {"environmentGeneration": "g", "hostInstance": "h", "sessionId": 1, "controlEpoch": 1}
@@ -75,7 +76,7 @@ def test_one_url_says_where_the_host_is_its_token_and_its_certificate():
     assert Connection.from_url(URL) == Connection("127.0.0.1", 8767, TOKEN, FINGERPRINT)
     assert Connection.from_url(f"https://{TOKEN}@windows.example/{FINGERPRINT}").port == 8767
     for wrong in (f"https://127.0.0.1/{FINGERPRINT}", f"https://{TOKEN}@127.0.0.1", f"http://{TOKEN}@127.0.0.1/{FINGERPRINT}"):
-        with pytest.raises(ValueError, match="WINDOWS_TOOLS_URL"):
+        with pytest.raises(ValueError, match="Windows Tools URL"):
             Connection.from_url(wrong)
 
 
@@ -87,14 +88,10 @@ def test_only_the_certificate_the_url_names_is_trusted():
     assert refused.value.code == "certificate_changed" and not refused.value.sent
 
 
-def test_windows_tools_are_on_with_a_url_in_env_and_write_nothing(settings, control, tmp_path):
-    env = tmp_path / ".env"
-    env.write_text(f"WINDOWS_TOOLS_URL={URL}\n")
-    on = Settings(_env_file=env, data_dir=settings.data_dir)
-    assert Connection.from_url(on.windows_tools_url.get_secret_value()).fingerprint == FINGERPRINT  # the whole line
-    assert build_windows_tools(on, control) is not None
-    for off in (None, ""):
-        assert build_windows_tools(Settings(_env_file=None, data_dir=settings.data_dir, windows_tools_url=off), control) is None
+def test_a_desktop_has_windows_tools_only_with_a_url_and_they_write_nothing(settings, control):
+    tools = build_desktops(settings, None).build_tools
+    assert tools(Secrets("", URL), control) is not None
+    assert tools(Secrets("", ""), control) is None
     assert not list(settings.data_dir.glob("windows-tools*"))
 
 
@@ -194,6 +191,25 @@ async def test_the_status_says_whether_the_host_answers_checked_again_after_a_wh
     await lease.step()
     host.calls.clear()
     assert await lease.status() == Status(True) and not host.calls  # a lease held says so itself
+
+
+async def test_status_reads_asked_for_at_once_share_one_describe(control):
+    # A host that takes seconds to answer, or never does, while the page asks every 1.5 s.
+    host, answer = Host(), asyncio.Event()
+    call = host.call
+
+    async def slow(method, *args, **kwargs):
+        await answer.wait()
+        return await call(method, *args, **kwargs)
+
+    host.call = slow
+    lease = Lease(host, control)
+    asked = [asyncio.create_task(lease.status()) for _ in range(3)]
+    await asyncio.sleep(0)
+    asked[0].cancel()  # a page that goes away does not stop the read the others wait for
+    answer.set()
+    assert await asyncio.wait_for(asyncio.gather(*asked[1:]), 1) == [Status(True)] * 2
+    assert host.sent() == ["describe"]
 
 
 def commands(host, control, executor) -> tuple[Commands, Lease]:
@@ -342,7 +358,7 @@ async def test_a_browser_step_that_commits_waits_for_the_users_approval(settings
     args = {"pageId": 1, "uid": "2_27", "needs_confirmation": True, "consequence": "送出訂單"}
     call = AIMessage(content="", tool_calls=[{"id": "c1", "name": "browser_click", "args": args, "type": "tool_call"}])
     model, _ = use_script(monkeypatch, [call, AIMessage(content="Submitted.")])
-    approvals = ApprovalFile(settings.approval_path)
+    approvals = approval_file(settings)
 
     async def approve():
         while (pending := approvals.read()) is None:

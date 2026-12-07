@@ -6,15 +6,17 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from computer_use.memory import EDITABLE, KINDS, MAX_TEXT, Memory, MemoryStore, Source
+from computer_use.memory import EDITABLE, KINDS, Memory, MemoryStore, Source, memory_text
 from computer_use.routes import body
 
 
-def edits(data: dict) -> dict[str, str]:
+def edits(data: dict, *, nonempty: tuple[str, ...] = EDITABLE) -> dict[str, str]:
     changes = {name: data[name] for name in EDITABLE if name in data}
-    if any(not isinstance(value, str) or not value.strip() for value in changes.values()):
-        raise HTTPException(400, f"{', '.join(EDITABLE)} are nonempty texts")
-    return {name: " ".join(value.split())[:MAX_TEXT] for name, value in changes.items()}
+    if any(not isinstance(value, str) or (name in nonempty and not value.strip()) for name, value in changes.items()):
+        message = (f"{', '.join(EDITABLE)} are nonempty texts" if nonempty == EDITABLE
+                   else "text must be nonempty and why and applies must be text")
+        raise HTTPException(400, message)
+    return {name: memory_text(value) for name, value in changes.items()}
 
 
 def memory_routes(store: MemoryStore, me: Callable[[Request], str]) -> list[Route]:
@@ -42,8 +44,10 @@ def memory_routes(store: MemoryStore, me: Callable[[Request], str]) -> list[Rout
             raise HTTPException(400, f"not a memory: {error}") from error
         if source.kind not in KINDS or not (memory.project is None or isinstance(memory.project, str)):
             raise HTTPException(400, "not a memory")
+        # The remember tool requires a rule and permits empty context fields.
+        memory = replace(memory, **edits(asdict(memory), nonempty=("text",)))
         try:
-            await store.save(replace(memory, **edits(asdict(memory))))
+            await store.save(memory)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
         return JSONResponse(asdict(memory), 201)

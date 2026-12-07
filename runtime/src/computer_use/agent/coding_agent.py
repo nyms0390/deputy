@@ -37,7 +37,6 @@ class CodingAgent(Subagent):
             folder = f"/workspace/{self.context.thread}"
             start = HumanMessage(content=f"{opening}\n\n{working_folder(folder)}")
             await self.log.input(start, "task")
-            self._start = start
             choice = chosen(self.context.settings, self.agent, self.context.choices.agents)
             self.log.uses(choice.model, name=self.agent)
             tools = coding_tools(self.runner, self.context.thread, self.log.run)

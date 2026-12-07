@@ -243,7 +243,7 @@ export function AttachmentTiles({
                 onClick={() => setLeaving((keys) => [...keys, each.key])}
                 aria-label={t.composer.attachments.remove(each.name)}
                 className={cn(
-                  "absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-foreground text-background ring-2 ring-background dark:ring-[color-mix(in_oklch,var(--muted)_40%,var(--background))]",
+                  "absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-foreground text-background ring-2 ring-composer",
                   REVEAL
                 )}
               >

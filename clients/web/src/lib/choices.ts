@@ -1,4 +1,4 @@
-import type { Approvals, Choice, Status } from "@/lib/api"
+import type { Approvals, Choice, MemoryChoice, RunChoices, Status } from "@/lib/api"
 import { EFFORTS } from "@/lib/efforts"
 import { store } from "@/lib/store"
 
@@ -11,17 +11,7 @@ const FOLLOW = "follow"
 const MAIN = "main"
 const LEVELS: readonly string[] = EFFORTS
 
-/** By agent, the model and effort the user chose, a subagent's either FOLLOW; what is not here is as it starts. */
-export type Chosen = Record<string, Partial<Choice>>
-/** Whether the main agent learns rules from the user's interventions, and whether a run is told those it has. */
-export type MemoryChoice = { learn: boolean; use: boolean }
-type Choices = {
-  agents: Chosen
-  approvals: Approvals
-  memory: MemoryChoice
-  /** Whether the desktop agent may run commands on Windows, where the runtime has a host for them. */
-  commands: boolean
-}
+type Chosen = RunChoices["agents"]
 
 const AGENTS_KEY = "agents"
 const APPROVALS_KEY = "approvals"
@@ -31,7 +21,7 @@ const USE_KEY = "memory-use"
 const COMMANDS_KEY = "windows-commands"
 const KEYS = [AGENTS_KEY, APPROVALS_KEY, LEARN_KEY, USE_KEY, COMMANDS_KEY]
 
-function load(): Choices {
+function load(): RunChoices {
   let agents: Chosen = {}
   let approvals: Approvals = "ask"
   const memory = { learn: true, use: true }
@@ -52,7 +42,7 @@ function load(): Choices {
 
 const state = store(load())
 
-function save(next: Choices) {
+function save(next: RunChoices) {
   try {
     if (Object.keys(next.agents).length)
       localStorage.setItem(AGENTS_KEY, JSON.stringify(next.agents))

@@ -3,9 +3,9 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useRef,
-  useState,
   type KeyboardEvent,
   type PointerEvent,
+  type RefObject,
 } from "react"
 import { cn } from "cn"
 
@@ -120,6 +120,7 @@ export function RemoteScreen({
   notice,
   focus,
   onFocused,
+  keyboard,
 }: {
   stream: MediaStream | null
   interactive: boolean
@@ -133,16 +134,16 @@ export function RemoteScreen({
   /** The user just took over: the keyboard goes to the desktop as soon as it can. */
   focus: boolean
   onFocused: () => void
+  /** The hidden field that takes the keyboard, which a touch screen's keyboard button focuses. */
+  keyboard: RefObject<HTMLTextAreaElement | null>
 }) {
   const t = useT()
   const video = useRef<HTMLVideoElement>(null)
-  const keyboard = useRef<HTMLTextAreaElement>(null)
   const pressed = useRef(new Set<string>())
   const buttons = useRef(new Set<(typeof BUTTONS)[number]>())
   const pendingMove = useRef<{ x: number; y: number } | null>(null)
   const frame = useRef(0)
   const wheel = useRef({ x: 0, y: 0 })
-  const [typing, setTyping] = useState(false)
   // A click on the screen while the agent has control does nothing on the desktop; say why for a moment.
   const [nudged, setNudged] = useFlash<true>(NUDGE_MS)
 
@@ -174,7 +175,7 @@ export function RemoteScreen({
     if (matchMedia("(pointer: fine)").matches)
       keyboard.current?.focus({ preventScroll: true })
     focused()
-  }, [focus, interactive])
+  }, [focus, interactive, keyboard])
 
   // React attaches wheel listeners as passive; this one must stop the page from scrolling.
   useEffect(() => {
@@ -287,7 +288,9 @@ export function RemoteScreen({
       const point = toScreen(event.currentTarget, event.clientX, event.clientY)
       if (!point) return
       event.currentTarget.setPointerCapture(event.pointerId)
-      keyboard.current?.focus({ preventScroll: true })
+      // On a touch screen the focus would bring up its keyboard at every tap; there the keyboard button does.
+      if (matchMedia("(pointer: fine)").matches)
+        keyboard.current?.focus({ preventScroll: true })
       send({ type: "move", ...point })
       buttons.current.add(button)
     } else if (!buttons.current.delete(button)) {
@@ -307,12 +310,9 @@ export function RemoteScreen({
     send({ type: "key", key, down })
   }
 
-  // One pill at the bottom: what just happened, else how to type, else why a click did nothing.
-  const hint = notice
-    ? { text: notice, news: true }
-    : interactive
-      ? !typing && { text: t.liveView.clickToType, news: false }
-      : nudged && { text: t.liveView.takeOverFirst, news: true }
+  // One pill at the bottom, for a moment: what just happened, else why a click did nothing.
+  const hint =
+    notice ?? (!interactive && nudged ? t.liveView.takeOverFirst : null)
 
   return (
     <>
@@ -371,11 +371,7 @@ export function RemoteScreen({
           ref={keyboard}
           aria-label={t.liveView.keyboard}
           className="pointer-events-none absolute top-0 left-0 size-px opacity-0"
-          onFocus={() => setTyping(true)}
-          onBlur={() => {
-            setTyping(false)
-            releaseAll()
-          }}
+          onBlur={releaseAll}
           onKeyDown={(event) => onKey(event, true)}
           onKeyUp={(event) => onKey(event, false)}
           onCompositionEnd={(event) => {
@@ -393,13 +389,13 @@ export function RemoteScreen({
         />
       )}
       {hint && (
-        // Keyed by its text, so each message fades in as it comes. Only news is announced: "click to type" stands.
+        // Keyed by its text, so each message fades in as it comes.
         <p
-          key={hint.text}
-          role={hint.news ? "status" : undefined}
+          key={hint}
+          role="status"
           className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 animate-in rounded-full bg-black/70 px-3 py-1 text-xs whitespace-nowrap text-white duration-150 fade-in"
         >
-          {hint.text}
+          {hint}
         </p>
       )}
     </>

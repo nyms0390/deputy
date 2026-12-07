@@ -4,9 +4,10 @@ Agent and live-view input obey the same control file. Ownership changes between
 actions under ControlFile.locked, then releases held keys and buttons. Only the
 user returns control to the agent.
 
-RunLock allows one desktop task across all processes, such as the web page's
-server and the eval's (eval/README.md). ApprovalFile holds one pending call for
-the user to answer, from the web page or the command line."""
+Each desktop has its own (desktops.py). Its RunLock allows one task on it across
+all processes, such as the web page's server and the eval's (eval/README.md). Its
+ApprovalFile holds one pending call for the user to answer, from the web page or
+the command line."""
 
 import asyncio
 import contextlib
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Literal, Protocol, TextIO
 
 from computer_use.computers import Computer, ComputerError
+from computer_use.files.local import atomic_write
 
 Owner = Literal["agent", "user"]
 Decision = Literal["approve", "reject"]
@@ -69,10 +71,7 @@ class ControlFile:
 
     def write(self, owner: Owner, reason: str = "") -> ControlState:
         state = ControlState(owner, time.time(), reason)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"owner": owner, "since": state.since, "reason": reason}))
-        tmp.replace(self.path)
+        atomic_write(self.path, json.dumps({"owner": owner, "since": state.since, "reason": reason}).encode())
         return state
 
     @contextlib.asynccontextmanager
@@ -116,8 +115,8 @@ class Approval:
 
 
 class ApprovalFile:
-    """The step waiting for the user's approval, at most one: one run has the desktop and runs one tool call at a time.
-    A file in the data directory, like control, so every server sharing the desktop sees the same one."""
+    """A desktop's step waiting for the user's approval, at most one: one task has the desktop and runs one tool call at
+    a time. A file in the data directory, like control, so every server sharing the desktop sees the same one."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -128,14 +127,8 @@ class ApprovalFile:
         except (FileNotFoundError, ValueError, TypeError):
             return None
 
-    def _write(self, approval: Approval) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(approval)))
-        tmp.replace(self.path)
-
     def ask(self, approval: Approval) -> None:
-        self._write(approval)
+        atomic_write(self.path, json.dumps(asdict(approval)).encode())
 
     def pending(self, run: str | None) -> Approval | None:
         """The step awaiting an answer, if it belongs to `run`, the one that has the desktop: a run that crashed while
@@ -153,7 +146,7 @@ class ApprovalFile:
             approval = self.read()
             if approval is None or approval.id != id or approval.decision is not None:
                 return False
-            self._write(replace(approval, decision=decision, note=note, by=by))
+            self.ask(replace(approval, decision=decision, note=note, by=by))
             return True
 
     def clear(self, id: str) -> None:
@@ -211,11 +204,12 @@ async def let_go(computer: Computer) -> None:
 
 
 class DesktopBusy(RuntimeError):
-    """Another run has the desktop: `run` is its id, None while it is starting."""
+    """Another run has the desktop: `run` is its id, None while it is starting; `since` when it took it, if known."""
 
-    def __init__(self, run: str | None):
+    def __init__(self, run: str | None, since: float | None = None):
         super().__init__(f"another run has the desktop: {run or 'one that is starting'}")
         self.run = run
+        self.since = since
 
 
 class RunLock:
@@ -227,6 +221,7 @@ class RunLock:
     def __init__(self, path: Path):
         self.path = path
         self._file: TextIO | None = None
+        self._since = 0.0  # when it was taken
 
     @property
     def held(self) -> bool:
@@ -242,9 +237,11 @@ class RunLock:
         except BlockingIOError:
             file.close()
             holder = self.holder()
-            raise DesktopBusy(holder.get("run") if holder else None) from None
+            raise DesktopBusy(*(holder.get("run"), holder.get("since")) if holder else (None,)) from None
         self._file = file
-        self._write({"run": run, "pid": os.getpid()} if run else {"pid": os.getpid()})
+        self._since = time.time()
+        self._write({"run": run, "pid": os.getpid(), "since": self._since} if run else
+                    {"pid": os.getpid(), "since": self._since})
 
     def release(self) -> None:
         self._file.truncate(0)
@@ -259,7 +256,7 @@ class RunLock:
         self.release()
 
     def name(self, run: str) -> None:
-        self._write({"run": run, "pid": os.getpid()})
+        self._write({"run": run, "pid": os.getpid(), "since": self._since})
 
     def _write(self, holder: dict) -> None:
         self._file.seek(0)
@@ -268,7 +265,8 @@ class RunLock:
         self._file.flush()
 
     def holder(self) -> dict | None:
-        """The run that has the desktop, as {"run", "pid"} ("run" missing while it starts), or None when it is free.
+        """The run that has the desktop, as {"run", "pid", "since"} ("run" missing while it starts), or None when it is
+        free.
         Reads the file without taking the lock, so asking never makes a run that is starting find the desktop busy.
         A write empties the file before it fills it, so an empty read is tried once more."""
         for _ in range(2):

@@ -32,8 +32,8 @@ SETTLE_POLL_SECONDS = 0.1
 CELL = 32
 # How long settle_judged waits for a judging still running once the screen has settled.
 JUDGE_GRACE_SECONDS = 1.0
-# A screen as the model gets it, and in gray for comparing.
-Shot = tuple[Frame, Image.Image]
+# A screen as captured, and in gray for comparing; encoded only once it goes to the model.
+Shot = tuple[Image.Image, Image.Image]
 # The ring around a point a step acts on, as the user sees it when asked to approve the step: red on white, so it
 # stands out on light and dark windows alike.
 MARK_RADIUS = 18
@@ -103,10 +103,12 @@ async def lasting_diff(seen: Image.Image, now: Image.Image, later: Image.Image, 
 def _drawn(old: Image.Image, new: Image.Image, looks: dict[tuple[int, int], set[int]]) -> int:
     """How many pixels changed from the gray screen `old` to `new`, leaving out the cells that went back to a look
     they had before. `looks` holds each changed cell's looks so far, by its top-left corner, and is updated."""
-    changes = _changes(old, new)
     if old.size != new.size:
         looks.clear()
-        return _count(changes, ())
+        return _count(_changes(old, new), ())
+    if not ImageChops.difference(old, new).getbbox():
+        return 0  # the screen as it was, as most polls find it: no cell to look at
+    changes = _changes(old, new)
     drawn = 0
     # Changed pixels per cell, exactly: a float mean does not round a single pixel away.
     counts = changes.convert("F").reduce(CELL)
@@ -129,10 +131,6 @@ def _compare(old: Image.Image, image: Image.Image, looks: dict[tuple[int, int], 
     return new, _drawn(old, new, looks) >= NOISE
 
 
-def _shot(image: Image.Image) -> Shot:
-    return Frame.encode(image), image.convert("L")
-
-
 async def gray(computer: Computer) -> Image.Image:
     """The screen in gray, to compare with others: cheaper than a screenshot, which is encoded."""
     image = await computer.image()
@@ -141,7 +139,7 @@ async def gray(computer: Computer) -> Image.Image:
 
 async def capture(computer: Computer) -> Shot:
     image = await computer.image()
-    return await asyncio.to_thread(_shot, image)
+    return image, await asyncio.to_thread(image.convert, "L")
 
 
 async def settle_judged[T](
@@ -178,7 +176,7 @@ async def settle(
 
     App launches can outlast the no-change timeout. Return the current screen and
     let the agent decide whether to wait longer rather than delay every input.
-    Polls compare raw captures; only the returned frame is encoded as PNG. `still` is called with the screen whenever
+    Polls compare raw captures, and none is encoded here. `still` is called with the screen whenever
     it may be the last one: at first, and once a poll finds it unchanged after drawing (text printing letter by letter
     draws on every poll)."""
     loop = asyncio.get_running_loop()
@@ -192,9 +190,9 @@ async def settle(
     while True:
         now = loop.time()
         if moved and (now - still_since >= SETTLE_QUIET_SECONDS or now - start >= SETTLE_MAX_SECONDS):
-            return await asyncio.to_thread(Frame.encode, image), gray
+            return image, gray
         if not moved and now - start >= no_change_seconds:
-            return await asyncio.to_thread(Frame.encode, image), gray
+            return image, gray
         await asyncio.sleep(SETTLE_POLL_SECONDS)
         image = await computer.image()
         gray, changed = await asyncio.to_thread(_compare, gray, image, looks)

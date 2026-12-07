@@ -56,9 +56,12 @@ export type ScreenPoint = { x: number; y: number }
  * while the user has control) that also brings where the agent's pointer is, for the page to draw: screen
  * captures leave the pointer out. Reconnects on its own when the connection drops. Closes while the page is
  * hidden, so the runtime encodes no video nobody sees. `iceServers` is null until the runtime's status says
- * which to use.
+ * which to use, and `desktop` null while no computer is connected.
  */
-export function useLive(iceServers: RTCIceServer[] | null) {
+export function useLive(
+  iceServers: RTCIceServer[] | null,
+  desktop: string | null
+) {
   const [stream, setStream] = useState<MediaStream | null>(null)
   const [state, setState] = useState<LiveState>("connecting")
   const [attempt, setAttempt] = useState(0)
@@ -70,7 +73,8 @@ export function useLive(iceServers: RTCIceServer[] | null) {
   const visible = useSyncExternalStore(onVisibility, pageVisible)
 
   useEffect(() => {
-    if (servers === null || !visible) return
+    if (servers === null || !visible || desktop === null) return
+    const on = desktop
     let closed = false
     let timer = 0
     const ice: RTCIceServer[] = JSON.parse(servers)
@@ -133,7 +137,7 @@ export function useLive(iceServers: RTCIceServer[] | null) {
       // Without a candidate (the TURN server out of reach) the connection would never fail, only wait.
       if (!peer.localDescription!.sdp.includes("a=candidate:"))
         throw new Error("no ICE candidates")
-      const answer = await api.live(peer.localDescription!.sdp)
+      const answer = await api.live(on, peer.localDescription!.sdp)
       if (!closed) await peer.setRemoteDescription(answer)
     }
     connect().catch(retry)
@@ -144,7 +148,7 @@ export function useLive(iceServers: RTCIceServer[] | null) {
       channel.current = null
       peer.close()
     }
-  }, [servers, attempt, visible])
+  }, [servers, attempt, visible, desktop])
 
   const send = useCallback((event: LiveInput) => {
     if (channel.current?.readyState === "open")

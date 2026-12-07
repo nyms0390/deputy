@@ -14,8 +14,8 @@ def write_skill(folder, name, text):
     (folder / name / "SKILL.md").write_text(text, encoding="utf-8")
 
 
-def read(tool, call_id="r1", **args) -> ToolMessage:
-    return tool.invoke({"type": "tool_call", "id": call_id, "name": "read_skill", "args": args})
+def read(tool, **args) -> ToolMessage:
+    return tool.invoke({"type": "tool_call", "id": "r1", "name": "read_skill", "args": args})
 
 
 def reading(name) -> AIMessage:
@@ -85,7 +85,7 @@ def test_read_skill_reads_the_instructions_and_files_of_the_skill_only(tmp_path)
 @pytest.mark.usefixtures("the_log_is_the_whole_record")
 async def test_the_computer_agent_is_told_its_skills_and_reads_one(settings, computer, monkeypatch, tmp_path):
     write_skill(tmp_path / "computer", "windows", "---\nname: windows\ndescription: Windows.\n---\n\nUse the Run dialog (win+r).\n")
-    monkeypatch.setattr(computer_agent, "SkillsMiddleware", lambda agent: SkillsMiddleware(agent, tmp_path))
+    monkeypatch.setattr(computer_agent, "SkillsMiddleware", lambda agent, os: SkillsMiddleware(agent, tmp_path, os))
     computer_model, _ = use_script(monkeypatch, [
         reading("windows"),
         AIMessage(content="Read it."),
@@ -144,3 +144,12 @@ async def test_the_coding_agent_is_told_its_skills_and_reads_one(settings, compu
 def test_the_desktop_skills_ship_with_the_computer_agent_alone():
     assert "windows" in SkillsMiddleware("computer").section and "pokemon-red" in SkillsMiddleware("computer").section
     assert not SkillsMiddleware("main").section and not SkillsMiddleware("coding").section
+
+
+def test_a_skill_for_another_system_is_left_out(tmp_path):
+    write_skill(tmp_path / "computer", "windows", "---\nname: windows\ndescription: Windows.\nos: windows\n---\n\nWin+R.\n")
+    write_skill(tmp_path / "computer", "browser", "---\nname: browser\ndescription: Any browser.\n---\n\nTabs.\n")
+    on_linux = SkillsMiddleware("computer", tmp_path, "linux")
+    on_windows = SkillsMiddleware("computer", tmp_path, "windows")
+    assert "windows" not in on_linux.section and "browser" in on_linux.section
+    assert "windows" in on_windows.section and "browser" in on_windows.section

@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Conversation, Project, RunSummary } from "@/lib/api"
 import { ConversationLists } from "@/lib/conversation-lists"
-import { merged } from "@/lib/conversations"
 
-vi.mock("@/lib/choices", () => ({ currentChoices: () => ({}) }))
 vi.mock("@/lib/i18n", () => ({ locale: () => "en" }))
 
 function fixture() {
@@ -186,16 +184,6 @@ describe("lazy conversation lists", () => {
     await loader.refresh()
     expect(loader.get().pages?.get(null)?.items).toEqual(items)
     expect(loader.get().pages?.get(null)?.next).toBeNull()
-  })
-  it("appends older conversations below the existing rows after merging pages", async () => {
-    const { loader, items } = fixture()
-    await loader.refresh()
-    await loader.read("p1")
-    const first = loader.get().pages!.get("p1")!.items
-    await loader.load("p1")
-    const shown = merged([loader.get().pages!.get("p1")!.items])
-    expect(shown.slice(0, 5)).toEqual(first)
-    expect(shown.slice(5)).toEqual(items.slice(5, 10))
   })
   it("stops retrying a failed next page when refresh has reached the new end", async () => {
     const { source, loader, items } = fixture()

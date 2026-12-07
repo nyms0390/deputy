@@ -1,12 +1,14 @@
 import { useEffect, useId, useState } from "react"
 
-import { MemoryEmpty, MemoryList } from "@/components/memory/list"
+import { MemoryIcon } from "@/components/icons"
+import { MemoryList } from "@/components/memory/list"
 import { memoryFailed } from "@/components/memory/notices"
-import { Card, Group, Section } from "@/components/settings/layout"
+import { Empty, Group, Note, Rows, Section } from "@/components/settings/layout"
 import { Button } from "@/components/ui/button"
 import { ActionDialog } from "@/components/ui/dialog"
 import { Switch } from "@/components/ui/switch"
-import { setMemory, useChoices, type MemoryChoice } from "@/lib/choices"
+import type { MemoryChoice } from "@/lib/api"
+import { setMemory, useChoices } from "@/lib/choices"
 import { useT } from "@/lib/i18n"
 import { forgetPersonalMemories, loadMemories, useMemories } from "@/lib/memory"
 import { useOpenedSettings } from "@/lib/settings"
@@ -30,14 +32,14 @@ export function MemoryPage({ onClose }: { onClose?: () => void }) {
   return (
     <>
       <Section>
-        <Card>
+        <Rows>
           {MODES.map((mode) => {
             // Named, then what it does in a muted line under it, as the approval modes are.
             const words = t.settings.memoryModes[mode]
             return (
               <label
                 key={mode}
-                className="flex min-h-14 cursor-pointer items-center gap-6 py-2.5"
+                className="flex min-h-14 cursor-pointer items-center gap-6 py-2"
               >
                 <span className="flex-1">
                   <span id={`${id}-${mode}`} className="block">
@@ -59,51 +61,48 @@ export function MemoryPage({ onClose }: { onClose?: () => void }) {
               </label>
             )
           })}
-        </Card>
+        </Rows>
 
         {list === null ? (
-          <p className="border-l border-transparent px-5 text-sm text-muted-foreground">
-            {failed ? t.settings.memoryLoadFailed : t.common.loading}
-          </p>
+          <Note>{failed ? t.settings.memoryLoadFailed : t.common.loading}</Note>
         ) : rows.length === 0 ? (
           <Group title={t.settings.memoryRules}>
-            <Card>
-              <MemoryEmpty
-                title={t.settings.memoryEmpty}
-                hint={t.settings.memoryEmptyHint}
-              />
-            </Card>
+            <Empty
+              icon={MemoryIcon}
+              title={t.settings.memoryEmpty}
+              hint={t.settings.memoryEmptyHint}
+            />
           </Group>
         ) : (
-          <>
-            <Group
-              title={
-                <>
-                  {t.settings.memoryRules}
-                  <span className="font-normal text-muted-foreground">
-                    {" "}
-                    · {rows.length}
-                  </span>
-                </>
-              }
-            >
-              <Card>
-                <MemoryList
-                  memories={rows}
-                  item={opened.item}
-                  onClose={onClose}
-                />
-              </Card>
-            </Group>
+          <Group
+            title={
+              <>
+                {t.settings.memoryRules}
+                <span className="font-normal text-muted-foreground">
+                  {" "}
+                  · {rows.length}
+                </span>
+              </>
+            }
+          >
+            <Rows>
+              <MemoryList
+                memories={rows}
+                item={opened.item}
+                onClose={onClose}
+              />
+            </Rows>
             <ResetMemory />
-          </>
+          </Group>
         )}
       </Section>
     </>
   )
 }
 
-/** 刪除全部記憶, after the rules while there are any: asked about first, as it cannot be undone.
+/** 刪除全部記憶, under the rules while there are any, its words on their column (pulled left by its
+ * own padding, with no border on that side to add a pixel):
+ * asked about first, as it cannot be undone.
  * The user's own only: a project's are kept, in its menu. */
 function ResetMemory() {
   const t = useT()
@@ -120,7 +119,7 @@ function ResetMemory() {
     <>
       <Button
         variant="ghost"
-        className="ml-2 self-start text-destructive hover:bg-destructive/10 hover:text-destructive"
+        className="-ml-3 self-start border-l-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
         onClick={() => setAsking(true)}
       >
         {t.settings.resetMemory}

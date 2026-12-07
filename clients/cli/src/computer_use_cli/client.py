@@ -151,22 +151,38 @@ class Client:
 
     def start(
         self, goal: str, *, thread: str | None = None, project: str | None = None, max_steps: int | None = None,
-        computer: bool = False, agents: dict[str, dict[str, str]] | None = None, commands: bool = True,
+        computers: list[str] | None = None, agents: dict[str, dict[str, str]] | None = None, commands: bool = True,
         attachments: list[str] | None = None,
     ) -> dict:
         """Send a message: a new run ({"id", "thread"}), or one handed to its conversation's run in progress (with
-        "message"). `computer` sends it to the desktop; `agents` chooses each agent's model and effort; `project` names
-        the project a new conversation is begun in, which the runtime makes if there is none by that name. Without
-        `commands` the desktop agent runs none on Windows, only the mouse and keyboard. `attachments` are ids `upload`
-        gave; a message with them only starts a run, so one sent while its conversation works is turned away (409)."""
-        body = {"goal": goal, "computer": computer}
+        "message"). `computers` are the saved computers it names, by id, whose work goes to them, connected as a task
+        needs one; `agents` chooses each agent's model and effort; `project` names the project a new conversation is
+        begun in, which the runtime makes if there is none by that name. Without `commands` the desktop agent runs none
+        on Windows, only the mouse and keyboard. `attachments` are ids `upload` gave; a message with them only starts a
+        run, so one sent while its conversation works is turned away (409)."""
+        body: dict = {"goal": goal}
         if not commands:
             body["commands"] = False
         for key, value in (("thread", thread), ("project_name", project), ("max_steps", max_steps), ("agents", agents),
-                           ("attachments", attachments)):
+                           ("attachments", attachments), ("computers", computers)):
             if value is not None:
                 body[key] = value
         return self._json("POST", "/api/runs", body)
+
+    def desktops(self) -> dict:
+        """The saved computers ({"items", "connected"}: each as saved, and the ids of those connected); passwords never come back."""
+        return self._json("GET", "/api/desktops")
+
+    def save_desktop(self, id: str, fields: dict) -> dict:
+        """Add or replace a saved computer: name, kind ("rdp" or "x11"), address, for RDP username, domain and
+        password, and tools_url; a missing password or tools_url keeps the saved one."""
+        return self._json("PUT", f"/api/desktops/{urllib.parse.quote(id, safe='')}", fields)
+
+    def connect(self, id: str) -> dict:
+        return self._json("POST", f"/api/desktops/{urllib.parse.quote(id, safe='')}/connect")
+
+    def disconnect(self, id: str) -> dict:
+        return self._json("POST", f"/api/desktops/{_quoted(id)}/disconnect")
 
     def upload(self, file: Path) -> str:
         """Keep a file for a message to attach, typed by its name: its id. ApiError 400 or 413 says why it cannot go,
@@ -219,17 +235,18 @@ class Client:
         (its reply; the tasks go on). ApiError 409 when it is not in progress."""
         self._json("POST", f"/api/runs/{_quoted(run)}/stop", {})
 
-    def control(self, owner: str) -> dict:
-        """Give the desktop to "user" or "agent"."""
-        return self._json("POST", "/api/control", {"owner": owner, "by": "cli"})
+    def control(self, desktop: str, owner: str) -> dict:
+        """Give the connected desktop to "user" or "agent"."""
+        return self._json("POST", f"/api/desktops/{_quoted(desktop)}/control", {"owner": owner, "by": "cli"})
 
-    def answer(self, id: str, decision: str, note: str = "", by: str = "cli") -> dict:
-        """Answer the step awaiting approval: "approve", or "reject" with an optional note."""
-        return self._json("POST", "/api/approval", {"id": id, "decision": decision, "message": note, "by": by})
+    def answer(self, desktop: str, id: str, decision: str, note: str = "", by: str = "cli") -> dict:
+        """Answer the desktop's step awaiting approval: "approve", or "reject" with an optional note."""
+        return self._json("POST", f"/api/desktops/{_quoted(desktop)}/approval",
+                          {"id": id, "decision": decision, "message": note, "by": by})
 
-    def screen(self) -> bytes:
-        """The desktop's screen now, as a PNG."""
-        return self._bytes("/api/screen")
+    def screen(self, desktop: str) -> bytes:
+        """The connected desktop's screen now, as a PNG."""
+        return self._bytes(f"/api/desktops/{_quoted(desktop)}/screen")
 
     def file(self, run: str, name: str) -> bytes:
         return self._bytes(f"/api/runs/{_quoted(run)}/files/{_quoted(name)}")
@@ -309,6 +326,21 @@ class Follow:
             if not going:
                 return False
             self.sleep(POLL_SECONDS)
+
+
+def desktop_of(status: dict, id: str | None = None) -> dict:
+    """The connected desktop `id` as `status` lists it, else the only one connected; ValueError saying why not."""
+    connected = status["desktops"]
+    if id is not None:
+        if found := next((each for each in connected if each["id"] == id), None):
+            return found
+        raise ValueError(f"{id} is not connected")
+    if len(connected) == 1:
+        return connected[0]
+    if not connected:
+        raise ValueError("no computer is connected")
+    raise ValueError(f"several computers are connected ({', '.join(each['id'] for each in connected)}): "
+                     "name one with --desktop")
 
 
 def _quoted(part: str) -> str:

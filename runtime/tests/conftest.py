@@ -31,21 +31,22 @@ from computer_use.agent.background import Background
 from computer_use.tools.desktop import desktop_tools
 from computer_use.desktop.actions import CONFIRMABLE
 from computer_use.agent.trajectory import Trajectory
-from computer_use.adapters import build_control
 from computer_use.agent.history import in_call_order, with_media
 from computer_use.middleware.common import without_screenshots
 from computer_use.computers import ComputerError, Frame, Status
-from computer_use.storage import LOCAL_USER, MAIN, TURN, Runs
+from computer_use.desktops import Desktop, Desktops
+from computer_use.storage.desktops import DesktopSpec
+from computer_use.storage import MAIN, TURN, Runs
+from computer_use.users import LOCAL_USER
 from computer_use.files.local import LocalFileStore
 from computer_use.storage.files import FileRunStore, FileRuns
 from computer_use.sandbox import CodeRunnerError, RunOutput, Status as CodeRunnerStatus
 from computer_use.config import Settings
 from computer_use.agent.catalog import LOW_TO_MAX, MODELS, Model
 from computer_use.agent.usage import Price
-from computer_use.desktop.control import ControlFile
+from computer_use.desktop.control import ApprovalFile, ControlFile, RunLock
 from computer_use.desktop.executor import Executor
 
-pytest_plugins = ["recording"]  # CU_RECORD_INPUTS: what the scripted models were asked, per test
 
 OBSERVE_CALL = {"type": "tool_call", "name": "screenshot", "args": {}, "id": "call_observe"}
 
@@ -221,16 +222,80 @@ async def listed_sessions(client, headers=None) -> list[dict]:
     return [run for run in await listed_runs(client, headers) if run["id"] == run["session"]]
 
 
-def runner_of(settings: Settings, computer, control) -> Runner:
+TEST_DESKTOP = "test"  # the one desktop most tests drive
+
+
+def desktop_state(settings: Settings) -> Path:
+    """Where the test desktop keeps its control, its step awaiting approval and its run lock."""
+    return settings.data_dir / "desktops" / TEST_DESKTOP
+
+
+def run_lock(settings: Settings) -> RunLock:
+    return RunLock(desktop_state(settings) / "run.lock")
+
+
+def control_file(settings: Settings) -> ControlFile:
+    return ControlFile(desktop_state(settings) / "control.json")
+
+
+def approval_file(settings: Settings) -> ApprovalFile:
+    return ApprovalFile(desktop_state(settings) / "approval.json")
+
+
+class OneDesktop(Desktops):
+    """One computer, always connected: a test's, with Windows Tools `tools`."""
+
+    def __init__(self, computer, settings: Settings, tools=None):
+        spec = DesktopSpec(TEST_DESKTOP, "Test", "rdp", ":1")
+        super().__init__(Path("/nonexistent"), desktop_state(settings).parent, OneStore(spec), None, None)
+        self.only = Desktop(spec, computer, tools, Path("/nonexistent"), desktop_state(settings))
+
+    async def connected(self):
+        return [self.only]
+
+    async def connect(self, user, id):
+        if id != self.only.spec.id:
+            raise LookupError(f"no saved computer {id!r}")
+        return self.only
+
+    async def disconnect(self, id):
+        pass
+
+    async def close(self):
+        await self.only.computer.close()
+
+
+class OneStore:
+    """The saved desktops: the test desktop alone."""
+
+    def __init__(self, spec: DesktopSpec):
+        self.spec = spec
+
+    async def get(self, user, id):
+        return self.spec if id == self.spec.id else None
+
+    async def list(self, user):
+        return [self.spec]
+
+    async def close(self):
+        pass
+
+
+def desktops_of(computer, settings: Settings, tools=None) -> Desktops:
+    return computer if isinstance(computer, Desktops) else OneDesktop(computer, settings, tools)
+
+
+def runner_of(settings: Settings, computer) -> Runner:
     """A runner of the server's kind, on these."""
-    start_turn = partial(main_agent.run_turn, settings, computer=computer, control=control)
+    start_turn = partial(main_agent.run_turn, settings, desktops=desktops_of(computer, settings))
     return Runner(file_runs(settings.data_dir), start_turn, title.Titles(settings))
 
 
 async def run_turn(settings: Settings, message: str, **kwargs) -> main_agent.TurnResult:
     """A turn as `user` (the local user unless given), through the store as they see it."""
     store = file_runs(settings.data_dir).of(kwargs.pop("user", LOCAL_USER))
-    kwargs.setdefault("control", build_control(settings))
+    if "computer" in kwargs:  # one computer, as most tests drive
+        kwargs["desktops"] = desktops_of(kwargs.pop("computer"), settings, kwargs.pop("windows", None))
     return await main_agent.run_turn(settings, message, store=store, **kwargs)
 
 
@@ -254,7 +319,8 @@ class MemoryFileStore:
 
 def settings_for(data_dir: Path, database_url: str = "") -> Settings:
     # Ignore any local .env so tests never depend on the developer's machine; no code runner unless a test gives one.
-    return Settings(_env_file=None, data_dir=data_dir, database_url=database_url, code_runner_url=None)
+    return Settings(_env_file=None, data_dir=data_dir, database_url=database_url, code_runner_url=None,
+                    sessions_dir=data_dir / "sessions")
 
 
 @pytest.fixture
@@ -579,7 +645,7 @@ def the_log_is_the_whole_record(settings, monkeypatch):
 
             async def ainvoke(value, config, **rest):
                 state = await invoke(value, config, **rest)
-                finished.append((agent, config["metadata"]["run"], state["messages"]))
+                finished.append((agent, config["metadata"]["run"], list(state["messages"])))  # as it ended: the session adds to it
                 return state
 
             async def astream(value, config, **rest):  # the main agent's, streamed: its last state is what it ends with
@@ -588,7 +654,7 @@ def the_log_is_the_whole_record(settings, monkeypatch):
                     if item[0] == "values":
                         state = item[1]
                     yield item
-                finished.append((agent, config["metadata"]["run"], state["messages"]))
+                finished.append((agent, config["metadata"]["run"], list(state["messages"])))
 
             graph.ainvoke, graph.astream = ainvoke, astream
             return graph
@@ -628,8 +694,9 @@ def computer() -> FakeComputer:
 
 
 @pytest.fixture
-def control(tmp_path) -> ControlFile:
-    return ControlFile(tmp_path / "control.json")
+def control(settings) -> ControlFile:
+    """The test desktop's."""
+    return control_file(settings)
 
 
 @pytest.fixture
@@ -647,15 +714,13 @@ async def observe_conversation(executor):
 
 class FakeCodeRunner:
     """Stands in for the code runner: each command's output comes from `answer`, by default "ok" and exit code 0;
-    records every command and file, and which task's command it was asked to stop."""
+    records every command and file."""
 
     def __init__(self):
         self.connected = True
         self.commands: list[tuple[str, str]] = []  # (thread, script)
         self.tasks: list[str] = []  # whose each command was
         self.files: dict[str, str] = {}
-        self.stops: list[str] = []
-        self.deleted: list[str] = []  # conversations whose folders were deleted
         self.asked: list[str] = []  # the paths `has` was asked about
         self.puts: list[tuple[str, str | None]] = []  # each file put and its source run
         self.sources: dict[str, str] = {}
@@ -701,10 +766,10 @@ class FakeCodeRunner:
         return True
 
     async def stop(self, task):
-        self.stops.append(task)
+        pass
 
     async def delete(self, thread):
-        self.deleted.append(thread)
+        pass
 
     async def close(self):
         self.closed = True

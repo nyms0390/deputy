@@ -2,13 +2,14 @@
 // (runtime attachments.py), so the message names it by id.
 
 import { ApiError, api } from "@/lib/api"
+import limits from "@/lib/attachment-limits.json"
 
 // As the runtime takes them: at most this many to a message; a photo, which a model reads, up to MAX_BYTES and this long
 // a side; any other file up to MAX_KEPT (a PDF over MAX_BYTES only code opens).
-export const MAX_FILES = 5
-const MAX_BYTES = 5 * 1024 * 1024
-const MAX_KEPT = 20 * 1024 * 1024
-const MAX_SIDE = 2048
+export const MAX_FILES = limits.filesPerMessage
+const MAX_BYTES = limits.imageMiB * 2 ** 20
+const MAX_KEPT = limits.fileMiB * 2 ** 20
+const MAX_SIDE = limits.imageSidePixels
 const PHOTOS = ["image/jpeg", "image/png", "image/webp"]
 
 /** A photo or screenshot a model looks at itself. Any other image (a GIF, an iPhone's HEIC) is a file like any. */

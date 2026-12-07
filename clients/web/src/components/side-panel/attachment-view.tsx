@@ -14,7 +14,6 @@ import {
   MarkupToolbar,
   TEXT_BUTTON,
 } from "@/components/side-panel/markup-toolbar"
-import type { PanelPlace } from "@/components/side-panel/side-panel"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
@@ -55,6 +54,17 @@ import {
   type FileTab,
   type Source,
 } from "@/lib/side-panel"
+
+/** What the attachment tabs need from the page: the corner button's, and where a marked-up copy goes. */
+export type PanelPlace = {
+  phone: boolean
+  corner: { expanded: boolean; onExpand: () => void } | { onClose: () => void }
+  // Expanded over the conversation by the user: one button in place of the tabs.
+  expanded: boolean
+  // Why the composer takes no file now, else null.
+  blocked: string | null
+  onAdded: (send: boolean) => void // `send`: ⌘⏎, the message goes with it
+}
 
 // Plain text is shown up to this much: enough to read, not a long log laid out at once.
 const TEXT_LIMIT = 256 * 1024
@@ -168,12 +178,13 @@ export function AttachmentView({
     setZoomShown(next)
   }
   const [fit, setFit] = useState(100)
+  const [page, setPage] = useState<{ at: number; of: number } | null>(null)
   const editing = markup !== null
-  // Words still being written, put down first: a tap on a button doesn't always take the focus from their field.
-  const stage = useRef<{ flush: () => void }>(null)
-  const flush = () => stage.current?.flush()
+  // A comment still being written goes unkept first: a tap on a button doesn't always take the focus from its field.
+  const stage = useRef<{ drop: () => void }>(null)
+  const drop = () => stage.current?.drop()
   const now = () => {
-    flush()
+    drop()
     return (
       getPanel().files.find((each) => each.key === file.key)?.markup ?? null
     )
@@ -187,7 +198,7 @@ export function AttachmentView({
     const markup = now()
     if (loaded.state !== "image" || !markup || busy) return
     // Drawn on, it goes as a copy with the strokes and shapes in it; with comments only, as it is: a tile stays as
-    // it was, a message's picture goes again. The comments go as words in the message, as ChatGPT sends them.
+    // it was, a message's picture goes again. The comments go as words in the message.
     const strokes = drawnOf(markup.marks)
     const resend = source.kind === "sent"
     const adds = strokes.length > 0 || resend
@@ -228,7 +239,7 @@ export function AttachmentView({
   }
 
   const cancel = () => {
-    flush()
+    drop()
     leaveMarkup(file.key)
   }
   // Esc does what 取消 does, Return what the copy's button does, and ⌘/Ctrl+Return sends the message with it too. From
@@ -374,6 +385,7 @@ export function AttachmentView({
             memory={file.key}
             zoom={zoom}
             onFit={setFit}
+            onPage={setPage}
           />
         ) : loaded.state === "text" ? (
           <div className="size-full overflow-auto rounded-xl border bg-muted/40">
@@ -416,7 +428,7 @@ export function AttachmentView({
           }}
           tool={tool}
           onTool={(next) => {
-            flush()
+            drop()
             setTool(next)
             if (next === "rect" || next === "ellipse" || next === "arrow")
               setShape(next)
@@ -440,6 +452,7 @@ export function AttachmentView({
               ? { value: zoom, fit, onChange: setZoom }
               : undefined
           }
+          page={loaded.state === "pdf" ? page : null}
         />
       </div>
     </div>

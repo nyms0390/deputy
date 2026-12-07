@@ -26,19 +26,26 @@ class Lease:
         self.problem = "not started yet"  # why it is not held, in words for the agent
         self._task: asyncio.Task | None = None
         self._checked: tuple[float, Status] | None = None
+        self._check: asyncio.Future[Status] | None = None  # the describe under way, shared by all who ask meanwhile
 
     async def status(self) -> Status:
         """Whether the host answers: so while the lease is held, else as a describe found it, kept a while."""
         if self.target is not None:
             return Status(True)
-        if self._checked is None or time.monotonic() - self._checked[0] >= STATUS_SECONDS:
-            try:
-                await self.channel.call("describe", timeout=BEAT_TIMEOUT_SECONDS)
-                status = Status(True)
-            except HostError as error:
-                status = Status(False, str(error))
-            self._checked = (time.monotonic(), status)
-        return self._checked[1]
+        if self._checked is not None and time.monotonic() - self._checked[0] < STATUS_SECONDS:
+            return self._checked[1]
+        if self._check is None or self._check.done():
+            self._check = asyncio.ensure_future(self._describe())
+        return await asyncio.shield(self._check)
+
+    async def _describe(self) -> Status:
+        try:
+            await self.channel.call("describe", timeout=BEAT_TIMEOUT_SECONDS)
+            status = Status(True)
+        except HostError as error:
+            status = Status(False, str(error))
+        self._checked = (time.monotonic(), status)
+        return status
 
     async def start(self) -> None:
         await self.step()

@@ -17,6 +17,7 @@ import {
   CopyIcon,
   CursorEnterIcon,
   HandIcon,
+  KeyboardIcon,
   OfflineIcon,
   PointingHandIcon,
   SpinnerIcon,
@@ -36,6 +37,7 @@ import {
   type Approval,
   type Decision,
   type Owner,
+  type DesktopStatus,
   type Status,
 } from "@/lib/api"
 import {
@@ -51,7 +53,7 @@ import {
 } from "@/lib/liquid-takeover"
 import { useT } from "@/lib/i18n"
 import { reducedMotion } from "@/lib/motion"
-import { seedStyle, useAppearance } from "@/lib/appearance"
+import { themeStyle, useAppearance } from "@/lib/appearance"
 import { mergeSession } from "@/lib/logs"
 import { runningTask, stepUnderWay, type Task } from "@/lib/thread"
 
@@ -216,7 +218,7 @@ function Unavailable({ problem }: { problem: Problem }) {
  * What the agent using the desktop is doing, over the screen's top edge: its step under way, or that it is thinking
  * about the next one, and how long it has worked, as the conversation's work group shows it. The live view can cover
  * the conversation (on a phone, or expanded), so it says it too. From the run's own events, whichever conversation it
- * is in; nothing while no work is under way. It goes as the takeover's blue comes and comes back as the blue drains
+ * is in; nothing while no work is under way. It goes as the takeover's tint comes and comes back as the tint drains
  * (`shown`: the agent has the desktop, and no step of it waits for the user's approval), the frame's place and its own
  * meeting at the top. Back, its timer stays stopped till the run's log says how long the user had the desktop.
  */
@@ -256,6 +258,7 @@ function WorkNow({
  */
 export function LiveView({
   status,
+  desktop,
   offline,
   onTakeover,
   onReturn,
@@ -269,6 +272,7 @@ export function LiveView({
   className,
 }: {
   status: Status | null
+  desktop: DesktopStatus | null // the computer it shows; null while none is connected
   offline: boolean
   /** Ask for control or give it back; true once the runtime has done it. */
   onTakeover: () => Promise<boolean>
@@ -289,12 +293,15 @@ export function LiveView({
   const fullscreen = useFullscreen(root)
   // Beside the conversation, the composer asks for an approval; covering it, the live view does.
   const approval = !onExpand || expanded || fullscreen ? asked : null
-  const owner = status?.control.owner ?? "agent"
+  const owner = desktop?.control.owner ?? "agent"
   const user = owner === "user"
-  const { stream, state, send, pointer } = useLive(status?.ice_servers ?? null)
+  const { stream, state, send, pointer } = useLive(
+    status?.ice_servers ?? null,
+    desktop?.id ?? null
+  )
   // The run at work, from its own events: the line over the screen says what it does, and while the agent on the
   // desktop works out its next step (none under way), its pointer swings.
-  const active = status?.active ?? null
+  const active = desktop?.active ?? null
   const log = useRunLog(active)
   const events = useMemo(
     () =>
@@ -345,7 +352,10 @@ export function LiveView({
   // What the pill says: who has control, or, while a slow takeover waits on the runtime, only the button, saying so.
   const face = waiting && slow && !user ? "taking" : owner
 
-  const problem = problemOf(status, offline)
+  // None until the runtime has said which computers are connected.
+  const problem = status || offline ? problemOf(desktop, offline) : null
+  // Not while the desktop can't be reached: the screen says so, and nothing typed there would arrive.
+  const interactive = user && state === "live" && !problem
   // Why there is no picture, over the screen; once there is one it fades away.
   const [covered, uncovering] = usePresence(
     !!problem || state !== "live",
@@ -356,13 +366,16 @@ export function LiveView({
   const [liquid] = useState(canDrawLiquid)
   const stage = useRef<HTMLDivElement>(null)
   const pill = useRef<HTMLDivElement>(null)
+  // The pill's own button: the tab the liquid takeover is drawn round, and the text that rolls with the label.
+  const control = useRef<HTMLButtonElement>(null)
+  const keyboard = useRef<HTMLTextAreaElement>(null)
   const screenBox = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const surface = useRef<LiquidTakeover | null>(null)
   useLayoutEffect(() => {
     if (!liquid || !canvas.current) return
     const drawn = createLiquidTakeover(canvas.current, () => {
-      const button = pill.current?.querySelector("button")
+      const button = control.current
       return screenBox.current && pill.current && button
         ? { screen: screenBox.current, pill: pill.current, button }
         : null
@@ -377,7 +390,7 @@ export function LiveView({
   const framed = !problem && user
   useLayoutEffect(() => surface.current?.setTarget(framed), [framed])
 
-  // Roll label and button text when the face changes. Each text keeps its own color (white on the blue), so none
+  // Roll label and button text when the face changes. Each text keeps its own color (white on the tint), so none
   // changes color in place. Measure widths before the switch; interrupted animations resume from their current text
   // positions and widths. While a takeover waits the label has no text, so it narrows away and the button glides to
   // the middle of the pill; once it is through the label opens again round the new words.
@@ -386,7 +399,7 @@ export function LiveView({
   const resizes = useRef<Animation[]>([])
   const sizedFor = useRef(face)
   useLayoutEffect(() => {
-    const parts = [label.current, pill.current?.querySelector("button")]
+    const parts = [label.current, control.current]
     const measure = () =>
       parts.map((part) => part?.getBoundingClientRect().width ?? 0)
     const resizing = resizes.current.some(
@@ -488,7 +501,7 @@ export function LiveView({
     <aside
       ref={root}
       data-mode={fullscreen ? "dark" : undefined}
-      style={fullscreen ? seedStyle(dark) : undefined}
+      style={fullscreen ? themeStyle(dark, "dark") : undefined}
       className={cn(
         "relative flex min-h-0 flex-col bg-background text-foreground",
         className
@@ -528,7 +541,7 @@ export function LiveView({
       >
         {/* The screen, as wide as the panel allows while it still fits its height, less the stage's padding, the
           line over it and the pill (12rem; 8rem full screen, where the stage pads less), and a step to approve
-          (5rem). Isolated, so the takeover's layers stack within it: screen, pill background, blue, pill text. */}
+          (5rem). Isolated, so the takeover's layers stack within it: screen, pill background, tint, pill text. */}
         <div
           className="@container relative isolate mt-7.5 flex shrink-0 flex-col items-center"
           style={{
@@ -538,14 +551,12 @@ export function LiveView({
           {liquid && (
             <canvas ref={canvas} aria-hidden className="takeover-canvas" />
           )}
-          {status?.active && (
+          {active && (
             <WorkNow
-              key={status.active}
+              key={active}
               task={task}
-              shown={
-                !user && !problem && status.approval?.run !== status.active
-              }
-              userSince={userSince(status)}
+              shown={!user && !problem && desktop?.approval?.run !== active}
+              userSince={userSince(desktop)}
             />
           )}
           <div className="relative w-full">
@@ -557,8 +568,7 @@ export function LiveView({
             >
               <RemoteScreen
                 stream={stream}
-                // Not while the desktop can't be reached: the screen says so, and nothing typed there would arrive.
-                interactive={user && state === "live" && !problem}
+                interactive={interactive}
                 send={send}
                 pointer={pointer}
                 thinking={thinking}
@@ -574,6 +584,7 @@ export function LiveView({
                   setTookOver(false)
                   onScreenFocused?.()
                 }}
+                keyboard={keyboard}
               />
               {covered && (
                 <div
@@ -651,7 +662,25 @@ export function LiveView({
                   <span className="pr-3 pl-3.5">{t.liveView.connecting}</span>
                 )}
               </span>
+              {/* A touch screen's keyboard comes up only from here: a tap on the screen clicks the desktop and nothing
+                more. The tap must not take the focus from the field, or the keyboard would close as it opens. */}
+              {interactive && (
+                <Button
+                  size="icon-lg"
+                  className="me-1.5 hidden rounded-full bg-black/15 text-white hover:bg-black/25 pointer-coarse:inline-flex"
+                  aria-label={t.liveView.keyboardButton}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    const field = keyboard.current
+                    if (document.activeElement === field) field?.blur()
+                    else field?.focus({ preventScroll: true })
+                  }}
+                >
+                  <KeyboardIcon className="size-5" />
+                </Button>
+              )}
               <Button
+                ref={control}
                 size="lg"
                 className={cn(
                   "relative overflow-hidden rounded-full px-4 aria-busy:disabled:opacity-100",
@@ -805,11 +834,11 @@ function ApprovalBar({
   }
   return (
     <div className="mt-6 w-full max-w-3xl shrink-0">
-      <div className="flex w-full animate-in flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-4xl border bg-background p-2 pl-3 shadow-[0_2px_8px_rgb(0_0_0/0.04)] duration-200 ease-(--ease-out) fade-in slide-in-from-bottom-1 motion-reduce:animate-none dark:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]">
+      <div className="flex w-full animate-in flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-4xl border bg-composer p-2 pl-3 shadow-[0_2px_8px_rgb(0_0_0/0.04)] duration-200 ease-(--ease-out) fade-in slide-in-from-bottom-1 motion-reduce:animate-none">
         <div className="flex min-h-10 min-w-0 flex-[1_1_14rem] items-center gap-2.5 pr-2 pl-1">
           <HandIcon className="size-5 shrink-0 text-warning" />
           <p role="status" className="min-w-0 text-sm text-pretty">
-            {t.composer.approval.ask(approval.consequence)}
+            {t.composer.approval.ask(approval.consequence, approval.on)}
           </p>
         </div>
         <AnswerPair

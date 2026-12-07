@@ -107,12 +107,10 @@ export const ConversationItem = memo(function ConversationItem({
         moving === "out" && "pointer-events-none"
       )}
     >
-      {/* 32px rows, 40px on touch screens. */}
       <SidebarMenuButton
         ref={setNodeRef}
         {...listeners}
         className={cn(
-          "h-8 pointer-coarse:h-10",
           inset ? "pl-row-nested" : "pl-row-text",
           // Faint while its chip is carried, coming back as the chip does (HOME).
           "transition-[width,height,padding,opacity]",

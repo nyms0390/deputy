@@ -156,7 +156,7 @@ const headed = (line: string, name: string) => {
   const words = line.trim()
   return /[:：]$/.test(words) && words.slice(0, -1).trimEnd() === name
 }
-// One comment as the message words it, ChatGPT's way: its number, where it is in shares of the picture, its words;
+// One comment as the message words it: its number, where it is in shares of the picture, its words;
 // read back with the spaces a hand may have changed. Words on more lines than one go on under it, set in, so they
 // still read as its own.
 const WORDED =

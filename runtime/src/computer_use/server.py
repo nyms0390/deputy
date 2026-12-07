@@ -1,4 +1,4 @@
-"""HTTP API for conversations and SSE events, plus the routes of the desktop, memory and sign-in.
+"""HTTP API for conversations and SSE events, plus the routes of the desktops, memory and sign-in.
 
 Every client reaches the runs through it; only this server runs agents. A client sends its model and approval
 choices with each message."""
@@ -29,15 +29,13 @@ from computer_use.agent.catalog import model_name
 from computer_use.agent.models import MAIN_AGENT, efforts, offered, starting, unavailable
 from computer_use.agent.title import MAX_CHARS, Titles, title_model
 from computer_use.adapters import (
-    build_code_runner, build_computer, build_control, build_file_store, build_screen_judge, build_stores,
-    build_text_reader, build_windows_tools,
+    build_code_runner, build_desktops, build_screen_judge, build_stores, build_text_reader,
 )
-from computer_use.computers import Computer
 from computer_use.config import APPROVALS, FOLLOW, RunChoices, Settings
-from computer_use.desktop.control import ApprovalFile, ControlSyncError, DesktopBusy, RunLock
 from computer_use.desktop.keepawake import KeepAwake
 from computer_use.desktop.routes import desktop_routes
 from computer_use.desktop.webrtc import ScreenShare
+from computer_use.desktops import Desktop, Desktops
 from computer_use.agent.history import can_continue
 from computer_use.attachments import MAX_KEPT, Uploads
 from computer_use.routes import body
@@ -47,14 +45,13 @@ from computer_use.memory.routes import memory_routes
 from computer_use.storage import (
     ALL, HITS, MAX_PAGE, PAGE, TURN, Runs, RunSummary, cursor_of, page_limit,
 )
-from computer_use.tools.common import MEDIA_TYPES
+from computer_use.files.media import BINARY, MEDIA_TYPES
 
 RUN_ID = re.compile(r"[\w-]+")
 # A run's files by extension: screenshots and what the user attached.
 FILE_TYPES = {extension: media_type for media_type, extension in MEDIA_TYPES.items()}
 # Any extension a file was kept under; one a model does not read is sent as bytes to download, never shown in place.
 RUN_FILE = re.compile(r"[\w-]+\.([a-z0-9]{1,10})")
-ANY = "application/octet-stream"
 PICTURES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 # Fixed so each thumbnail is made once and cached.
 THUMBNAIL_WIDTHS = (160, 192, 400)
@@ -93,33 +90,31 @@ async def file_of(runs: Runs, run: str, name: str) -> bytes:
 AGENTS = (MAIN_AGENT, *(each.agent for each in SUBAGENTS))
 
 
-def create_app(settings: Settings, max_steps: int, computer: Computer | None = None) -> Starlette:
-    store, projects, memory = build_stores(settings)
-    uploads = Uploads(build_file_store(settings))
+def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = None) -> Starlette:
+    """The server; `desktops` stands in for the saved desktops in tests."""
+    store, projects, memory, saved = build_stores(settings)
+    uploads = Uploads(store.files)
     authenticator = build_authenticator(settings)
-    control = build_control(settings)
-    computer = computer if computer is not None else build_computer(settings)
+    desktops = desktops if desktops is not None else build_desktops(settings, saved)
     code_runner = build_code_runner(settings)
-    windows = build_windows_tools(settings, control)
     ocr = build_text_reader(settings)
     start_turn = partial(
-        run_turn, settings, computer=computer, control=control, code_runner=code_runner, memory=memory,
-        judge=build_screen_judge(settings), windows=windows, ocr=ocr,
+        run_turn, settings, desktops=desktops, code_runner=code_runner, memory=memory,
+        judge=build_screen_judge(settings), ocr=ocr,
     )
     runner = Runner(store, start_turn, Titles(settings))
-    run_lock = RunLock(settings.run_lock_path)
-    keep_awake = (KeepAwake(computer, control, settings.keep_awake_seconds, lambda: run_lock.holder() is not None)
+    share = ScreenShare()
+    keep_awake = (KeepAwake(desktops.connected, settings.keep_awake_seconds,
+                            lambda desktop: desktops.lock(desktop.spec.id).holder() is not None)
                   if settings.keep_awake_seconds else None)
-    asked = ApprovalFile(settings.approval_path)
-    share = ScreenShare(computer, control)
     ice_servers = []
     # Without its password a TURN server is no use, and a browser refuses one with an empty credential outright.
     if settings.turn_url and settings.turn_password:
         credential = settings.turn_password.get_secret_value()
         ice_servers.append({"urls": settings.turn_url, "username": "live", "credential": credential})
-    def active() -> str | None:
-        """The run that has the desktop, which may be another server's, such as the eval's."""
-        holder = run_lock.holder()
+    def active(desktop: Desktop) -> str | None:
+        """The run that has `desktop`, which may be another server's, such as the eval's."""
+        holder = desktops.lock(desktop.spec.id).holder()
         return holder.get("run") if holder else None
 
     def me(request: Request) -> str:
@@ -142,13 +137,12 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
                 "queued": [{"id": m.id, "text": m.text} for m in session.inbox.queued()],
                 "read": [m.id for m in session.inbox.delivered()],
             }
-            for thread, run in runner.running(user).items()
-            if (session := runner.session(run)) is not None
+            for thread, run, session in runner.active_sessions(user)
         ]
 
-    def busy(reason: str, run: str | None) -> JSONResponse:
-        text = {"desktop": "another run is using the desktop", "conversation": "this conversation has a run in progress"}
-        return JSONResponse({"error": text[reason], "reason": reason, "run": run}, 409)
+    def busy(run: str | None) -> JSONResponse:
+        """The conversation has a run in progress: `run`, None while it is starting."""
+        return JSONResponse({"error": "this conversation has a run in progress", "reason": "conversation", "run": run}, 409)
 
     # (user, run) pairs in the current format, so a run's record is read once.
     supported_runs: set[tuple[str, str]] = set()
@@ -170,7 +164,7 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
         deleted = await runner.delete(thread, user)
         supported_runs.difference_update((user, run) for run in deleted)
         if code_runner is not None:
-            # A runner out of reach keeps them only in memory, until it restarts.
+            # A runner out of reach keeps them until they go unused for its IDLE_DAYS.
             with contextlib.suppress(CodeRunnerError):
                 await code_runner.delete(thread)
         return deleted
@@ -199,8 +193,8 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
             raise HTTPException(404, "no such project")
         return id
 
-    async def awaiting(request: Request):
-        pending = asked.pending(run := active())
+    async def awaiting(request: Request, desktop: Desktop):
+        pending = desktop.approvals.pending(run := active(desktop))
         return pending if pending is not None and await owned(mine(request), run) else None
 
     def choices_of(data: dict) -> RunChoices:
@@ -239,6 +233,25 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
             commands,
         )
 
+    async def desktop_status(request: Request, desktop: Desktop) -> dict:
+        """A connected desktop as the page shows it: how it is reached, who has it, and what of it waits for the user."""
+        try:
+            status = asdict(await desktop.computer.status())
+        except Exception as error:  # e.g. no display: the server runs, the desktop is unreachable
+            status = {"connected": False, "detail": f"{type(error).__name__}: {error}", "final": False}
+        return {
+            "id": desktop.spec.id,
+            "name": desktop.spec.name,
+            "os": desktop.os,  # as the runtime judges it, from how it is reached
+            # final: not connected, and waiting will not soon change that (a refused sign-in, no answer)
+            "computer": {"connected": status["connected"], "detail": status["detail"], "final": status["final"]},
+            "control": asdict(desktop.control.read()),
+            "active": active(desktop),
+            "approval": asdict(pending) if (pending := await awaiting(request, desktop)) else None,
+            # Its Windows Tools host's; None when it has none.
+            "windows_tools": asdict(await desktop.tools.status()) if desktop.tools else None,
+        }
+
     def steps_of(data: dict) -> int:
         steps = data.get("max_steps", max_steps)
         if not isinstance(steps, int) or not 1 <= steps <= 200:
@@ -246,11 +259,6 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
         return steps
 
     async def status(request: Request) -> JSONResponse:
-        try:
-            computer_status = await computer.status()
-            connected, detail = computer_status.connected, computer_status.detail
-        except Exception as error:  # e.g. no display: the server runs, the desktop is unreachable
-            connected, detail = False, f"{type(error).__name__}: {error}"
         return JSONResponse({
             # The runtime keeps no user's choices: the page works out what each agent will use from these and sends it.
             "defaults": starting(settings, AGENTS),
@@ -260,7 +268,6 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
                 for spec in offered(settings)
             ],
             "max_steps": max_steps,
-            "active": active(),
             "running": running(me(request)),
             # Changes when a conversation is named, so the page lists them again.
             "titles_revision": await mine(request).revision(),
@@ -268,11 +275,9 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
                 {"run": runner.error["run"], "message": runner.error["message"]}
                 if runner.error and runner.error["user"] == me(request) else None
             ),
-            "control": asdict(control.read()),
-            "approval": asdict(pending) if (pending := await awaiting(request)) else None,
-            "computer": {"connected": connected, "detail": detail},
+            # Side by side: one desktop's slow answer (a Windows Tools host that does not reply) holds up no other.
+            "desktops": list(await asyncio.gather(*(desktop_status(request, each) for each in await desktops.connected_of(me(request))))),
             "code_runner": asdict(await code_runner.status()) if code_runner else None,
-            "windows_tools": asdict(await windows.status()) if windows else None,  # None when no host is set
             "ocr": asdict(await ocr.status()) if ocr else None,  # None when no OCR service is set
             "ice_servers": ice_servers,
         })
@@ -335,7 +340,7 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
             raise HTTPException(503, "code runner is unavailable") from None
         # A picture is shown in the reply that links it: as an image of its own type, never one that runs (SVG).
         extension = path.rsplit(".", 1)[-1].lower()
-        media_type = PICTURES.get(extension, ANY)
+        media_type = PICTURES.get(extension, BINARY)
         return Response(data, media_type=media_type, headers={
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(path.rsplit('/', 1)[-1], safe='')}",
             "Cache-Control": "private, no-store",
@@ -354,9 +359,14 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
             raise HTTPException(404, NOT_CONTINUABLE)
         goal = goal.strip()
         choices = choices_of(data)
-        desktop = data.get("computer", False)  # sent straight to the desktop, as the CLI's run is
-        if not isinstance(desktop, bool):
-            raise HTTPException(400, "computer must be true or false")
+        # The saved computers the message names (an @ on the page, the CLI's run its --desktop), which the main agent is
+        # told of. One not saved is turned away rather than left out, so a mistyped id does not go unnoticed.
+        computers = data.get("computers", [])
+        if not (isinstance(computers, list) and all(isinstance(each, str) for each in computers)):
+            raise HTTPException(400, "computers must be saved computers' ids")
+        saved = {each.id for each in await desktops.store.list(me(request))} if computers else set()
+        if unknown := [each for each in computers if each not in saved]:
+            raise HTTPException(400, f"no saved computer {', '.join(unknown)}")
         queued = data.get("queue", False)  # to wait for the run in progress to end, rather than steer it
         if not isinstance(queued, bool):
             raise HTTPException(400, "queue must be true or false")
@@ -369,30 +379,24 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
         # so one sent then finds the conversation busy.
         if thread is not None and not media:
             try:
-                sent = runner.send(thread, goal, choices, queued)
+                sent = runner.send(thread, goal, choices, queued, computers)
             except ConversationBusy as error:
-                return busy("conversation", error.run)
+                return busy(error.run)
             if sent is not None:
                 run, message = sent
                 return JSONResponse({"id": run, "thread": thread, "message": message.id}, 202)
-        # The user agreed to hand the desktop over: the run gives it to the agent once it has it.
-        take_control = data.get("take_control") is True
         # A message that continues a conversation stays in the conversation's own project.
         project = None if thread is not None else await project_of(request, data)
         steps = steps_of(data)
         try:
             run = await runner.start(
-                goal, steps, thread=thread, force_computer=desktop, take_control=take_control,
+                goal, steps, thread=thread, computers=computers,
                 choices=choices, project=project, user=me(request), media=media,
                 # The run keeps its own copies; until it has, and for a message turned away, the uploads stay.
                 kept=partial(uploads.delete, me(request), attached),
             )
         except ConversationBusy as error:
-            return busy("conversation", error.run)
-        except DesktopBusy as error:
-            return busy("desktop", error.run)
-        except ControlSyncError as error:  # the run's return of control, as /api/control answers it
-            return JSONResponse({"error": str(error)}, 503)
+            return busy(error.run)
         except Exception as error:
             if thread is not None and not await can_continue(mine(request), thread):  # deleted since it was checked
                 raise HTTPException(404, NOT_CONTINUABLE) from error
@@ -423,7 +427,7 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
             mime_type, data = await uploads.get(me(request), request.path_params["upload"])
         except FileNotFoundError:
             raise HTTPException(404, "no such upload") from None
-        mime_type = mime_type if mime_type in MEDIA_TYPES else ANY
+        mime_type = mime_type if mime_type in MEDIA_TYPES else BINARY
         return Response(data, media_type=mime_type, headers=IMMUTABLE | ({} if mime_type.startswith("image/") else DOWNLOAD))
 
     async def delete_conversation(request: Request) -> JSONResponse:
@@ -433,7 +437,7 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
         try:
             deleted = await erase(thread, me(request))
         except ConversationBusy as error:
-            return busy("conversation", error.run)
+            return busy(error.run)
         return JSONResponse({"deleted": deleted})
 
     async def update_conversation(request: Request) -> JSONResponse:
@@ -504,7 +508,7 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
             try:
                 await erase(thread, user)
             except ConversationBusy as error:
-                return busy("conversation", error.run)
+                return busy(error.run)
         await projects.delete(user, project)
         return JSONResponse({"deleted": project, "conversations": threads})
 
@@ -516,10 +520,10 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
         return JSONResponse({"stopped": True})
 
     async def stop_conversation(request: Request) -> JSONResponse:
-        session = runner.running(me(request)).get(request.path_params["thread"])
-        if session is None:
+        run = runner.running(me(request)).get(request.path_params["thread"])
+        if run is None:
             return JSONResponse({"error": "this conversation is not in progress"}, 409)
-        await runner.stop(session)
+        await runner.stop(run)
         return JSONResponse({"stopped": True})
 
     async def withdraw_message(request: Request) -> JSONResponse:
@@ -595,7 +599,7 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
         run, name, runs = await run_of(request), request.path_params["name"], mine(request)
         if not (named := RUN_FILE.fullmatch(name)):
             raise HTTPException(404, "no such file")
-        media_type = FILE_TYPES.get(named[1], ANY)
+        media_type = FILE_TYPES.get(named[1], BINARY)
         width = request.query_params.get("w")
         if width is not None and (
             not media_type.startswith("image/") or not width.isdigit() or int(width) not in THUMBNAIL_WIDTHS
@@ -626,10 +630,9 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):
         async with contextlib.AsyncExitStack() as cleanup:
-            # Run in reverse: the run store waits for its writes before the database client they share closes.
-            for each in (memory, projects, store):
-                cleanup.push_async_callback(each.close)
-            cleanup.push_async_callback(computer.close)
+            # Run last, after the active sessions and desktops finish.
+            cleanup.push_async_callback(store.close)
+            cleanup.push_async_callback(desktops.close)
             cleanup.push_async_callback(share.close)
             if code_runner is not None:
                 cleanup.push_async_callback(code_runner.close)
@@ -646,7 +649,7 @@ def create_app(settings: Settings, max_steps: int, computer: Computer | None = N
         routes=[
             *authenticator.routes,
             *memory_routes(memory, me),
-            *desktop_routes(computer, control, share, asked, awaiting),
+            *desktop_routes(desktops, share, me, awaiting),
             Route("/api/session", session),
             Route("/api/status", status),
             Route("/api/conversations", list_conversations),

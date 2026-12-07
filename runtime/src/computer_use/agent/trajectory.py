@@ -59,25 +59,28 @@ class Trajectory:
         self._write({"type": kind, **({"agent": agent} if agent else {}), **fields})
 
     def start(
-        self, goal: str, thread: str | None, model: str, main_model: str, computer: bool = False,
+        self, goal: str, thread: str | None, model: str, main_model: str, computers: Sequence[str] = (),
         approvals: str = "ask", project: str | None = None, session: str | None = None, sent: float | None = None,
     ) -> None:
         """A turn's log. `goal` is the user's message that began the session, "" for a later turn. Both agents' models
-        are recorded since a model's reasoning carries over only within its family; `approvals` is how the user chose
+        are recorded since a model's reasoning carries over only within its family; `computers` are the saved computers
+        the message names, by id; `approvals` is how the user chose
         to have steps approved as the session started, which they may change while it works (each `confirm` says how
         it was). `sent` is when a message that waited for this run came."""
         self._write({
             "type": "start", "v": FORMAT, "kind": TURN, "run": self.run, "thread": thread or self.run,
             "session": session or self.run, "goal": goal, "model": model, "main_model": main_model,
-            "computer": computer, "approvals": approvals, "project": project, "user": self.store.user,
+            "computers": list(computers), "approvals": approvals, "project": project, "user": self.store.user,
             **({"sent": sent} if sent is not None else {}),
         })
 
-    def start_task(self, thread: str, session: str, parent: str, id: str, agent: str, brief: str, title: str) -> None:
-        """A task's log, started by the turn `parent`; `id` is the task's id there."""
+    def start_task(self, thread: str, session: str, parent: str, id: str, agent: str, brief: str, title: str,
+                   holds: str | None = None) -> None:
+        """A task's log, started by the turn `parent`; `id` is the task's id there, `holds` what it holds (a desktop)."""
         self._write({
             "type": "start", "v": FORMAT, "kind": TASK, "run": self.run, "thread": thread, "session": session,
             "parent": parent, "id": id, "agent": agent, "goal": brief, "title": title, "user": self.store.user,
+            **({"holds": holds} if holds else {}),
         })
 
     def _named(self, agent: str | None, name: str) -> str:
@@ -191,9 +194,11 @@ class Trajectory:
         self._write({"type": "task", "state": "started", "id": id, "agent": agent, "brief": brief, "title": title,
                      "record": record})
 
-    def message(self, id: str, text: str, sent: float) -> None:
-        """A message the user sent while the run worked, logged once an agent has read it; `sent` is when it came."""
-        self._write({"type": "message", "id": id, "text": text, "sent": sent})
+    def message(self, id: str, text: str, sent: float, computers: Sequence[str] = ()) -> None:
+        """A message the user sent while the run worked, logged once an agent has read it; `sent` is when it came, and
+        `computers` the saved computers it names, by id."""
+        self._write({"type": "message", "id": id, "text": text, "sent": sent,
+                     **({"computers": list(computers)} if computers else {})})
 
     async def confirm(
         self, call: dict, args: dict, consequence: str, png: bytes | None, auto_review: bool = False,

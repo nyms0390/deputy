@@ -10,9 +10,9 @@ import computer_use.agent.main_agent as main_agent
 import computer_use.agent.computer_agent as computer_agent
 from computer_use.agent.background import Background, Job, report
 from computer_use.storage import MAIN
+from conftest import run_lock
 from conftest import run_turn
 from conftest import events_of, first_run
-from computer_use.desktop.control import RunLock
 from computer_use.agent.inbox import Inbox
 from conftest import ScriptedModel, delegate, logged, sent_while_pressing, telling, tool_call, use_script
 
@@ -34,7 +34,7 @@ async def test_one_task_uses_the_computer_at_a_time(settings, computer, monkeypa
     result = await run_turn(settings, "open start", max_steps=10, computer=computer, inbox=inbox)
 
     refused = next(m for m in main_model.received[2] if isinstance(m, ToolMessage) and m.tool_call_id == "m2")
-    assert refused.status == "error" and refused.text.startswith("Not executed: task t1 is using the computer")
+    assert refused.status == "error" and refused.text.startswith("Not executed: task t1 of this conversation has been using the computer")
     assert len(computer_model.received) == 2 and result.reply == "Start is open."
 
 
@@ -43,7 +43,7 @@ async def test_the_desktop_is_let_go_of_once_its_task_ends(settings, computer, m
 
     class Watching(ScriptedModel):
         async def ainvoke(self, input, config=None, **kwargs):
-            holders.append(RunLock(settings.run_lock_path).holder())
+            holders.append(run_lock(settings).holder())
             return await super().ainvoke(input, config, **kwargs)
 
     main = Watching(messages=iter([delegate(), AIMessage("Done.")]), received=[], bindings=[])

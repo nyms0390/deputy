@@ -1,7 +1,7 @@
-"""The coding agent and the code runner: offered when the runner can be reached, its commands run there in the
-conversation's folder, and nothing it does needs the computer or the user's approval. The runner's own server
-(code-runner/server.py) keeps each conversation in its folder, gives a command nothing of its environment, and stops a
-command and everything it started after its time."""
+"""The coding agent and the code runner: offered whenever there is a runner, even one that is down, its commands run
+there in the conversation's folder, and nothing it does needs the computer or the user's approval. The runner's own
+server (code-runner/server.py) keeps each conversation in its folder, gives a command nothing of its environment, and
+stops a command and everything it started after its time."""
 
 import asyncio
 import base64
@@ -20,17 +20,16 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 import computer_use.agent.coding_agent as coding_agent
 import computer_use.agent.main_agent as main_agent
-from computer_use.prompts.computer import DESKTOP_HANDED
 from computer_use.tools.coding import Attached, coding_tools
 from computer_use.storage import MAIN
 from computer_use.sandbox import CodeRunnerError, RunOutput
 from computer_use.sandbox.http import HttpCodeRunner
-from computer_use.desktop.control import RunLock
 from computer_use.agent.history import tasks
+from conftest import run_lock
 from conftest import run_turn
 from conftest import events_of, read_events, task_folder, task_states
 from conftest import ScriptedModel, coding_script, image, logged, tool_call, use_script
@@ -89,7 +88,7 @@ async def test_a_coding_task_runs_in_the_conversations_folder_without_the_comput
         AIMessage(content="", tool_calls=[tool_call("k2", "bash", script="python3 add.py")]),
         AIMessage("It printed 4."),
     ])
-    lock = RunLock(settings.run_lock_path)
+    lock = run_lock(settings)
 
     async def held_while_running(script):
         assert lock.holder() is None
@@ -204,9 +203,6 @@ async def test_a_code_runner_that_cannot_be_used_ends_the_task_and_the_main_agen
     assert tasks(events_of(settings, result.run))[0]["stop_reason"] == "error"
 
 
-# The runtime's client, against a fake transport.
-
-
 async def test_what_the_user_attached_is_in_the_folder_and_only_what_a_model_reads_reaches_one(
     settings, computer, code_runner, monkeypatch
 ):
@@ -232,7 +228,7 @@ async def test_what_the_user_attached_is_in_the_folder_and_only_what_a_model_rea
     await turn("I fixed it", thread=first.run, media=sheet(b"PK new") + sheet(b"notes", "notes.txt"))
     assert code_runner.files == {"attachments/報表.xlsx": b"PK new", "attachments/notes.txt": b"notes"}
     assert code_runner.asked == ["attachments/報表.xlsx"]  # an earlier file is looked for only as a coding task starts
-    code_runner.files.clear()  # the runner restarted: its folders are gone
+    code_runner.files.clear()  # the folder expired on the runner
     code_runner.asked.clear()
     await turn("Again", thread=first.run)
 
@@ -454,6 +450,58 @@ def test_the_server_keeps_edits_until_a_newer_attachment_arrives(server, tmp_pat
         server.put("t1", "attachments/" + "報" * 300 + ".txt", data)
 
 
+def test_a_restarted_runner_keeps_the_agents_edits_to_an_attachment(server, tmp_path):
+    server.put("t1", "attachments/a.txt", b"attached", "r1")
+    server.write("t1", "attachments/a.txt", "edited")
+    restarted = runner_server(tmp_path)
+    assert not restarted.put("t1", "attachments/a.txt", b"attached", "r1")["written"]
+    assert restarted.read("t1", "attachments/a.txt") == b"edited"
+    assert restarted.put("t1", "attachments/a.txt", b"newer", "r2")["written"]
+    restarted.delete("t1")
+    assert not (tmp_path / ".conversations" / "t1.json").exists()
+
+
+def test_folders_no_request_used_for_their_idle_days_expire(server, tmp_path):
+    server.put("old", "attachments/a.txt", b"a", "r1")
+    for thread in ("read", "written", "backdated"):
+        server.write(thread, "out.csv", "kept")
+    long_ago = time.time() - (server.IDLE_DAYS + 1) * 24 * 3600
+    for thread in ("old", "read", "written"):
+        with server.files_lock:
+            server.save(thread, used=long_ago)
+    assert server.read("read", "out.csv") == b"kept"  # a download is a use
+    server.write("written", "out.csv", "again")  # as is any other request
+    # File times are a command's to change, so they count for nothing.
+    server.run("backdated", "k1", "touch -t 200001010000 . out.csv ../.conversations/backdated.json", 10)
+    assert server.expire() == ["old"]
+    assert not (tmp_path / "old").exists() and not (tmp_path / ".conversations" / "old.json").exists()
+    assert all((tmp_path / thread / "out.csv").exists() for thread in ("read", "written", "backdated"))
+
+
+def test_a_folder_whose_record_is_broken_or_gone_starts_its_idle_days_anew(server, tmp_path):
+    server.write("broken", "a.txt", "a")
+    server.write("gone", "b.txt", "b")
+    (tmp_path / ".conversations" / "broken.json").write_text('{"used": 1')  # cut short
+    (tmp_path / ".conversations" / "gone.json").unlink()
+    assert server.expire() == []
+    assert all(time.time() - server.load(thread)["used"] < 60 for thread in ("broken", "gone"))
+
+
+def test_a_full_disk_still_lets_a_command_free_space_and_a_file_download(server, monkeypatch):
+    server.write("t1", "big.bin", "x")
+    server.write("t1", "report.csv", "kept")
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(server, "save", full)  # every record write fails, as on a full disk
+    assert server.run("t1", "k1", "rm big.bin && echo freed", 10)["output"].strip() == "freed"
+    assert server.read("t1", "report.csv") == b"kept"
+
+
+# The runtime's client, against a fake transport.
+
+
 def runner_with(handler) -> HttpCodeRunner:
     return HttpCodeRunner("http://code-runner:8080", transport=httpx.MockTransport(handler))
 
@@ -487,6 +535,24 @@ async def test_the_client_reads_status_seldom_and_tells_refusals_from_failures(t
     assert not missing.connected and "unix://" in missing.detail
 
 
+async def test_status_reads_asked_for_at_once_share_one_request():
+    # A runner that takes seconds to answer, or never does, while the page asks every 1.5 s.
+    asked, answer = [], asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        await answer.wait()
+        return httpx.Response(200, json={"ok": True})
+
+    runner = runner_with(handler)
+    reads = [asyncio.create_task(runner.status()) for _ in range(3)]
+    await asyncio.sleep(0.01)
+    reads[0].cancel()  # a page that goes away does not stop the read the others wait for
+    answer.set()
+    assert all(each.connected for each in await asyncio.wait_for(asyncio.gather(*reads[1:]), 1))
+    assert asked == ["/status"]
+
+
 async def test_stopping_a_task_stops_its_command_on_the_runner():
     started, asked = asyncio.Event(), []
 
@@ -512,13 +578,19 @@ def landlocked() -> bool:
     return sys.platform == "linux" and ctypes.CDLL(None, use_errno=True).syscall(444, None, 0, 1) >= 0
 
 
-@pytest.fixture
-def server(tmp_path, tmp_path_factory, monkeypatch):
+def runner_server(workspace: Path):
+    """A fresh load of the runner's server, as after a restart: nothing it held in memory carries over."""
     path = Path(__file__).parents[3] / "code-runner" / "server.py"
     spec = importlib.util.spec_from_file_location("code_runner_server", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    monkeypatch.setattr(module, "WORKSPACE", tmp_path)
+    module.WORKSPACE = workspace
+    return module
+
+
+@pytest.fixture
+def server(tmp_path, tmp_path_factory, monkeypatch):
+    module = runner_server(tmp_path)
     if not landlocked():
         unconfined = tmp_path_factory.mktemp("sandbox") / "unconfined.py"
         # macOS adds this to a Python process's environment; the runner's Linux does not.
@@ -687,6 +759,14 @@ def test_a_command_reaches_only_its_own_conversations_folder(server, tmp_path):
     assert output.count("Permission denied") == 3  # the other folder, the list of folders and /tmp
 
 
+@pytest.mark.skipif(not landlocked(), reason="needs Landlock, as the runner's kernel has")
+def test_a_command_runs_no_program_from_its_folder_and_writes_no_file_past_the_limit(server):
+    script = "printf '#!/bin/sh\\necho ran\\n' > x.sh; chmod +x x.sh; ./x.sh; echo exit $?; bash x.sh; ulimit -f"
+    output = server.run("t1", "k1", script, 10)["output"]
+    assert "exit 126" in output and output.count("ran") == 1  # 126: found but not executable
+    assert str(512 * 1024) in output  # in blocks of 1 KiB: sandbox.FILE_LIMIT
+
+
 @pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"), reason="peer credentials are Linux's")
 def test_the_socket_turns_away_callers_in_its_own_container(server):
     path = Path(tempfile.mkdtemp(prefix="runner-", dir="/tmp")) / "runner.sock"
@@ -815,28 +895,3 @@ async def test_work_handed_over_while_tasks_run_spreads_it_and_is_not_a_retry(
     ended = [id for id, state in task_states(settings, result.run) if state == "ended"]
     long = next(e["id"] for e in events_of(settings, result.run) if e["type"] == "task" and e["brief"] == "Sum the long file.")
     assert sorted(ended) == ["t1", "t2", "t3", "t4"] and ended[-1] == long
-
-
-async def test_a_message_for_the_desktop_handed_only_to_code_goes_to_the_desktop_too(
-    settings, computer, code_runner, monkeypatch
-):
-    computer_model, main_model = use_script(monkeypatch, [AIMessage("Opened Notepad.")], main=[
-        handing_code("Count the days to New Year.", "m1"), AIMessage("Counting, and Notepad is opening."),
-        AIMessage("Done."), AIMessage("Done."),
-    ])
-    coding_script(monkeypatch, [AIMessage("69 days.")])
-
-    result = await run_turn(
-        settings, "open notepad and count the days to New Year", max_steps=10, computer=computer,
-        code_runner=code_runner, force_computer=True,
-    )
-
-    started = {e["agent"]: e["brief"] for e in events_of(settings, result.run)
-               if e["type"] == "task" and e["state"] == "started"}
-    assert started == {"coding": "Count the days to New Year.",
-                       "computer": "open notepad and count the days to New Year"}
-    # The runtime's word comes after the result of the call the reply made, as model APIs want it.
-    second = main_model.received[1]
-    assert isinstance(second[-2], ToolMessage) and second[-2].tool_call_id == "m1"
-    assert second[-1].text.startswith("[From the runtime, not the user] " + DESKTOP_HANDED)
-    assert len(computer_model.received) == 1

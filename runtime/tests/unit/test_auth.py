@@ -8,12 +8,12 @@ import computer_use.serve as serve
 from computer_use.auth.base import LOCAL, identity
 from computer_use.serve import open_to_anyone, signed_in_link
 from computer_use.server import create_app
-from conftest import listed_runs, use_script
+from conftest import desktops_of, listed_runs, use_script
 from langchain_core.messages import AIMessage
 
 
 def client(settings, computer, address: str = "127.0.0.1") -> httpx.AsyncClient:
-    app = create_app(settings, max_steps=10, computer=computer)
+    app = create_app(settings, max_steps=10, desktops=desktops_of(computer, settings))
     transport = httpx.ASGITransport(app=app, client=(address, 50000))
     return httpx.AsyncClient(transport=transport, base_url="http://localhost")
 
@@ -55,7 +55,7 @@ async def test_a_sign_in_proxys_header_is_believed_only_from_the_proxy(settings,
 
 def test_a_token_runtime_needs_its_token(settings, computer):
     with pytest.raises(ValueError, match="needs a token"):
-        create_app(settings.model_copy(update={"auth": "token"}), max_steps=10, computer=computer)
+        create_app(settings.model_copy(update={"auth": "token"}), max_steps=10, desktops=desktops_of(computer, settings))
 
 
 def test_it_will_not_serve_another_address_with_no_sign_in_unless_told_to(settings):

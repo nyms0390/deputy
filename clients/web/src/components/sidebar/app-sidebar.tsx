@@ -131,10 +131,10 @@ function ShortcutItem({
           ),
         }}
         aria-keyshortcuts={shortcutAria(shortcut)}
-        // As high as a conversation's row. In the closed rail a 32px square under
-        // the trigger's middle, so closing the sidebar moves no icon: the margin and padding change together. At once,
-        // not animated: closing, the words go in the first frame; opening, the sidebar's moving edge alone uncovers them.
-        className="h-8 pl-row-icon group-data-[collapsible=icon]:ml-1 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-1.5! pointer-coarse:h-10"
+        // In the closed rail a 32px square under the trigger's middle, so closing the sidebar moves no icon: the margin
+        // and padding change together. At once, not animated: closing, the words go in the first frame; opening, the
+        // sidebar's moving edge alone uncovers them.
+        className="pl-row-icon group-data-[collapsible=icon]:ml-1 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-1.5!"
         {...props}
       >
         {icon}
@@ -529,13 +529,13 @@ export function AppSidebar({
       {/* Closed, it narrows to a rail of its toggle, 新對話 and 搜尋, with the account's circle at its foot, each named
           on hover. Open or closed, they stay in one column, their 20px icons centred 28px from the left edge. */}
       <ResizableSidebar finalFocus={sheetFocus}>
-        {/* The toggle sits on the page card's header line: 36px with its center 30px from the top, like the header's
-            buttons. In the closed rail it is a 32px square like the commands under it, so their tooltips and hover marks
+        {/* The toggle sits on the page card's header line: 36px, its middle level with the header's buttons. In the
+            closed rail it is a 32px square like the commands under it, so their tooltips and hover marks
             line up; the margins keep its icon, and the rows under it, where they were. New and search above the list,
             which fades at an edge with more beyond it. */}
-        <SidebarHeader className="relative pt-1 pb-2 md:pt-2.5">
+        <SidebarHeader className="relative pt-1 pb-2 md:pt-3.5">
           <SidebarTrigger className="m-0.5 size-9 transition-[width,height,margin] duration-300 ease-(--ease-drawer) group-data-[collapsible=icon]:my-1 group-data-[collapsible=icon]:ml-1 group-data-[collapsible=icon]:size-8 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground dark:hover:bg-sidebar-accent" />
-          <SidebarMenu className="gap-0.5">
+          <SidebarMenu>
             <ShortcutItem
               icon={<ComposeIcon />}
               label={t.sidebar.new}
@@ -601,7 +601,7 @@ export function AppSidebar({
                     <div className="flex h-8 items-center pr-2 pl-row-text">
                       <Skeleton className="h-3 w-12" />
                     </div>
-                    <SidebarMenu className="gap-0.5">
+                    <SidebarMenu>
                       {Array.from({ length: rows }, (_, index) => (
                         <SidebarMenuItem key={index}>
                           <SidebarMenuSkeleton
@@ -650,7 +650,7 @@ export function AppSidebar({
                       items={ids}
                       strategy={verticalListSortingStrategy}
                     >
-                      <SidebarMenu className="gap-0.5">
+                      <SidebarMenu>
                         {projects.map(([project, items]) => (
                           <ProjectGroup
                             key={project}

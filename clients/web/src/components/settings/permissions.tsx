@@ -6,7 +6,7 @@ import { api, type Approvals, type Status } from "@/lib/api"
 import { Switch } from "@/components/ui/switch"
 import { setApprovals, setCommands, useChoices } from "@/lib/choices"
 import { useT } from "@/lib/i18n"
-import { Card, Group, Section } from "@/components/settings/layout"
+import { Group, Rows, Section } from "@/components/settings/layout"
 
 const APPROVALS: Approvals[] = ["ask", "auto"]
 
@@ -37,14 +37,14 @@ export function Permissions({
           value={approvals}
           onValueChange={(next) => choose(next as Approvals)}
         >
-          <Card>
+          <Rows>
             {APPROVALS.map((option) => {
-              // Each named, then what it does in a muted line under it.
+              // Each named, then what it does in a muted line under it: the two lines in py-2 make 56, a one-line row's height.
               const mode = t.settings.approvalModes[option]
               return (
                 <label
                   key={option}
-                  className="flex min-h-14 cursor-pointer items-center gap-6 py-2.5 has-disabled:cursor-default"
+                  className="flex min-h-14 cursor-pointer items-center gap-6 py-2 has-disabled:cursor-default"
                 >
                   <span className="flex-1">
                     <span id={`${id}-${option}`} className="block">
@@ -71,14 +71,14 @@ export function Permissions({
                 </label>
               )
             })}
-          </Card>
+          </Rows>
         </RadioGroup>
       </Group>
-      {status?.windows_tools && !offline && (
+      {status?.desktops.some((each) => each.windows_tools) && !offline && (
         <Group title={t.settings.windows}>
-          <Card>
+          <Rows>
             {/* Named, then what it does in a muted line under it, as the approval modes are. */}
-            <label className="flex min-h-14 cursor-pointer items-center gap-6 py-2.5">
+            <label className="flex min-h-14 cursor-pointer items-center gap-6 py-2">
               <span className="flex-1">
                 <span id={`${id}-commands`} className="block">
                   {t.settings.runCommands.label}
@@ -97,7 +97,7 @@ export function Permissions({
                 aria-describedby={`${id}-commands-description`}
               />
             </label>
-          </Card>
+          </Rows>
         </Group>
       )}
     </Section>

@@ -9,10 +9,11 @@ from zoneinfo import ZoneInfo
 FROM_RUNTIME = "[From the runtime, not the user]"
 
 
-def started(id: str) -> str:
-    """What the main agent hears once a task has started."""
+def started(id: str, on: str | None = None) -> str:
+    """What the main agent hears once a task has started, on what it holds when it holds something."""
+    where = f" on {on}" if on else ""
     return (
-        f"Started in the background as task {id}. When it ends, the runtime will send you its result in a message of "
+        f"Started in the background as task {id}{where}. When it ends, the runtime will send you its result in a message of "
         "its own."
     )
 

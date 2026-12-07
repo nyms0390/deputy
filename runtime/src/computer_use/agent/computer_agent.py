@@ -1,7 +1,8 @@
-"""The Windows desktop agent."""
+"""The computer-use agent, and how each of its tasks picks and holds one of the user's desktops."""
 
+import time
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import BaseTool
@@ -12,26 +13,26 @@ from computer_use.agent.models import MAIN_AGENT, build_chat_model, chosen
 from computer_use.agent.review import Verdict, action_records, review_step
 from computer_use.agent.subagent import Result, Subagent, TaskContext
 from computer_use.agent.trajectory import Trajectory
-from computer_use.computers import Computer, ComputerError
+from computer_use.computers import ComputerError
 from computer_use.config import Approvals
-from computer_use.desktop.control import ApprovalFile, Control, DesktopBusy, RunLock, release_input
+from computer_use.desktop.control import DesktopBusy, RunLock, release_input
 from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
+from computer_use.desktops import Desktop, Desktops, wait_connected
 from computer_use.middleware.approvals import MAX_DECLINES, Confirmations
-from computer_use.middleware.chat import Mention
 from computer_use.middleware.desktop import DesktopMiddleware
 from computer_use.middleware.skills import SkillsMiddleware
 from computer_use.native import HostError
 from computer_use.native.execution import Commands
-from computer_use.native.lease import Lease
 from computer_use.prompts import notes
 from computer_use.prompts.computer import (
-    ABOUT, DESKTOP_ASKED, DESKTOP_BUSY, DESKTOP_HANDED, FIRST_SCREEN, LAST_SCREEN, computer_in_use, desktop_offline,
-    stopped, system_prompt, typed_on,
+    ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_offline, no_such_computer,
+    several_computers, stopped, system_prompt, typed_on,
 )
 from computer_use.prompts.review import review_context
 from computer_use.storage import MAIN
+from computer_use.storage.desktops import SealError
 from computer_use.tools.common import image_block
 from computer_use.tools.desktop import content, desktop_tools, takeover_tool
 from computer_use.tools.native import BROWSER_PREFIX, browser_tools, command_tools
@@ -87,18 +88,18 @@ class ComputerAgent(Subagent):
         context: TaskContext,
         log: Trajectory,
         taught: str,
-        computer: Computer,
-        control: Control,
+        desktop: Desktop,  # the one handed over
         approvals: Callable[[], Approvals],
         judge: ScreenJudge | None = None,
-        windows: Lease | None = None,
         ocr: TextReader | None = None,
     ):
         super().__init__(context, log, taught)
-        self.computer = computer
-        self.control = control
+        self.desktop = desktop
+        self.computer = desktop.computer
+        self.os = desktop.os
+        self.control = desktop.control
         self.judge = judge
-        self.windows = windows if context.choices.commands else None
+        self.windows = desktop.tools if context.choices.commands else None
         self.ocr = ocr
         # Read per step, so a change the user makes mid-run applies.
         self.approvals = approvals
@@ -113,13 +114,12 @@ class ComputerAgent(Subagent):
             self.log.note(f"Stopped: the desktop could not be used: {error}", "unusable")
             reply, after = "", ActionResult(False, f"No screenshot: {error}")
         screens = []
-        if self._start is not None:
-            for number, filename in text_entry_screens(await self.events_since(self._start)):
-                try:
-                    png = await self.log.store.get_file(self.log.run, filename)
-                except FileNotFoundError:
-                    continue
-                screens += [{"type": "text", "text": typed_on(number)}, image_block(png)]
+        for number, filename in text_entry_screens(await self.log.store.events(self.log.run)):
+            try:
+                png = await self.log.store.get_file(self.log.run, filename)
+            except FileNotFoundError:
+                continue
+            screens += [{"type": "text", "text": typed_on(number)}, image_block(png)]
         screens.append({"type": "text", "text": after.text})
         if after.frame is not None:
             screens.append(image_block(after.frame.png))
@@ -158,15 +158,14 @@ class ComputerAgent(Subagent):
                 await self.windows.start()
             start = HumanMessage(content=content(await executor.observe(f"{text}\n\n{FIRST_SCREEN}")))
             await self.log.input(start, "observe")
-            self._start = start
             choice = chosen(settings, self.agent, agents)
             self.log.uses(choice.model, name=self.agent)
             self.log.uses(reviewer.model, MAIN)  # auto review's tokens are priced as the main agent's
             reply = await self.invoke(
                 build_chat_model(choice, settings),
                 tools,
-                system_prompt(any(tool.name.startswith(BROWSER_PREFIX) for tool in tools)), guard, start,
-                middleware=[SkillsMiddleware(self.agent)],
+                system_prompt(any(tool.name.startswith(BROWSER_PREFIX) for tool in tools), self.os), guard, start,
+                middleware=[SkillsMiddleware(self.agent, os=self.os)],
             )
             return reply, await self._after(executor)
         finally:  # let go of whatever the task left held down, after its last screen
@@ -189,7 +188,7 @@ class ComputerAgent(Subagent):
     ) -> tuple[list[BaseTool], DesktopMiddleware]:
         """A task's tools, and the guard that holds, stops and re-observes around them."""
         settings = self.context.settings
-        confirm = Confirmations(ApprovalFile(settings.approval_path), self.control, executor, self.log, review,
+        confirm = Confirmations(self.desktop.approvals, self.control, executor, self.log, review,
                                 lambda: self.approvals() == "auto")
         commands = Commands(self.windows, executor) if self.windows else None
         native = [*command_tools(commands), *browser_tools(listed, commands)] if commands else []
@@ -199,7 +198,8 @@ class ComputerAgent(Subagent):
             self.log.note(f"Agent requests a takeover: {reason}\nOpen {settings.web_url}", "takeoverRequested")
 
         tools = [*desktop_tools(executor), *native, *reading, takeover_tool(self.control, self.computer, announce)]
-        return tools, DesktopMiddleware(executor, self.control, self.log, settings.web_url, confirm, told)
+        return tools, DesktopMiddleware(executor, self.control, self.log, settings.web_url, confirm, told,
+                                        self.desktop.spec.name)
 
     async def _after(self, executor: Executor) -> ActionResult:
         try:
@@ -208,37 +208,90 @@ class ComputerAgent(Subagent):
             return ActionResult(False, f"No screenshot: {error}")
 
 
-@dataclass(frozen=True)
+@dataclass
+class DesktopPicker:
+    """Which desktop a task holds: the one its hand-over names, else the only one saved; with several and none named,
+    the agent hears which there are and names one itself.
+    One resource for each desktop, so each runs one task at a time and different desktops run side by side."""
+
+    desktops: Desktops
+    user: str = ""  # whose saved desktops are named
+    _held: dict[str, "DesktopResource"] = field(default_factory=dict, init=False)
+
+    async def pick(self, named: str | None) -> "DesktopResource | Refusal":
+        """The desktop for a task whose hand-over names `named` (an id), or none; or why there is none to give."""
+        saved = await self.desktops.store.list(self.user)
+        if named is not None:
+            if not any(each.id == named for each in saved):
+                return no_such_computer(named), "disconnected"
+            id = named
+        elif len(saved) == 1:  # connected as the task first needs it
+            id = saved[0].id
+        elif saved:
+            return several_computers([(each.name, each.id) for each in saved]), "disconnected"
+        else:
+            return NO_COMPUTER, "disconnected"
+        return self._held.setdefault(id, DesktopResource(self.desktops, self.user, id))
+
+    def release(self) -> None:
+        """Let go of every desktop still held: a task that never got to run, or ended without letting go."""
+        for each in self._held.values():
+            each.release()
+
+
+@dataclass
 class DesktopResource:
-    """The desktop a task holds while it runs: a hand-over starts it only while the computer is free and connected,
-    and the task keeps the run lock until it ends."""
+    """A desktop as a task holds it while it runs: a hand-over takes its run lock, connects it unless it is connected
+    as saved, and starts the task once it is up; the task keeps the lock until it ends."""
 
-    computer: Computer
-    lock: RunLock
+    desktops: Desktops
+    user: str  # whose saved desktop it is
+    id: str
+    desktop: Desktop | None = field(default=None, init=False)  # as it got ready, for the task
+    lock: RunLock | None = field(default=None, init=False)  # held from acquire to release
 
-    def in_use(self, task: str) -> Refusal:
-        return computer_in_use(task), "computerInUse"
+    def in_use(self, task: str, since: float) -> Refusal:
+        return computer_in_use(task, time.time() - since), "computerInUse"
 
-    async def unavailable(self) -> Refusal | None:
-        status = await self.computer.status()
-        return None if status.connected else (desktop_offline(status.detail), "disconnected")
-
-    def acquire(self, run: str) -> Refusal | None:
-        if self.lock.held:  # a message for the desktop took it as its run began
-            return None
+    async def acquire(self, run: str) -> Refusal | None:
+        lock = self.desktops.lock(self.id)
         try:
-            self.lock.acquire(run)
-        except DesktopBusy:
-            return DESKTOP_BUSY, "desktopBusy"
-        return None
+            lock.acquire(run)
+        except DesktopBusy as busy:
+            return desktop_busy(None if busy.since is None else time.time() - busy.since), "desktopBusy"
+        self.lock = lock
+        try:
+            refused = await self._ready()
+        except BaseException:
+            self.release()
+            raise
+        if refused is not None:
+            self.release()
+        return refused
+
+    async def _ready(self) -> Refusal | None:
+        """Held, so connecting races no other conversation. Only a desktop it connects is waited for: one connected
+        already and down is said at once, as is one whose sign-in was refused."""
+        desktop = await self.desktops.get(self.id)
+        connecting = desktop is None or desktop.spec != await self.desktops.store.get(self.user, self.id)
+        if connecting:
+            try:
+                desktop = await self.desktops.connect(self.user, self.id)
+            except (LookupError, ComputerError, SealError) as error:
+                return desktop_offline(str(error)), "disconnected"
+        self.desktop = desktop
+        status = await (wait_connected(desktop) if connecting else desktop.computer.status())
+        return None if status.connected else (desktop_offline(f"{desktop.spec.name}: {status.detail}"), "disconnected")
+
+    def name(self) -> str:
+        return self.desktop.spec.name if self.desktop is not None else ""
 
     def taken_by(self, run: str) -> None:
         self.lock.name(run)
 
     def release(self) -> None:
-        if self.lock.held:
-            self.lock.release()
+        lock, self.lock = self.lock, None
+        if lock is not None and lock.held:
+            lock.release()
 
 
-# A message sent to the desktop (the API's `computer`, as the CLI's run sends it) goes to the computer agent.
-MENTION = Mention(ComputerAgent.agent, DESKTOP_ASKED, DESKTOP_HANDED)

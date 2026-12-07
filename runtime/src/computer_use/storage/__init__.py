@@ -18,10 +18,6 @@ from computer_use.files import FileStore, run_key
 FORMAT = 7
 # The tag of the main agent's events; a subagent's are untagged.
 MAIN = "main"
-# The user when nobody signed in (auth.LOCAL).
-LOCAL_USER = "local"
-# A user id as auth makes it ("local" or 32 hex characters); stores key by it.
-USER_ID = re.compile(r"[0-9a-z]{1,64}")
 # Hits a search lists at a time.
 HITS = 10
 # Snippet characters before and after the match.
@@ -52,7 +48,7 @@ class RunSummary:
     project: str | None  # where it started, or where the user moved it
     title: str | None  # the user's, else the runtime's (agent.title)
     started: float
-    actions: int  # desktop actions, not the main agent's
+    actions: int  # the tasks' agents' actions, not the main agent's
     ended: float | None  # None while running, or if the runtime died
     failed: bool  # ended in an error
 
@@ -107,14 +103,15 @@ class ProjectStore(Protocol):
     async def delete(self, user: str, id: str) -> bool:
         """Delete only the project record. The caller handles its conversations."""
 
-    async def close(self) -> None: ...
-
 
 class RunStore(Protocol):
+    files: FileStore
+
     def of(self, user: str) -> "Runs":
         """The store as `user` sees it: their runs only. ValueError for a malformed id."""
 
-    async def close(self) -> None: ...
+    async def close(self) -> None:
+        """Drain pending writes and close the backend shared by the user record stores."""
 
 
 class Runs(Protocol):
@@ -189,13 +186,6 @@ class RunFiles:
 MAX_NAME = 80
 # The events that change what the list shows.
 LISTED = frozenset({"start", "end", "title", "project"})
-
-
-def user_id(user: str) -> str:
-    """ValueError if malformed."""
-    if not USER_ID.fullmatch(user):
-        raise ValueError(f"not a user id: {user!r}")
-    return user
 
 
 def supported(events: list[Event]) -> bool:

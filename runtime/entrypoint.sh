@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# API and live-view relay. The deployment prepares its desktop backend before entering here.
+# API and live-view relay. Desktops are connected later, from the API (rdp-session.sh).
 set -euo pipefail
 
 # The browser cannot reach the container's addresses, so the live view's WebRTC media is relayed through this

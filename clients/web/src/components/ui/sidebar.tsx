@@ -264,9 +264,9 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
     <main
       data-slot="sidebar-inset"
       className={cn(
-        // Beside the sidebar, a card 4 from the window's other edges (layout.md): a shadow in light, a line over its
+        // Beside the sidebar, a card 8 from the window's other edges (layout.md): a shadow in light, a line over its
         // contents in dark. Squircle corners take a larger radius to look as round.
-        "relative isolate flex w-full flex-1 flex-col bg-background md:my-1 md:mr-1 md:h-[calc(100svh-0.5rem)] md:rounded-2xl md:shadow-[0_0_0_0.5px_rgb(0_0_0/0.05),0_0_8px_rgb(0_0_0/0.06)] md:[corner-shape:squircle] md:after:pointer-events-none md:after:absolute md:after:inset-0 md:after:z-30 md:after:rounded-[inherit] md:after:[corner-shape:inherit] md:supports-[corner-shape:squircle]:rounded-[2rem] dark:md:shadow-none dark:md:after:border dark:md:after:border-border",
+        "relative isolate flex w-full flex-1 flex-col bg-background md:my-2 md:mr-2 md:h-[calc(100svh-1rem)] md:rounded-2xl md:shadow-[0_0_0_0.5px_rgb(0_0_0/0.05),0_0_8px_rgb(0_0_0/0.06)] md:[corner-shape:squircle] md:after:pointer-events-none md:after:absolute md:after:inset-0 md:after:z-30 md:after:rounded-[inherit] md:after:[corner-shape:inherit] md:supports-[corner-shape:squircle]:rounded-[2rem] dark:md:shadow-none dark:md:after:border dark:md:after:border-border",
         className
       )}
       {...props}
@@ -374,7 +374,7 @@ function SidebarMenu({ className, ...props }: React.ComponentProps<"ul">) {
     <ul
       data-slot="sidebar-menu"
       data-sidebar="menu"
-      className={cn("flex w-full min-w-0 flex-col gap-0", className)}
+      className={cn("flex w-full min-w-0 flex-col gap-0.5", className)}
       {...props}
     />
   )
@@ -391,9 +391,9 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
   )
 }
 
-// The base, then the hover and the height the shadcn variants gave it, in that order so a caller's height wins.
+// A row is 32 high, 40 where the pointer is a finger (layout.md).
 const MENU_BUTTON =
-  "peer/menu-button group/menu-button flex w-full items-center gap-2.5 overflow-hidden rounded-md p-2 text-left text-sm whitespace-nowrap ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:p-2.5! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground [&_svg]:size-5 [&_svg]:shrink-0 [&>span:last-child]:truncate hover:bg-sidebar-accent hover:text-sidebar-accent-foreground h-10 text-sm"
+  "peer/menu-button group/menu-button flex w-full items-center gap-2.5 overflow-hidden rounded-md p-2 text-left text-sm whitespace-nowrap ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:p-2.5! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground [&_svg]:size-5 [&_svg]:shrink-0 [&>span:last-child]:truncate h-8 pointer-coarse:h-10"
 
 function SidebarMenuButton({
   render,
@@ -486,20 +486,6 @@ function SidebarMenuSkeleton({
   )
 }
 
-function SidebarMenuSub({ className, ...props }: React.ComponentProps<"ul">) {
-  return (
-    <ul
-      data-slot="sidebar-menu-sub"
-      data-sidebar="menu-sub"
-      className={cn(
-        "mx-3.5 flex min-w-0 translate-x-px flex-col gap-1 border-l border-sidebar-border px-2.5 py-0.5 group-data-[collapsible=icon]:hidden",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
 export {
   Sidebar,
   SidebarContent,
@@ -513,7 +499,6 @@ export {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
-  SidebarMenuSub,
   SidebarProvider,
   SidebarTrigger,
   useSidebar,

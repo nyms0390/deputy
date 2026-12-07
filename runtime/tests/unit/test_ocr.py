@@ -17,7 +17,7 @@ from computer_use import server
 from computer_use.agent import coding_agent
 from computer_use.tools.ocr import MAX_PAGES, file_ocr_tools, ocr_tools
 
-from conftest import ScriptedModel, run_turn, tool_call, use_script
+from conftest import ScriptedModel, desktops_of, run_turn, tool_call, use_script
 
 TEXT_PAGE = {"res": {
     "rec_texts": ["Invoice 1042", "Total 1,234.50"],
@@ -344,13 +344,13 @@ async def test_a_coding_task_has_the_ocr_tools_only_with_a_reader(settings, comp
 async def test_the_status_says_whether_the_ocr_service_answers_only_when_one_is_set(settings, computer, monkeypatch):
     async def status_with(reader) -> dict | None:
         monkeypatch.setattr(server, "build_text_reader", lambda _: reader)
-        app = server.create_app(settings, max_steps=10, computer=computer)
+        app = server.create_app(settings, max_steps=10, desktops=desktops_of(computer, settings))
         async with app.router.lifespan_context(app), httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost",
         ) as api:
             return (await api.get("/api/status")).json()["ocr"]
 
     assert await status_with(None) is None
-    assert await status_with(FakeReader()) == {"connected": True, "detail": "OCR service: connected"}
+    assert await status_with(FakeReader()) == {"connected": True, "detail": "OCR service: connected", "final": False}
     refused = "OCR service: not reachable at http://ocr.test (ConnectError: refused)"
-    assert await status_with(FakeReader(fail=refused)) == {"connected": False, "detail": refused}
+    assert await status_with(FakeReader(fail=refused)) == {"connected": False, "detail": refused, "final": False}

@@ -10,6 +10,7 @@ import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGenerationChunk
 from langchain_core.tools import tool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 import computer_use.agent.main_agent as main_agent
 import computer_use.agent.session as session
@@ -19,17 +20,20 @@ import computer_use.middleware.common as common
 import computer_use.tools.conversations as conversations
 from computer_use.middleware.common import raise_if_stopped
 from computer_use.prompts import notes
-from computer_use.prompts.computer import DESKTOP_ASKED, DESKTOP_HANDED
+from computer_use.prompts.computer import computers_named, listed_computers
 from computer_use.agent.background import from_user
 from computer_use.streaming import Draft
 from computer_use.agent.inbox import Inbox
 from computer_use.config import RunChoices
 from computer_use.memory.files import FileMemoryStore
 from computer_use.storage import MAIN
+from computer_use.storage.desktops import DesktopSpec
 from computer_use.storage.files import FileRuns
-from computer_use.desktop.control import RunLock
+from computer_use.tools.tasks import START_TASK
+from conftest import TEST_DESKTOP
+from conftest import control_file, run_lock
 from conftest import BIG, OTHER, SMALL
-from conftest import run_turn, runs_dir
+from conftest import desktops_of, run_turn, runs_dir
 from conftest import events_of, first_run, read_events, run_file, task_folder, task_states
 from conftest import (
     ScriptedModel,
@@ -64,68 +68,55 @@ async def test_a_question_is_answered_without_touching_the_desktop(settings, com
 
     assert result.reply == "128 x 37 = 4736."
     assert computer.calls == [] and computer.releases == 0 and computer_model.received == []
-    assert not settings.control_path.exists()
-    assert not settings.run_lock_path.exists()
+    assert not control_file(settings).path.exists()
+    assert not run_lock(settings).path.exists()
     events = events_of(settings, result.run)
     assert all(event.get("agent") == MAIN for event in events if "message" in event)
     end = events[-1]
     assert (end["type"], end["stop_reason"], end["summary"]) == ("end", "replied", "128 x 37 = 4736.")
 
 
+async def test_a_computer_saved_while_the_session_works_can_be_named_in_its_next_task(settings, computer, monkeypatch):
+    press = AIMessage(content="", tool_calls=[tool_call("c1", "key", text="win")])
+    _, main_model = use_script(monkeypatch, [press, AIMessage("Did it.")])
+    desktops = desktops_of(computer, settings)
+    lab = DesktopSpec("lab", "Lab", "x11", ":2")
+    pressed = computer.press
+
+    async def saved_meanwhile(combos):  # the user saves a second computer while the first task works
+        async def both(user):
+            return [desktops.only.spec, lab]
+
+        desktops.store.list = both
+        await pressed(combos)
+
+    computer.press = saved_meanwhile
+
+    await run_turn(settings, "open start", max_steps=10, desktops=desktops)
+
+    def names_a_computer(binding) -> bool:
+        start = next(each for each in binding["tools"] if each.name == START_TASK)
+        return "computer" in convert_to_openai_tool(start)["function"]["parameters"]["properties"]
+
+    # One computer: nothing to name. Two, in the turn the task's end wakes: the list, and the argument that names one.
+    assert not names_a_computer(main_model.bindings[0]) and names_a_computer(main_model.bindings[-1])
+    listed = listed_computers([("Test", TEST_DESKTOP, "windows"), ("Lab", "lab", "linux")])
+    assert any(listed in message.text for message in main_model.received[-1])
+
+
 @pytest.mark.parametrize("forced", [True, False])
-async def test_a_message_for_the_desktop_comes_with_the_runtimes_word_rather_than_a_forced_tool(
+async def test_a_message_naming_a_computer_comes_with_the_runtimes_word_rather_than_a_forced_tool(
     settings, computer, monkeypatch, forced
 ):
     _, main_model = use_script(monkeypatch, [AIMessage("Opened it.")])
 
-    await run_turn(settings, "open notepad", max_steps=10, computer=computer, force_computer=forced)
+    await run_turn(settings, "open notepad", max_steps=10, computer=computer, computers=[TEST_DESKTOP] if forced else [])
 
     # Free to hand other work over with it, as no model is forced to call one tool.
     assert [binding.get("tool_choice") for binding in main_model.bindings] == [None, None]
     assert all("parallel_tool_calls" not in binding for binding in main_model.bindings)
     last = main_model.received[0][-1]
-    assert (not from_user(last) and DESKTOP_ASKED in last.text) is forced
-
-
-async def test_a_message_for_the_desktop_the_main_agent_does_not_hand_over_the_runtime_hands_over_as_it_is(
-    settings, computer, monkeypatch
-):
-    computer_model, main_model = use_script(monkeypatch, [AIMessage("Opened Notepad.")], main=[
-        AIMessage("Sure."), AIMessage("It is on the desktop now."), AIMessage("Notepad is open."),
-    ])
-
-    result = await run_turn(
-        settings, "open notepad", max_steps=10, computer=computer, force_computer=True
-    )
-
-    assert result.reply == "Notepad is open." and len(computer_model.received) == 1
-    events = events_of(settings, result.run)
-    (started,) = [event for event in events if event["type"] == "task" and event["state"] == "started"]
-    assert (started["agent"], started["title"]) == ("computer", "open notepad")
-    assert started["brief"] == "open notepad"
-    # Told at once, as its reply called nothing: it says so in its next call, before the task ends.
-    told = main_model.received[1][-1]
-    assert not from_user(told) and told.text.startswith("[From the runtime, not the user] " + DESKTOP_HANDED)
-    assert "Started in the background as task t1." in told.text
-
-
-async def test_a_plan_written_first_is_not_taken_for_a_reply_that_leaves_the_desktop_out(
-    settings, computer, monkeypatch
-):
-    computer_model, _ = use_script(monkeypatch, [AIMessage("Opened Notepad.")], main=[
-        AIMessage(content="", tool_calls=[tool_call("m1-plan", "write_plan", steps=plan(None, None))]),
-        delegate("Open Notepad.", "m1"),
-        AIMessage("Notepad is open."),
-    ])
-
-    result = await run_turn(
-        settings, "open notepad, then type hi", max_steps=10, computer=computer, force_computer=True
-    )
-
-    assert result.reply == "Notepad is open." and len(computer_model.received) == 1
-    events = events_of(settings, result.run)
-    briefs = [event["brief"] for event in events if event["type"] == "task" and event["state"] == "started"]
-    assert briefs == ["Open Notepad."]  # the main agent's own hand-over, no other
+    assert (not from_user(last) and computers_named([("Test", TEST_DESKTOP)]) in last.text) is forced
 
 
 async def test_each_agent_gets_its_own_model_and_effort(settings, computer, monkeypatch):
@@ -270,19 +261,6 @@ async def test_two_computer_tasks_in_one_reply_start_one(settings, computer, mon
     ]
 
 
-async def test_the_main_agents_conversation_continues_from_its_runs_logs(settings, computer, monkeypatch):
-    use_script(monkeypatch, [], main=[AIMessage("Hello.")])
-    first = await run_turn(settings, "hi", max_steps=10, computer=computer)
-    _, main_model = use_script(monkeypatch, [], main=[AIMessage("You said hi.")])
-
-    await run_turn(settings, "what did I say?", max_steps=10, computer=computer, thread=first.run)
-
-    seen = main_model.received[0][1:]  # past the system prompt
-    assert [(type(m).__name__, m.text) for m in seen] == [
-        ("HumanMessage", "hi"), ("AIMessage", "Hello."), ("HumanMessage", "what did I say?"),
-    ]
-
-
 async def test_legacy_runs_are_not_restored_or_sent_to_a_model(settings, computer, monkeypatch):
     old = runs_dir(settings.data_dir) / "20261006-120000"
     old.mkdir(parents=True)
@@ -403,7 +381,7 @@ async def test_a_run_lets_go_of_the_desktop_before_its_reply(settings, computer,
 
     def at_the_reply(run, event):
         if event["type"] == "model" and event.get("agent") == MAIN and not event["tool_calls"]:
-            seen.append(RunLock(settings.run_lock_path).holder())
+            seen.append(run_lock(settings).holder())
 
     await run_turn(settings, "open notepad", max_steps=10, computer=computer, listeners=(at_the_reply,))
 

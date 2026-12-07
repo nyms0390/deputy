@@ -26,6 +26,7 @@ class Skill:
     name: str
     description: str  # when to use it
     folder: Path
+    os: str | None = None  # the only system it is for, if one: its frontmatter's "os"
 
 
 def parse(path: Path) -> tuple[dict, str]:
@@ -47,7 +48,7 @@ def catalog(folder: Path) -> tuple[Skill, ...]:
         name, description = str(meta.get("name", "")).strip(), " ".join(str(meta.get("description", "")).split())
         if name != path.parent.name or not description:
             raise ValueError(f"{path}: the frontmatter needs the folder's name as name, and a description")
-        skills.append(Skill(name, description, path.parent))
+        skills.append(Skill(name, description, path.parent, meta.get("os")))
     return tuple(skills)
 
 
@@ -82,9 +83,10 @@ class SkillsMiddleware(AgentMiddleware):
     """An agent's skills: listed at the end of its system prompt, the same on every call so a model's cache of it
     holds, and read with read_skill. Without skills it adds nothing."""
 
-    def __init__(self, agent: str, folder: Path = SKILLS):
+    def __init__(self, agent: str, folder: Path = SKILLS, os: str | None = None):
+        """`os` leaves out the skills for another system."""
         super().__init__()
-        skills = catalog(folder / agent)
+        skills = tuple(skill for skill in catalog(folder / agent) if os is None or skill.os in (None, os))
         self.section = section((skill.name, skill.description) for skill in skills) if skills else ""
         self.tools = [read_skill_tool(skills)] if skills else []
 

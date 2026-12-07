@@ -6,14 +6,13 @@ what the main agent has said and heard stays in memory from turn to turn. A sess
 
 import asyncio
 import contextlib
-import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 
-from computer_use.agent.background import USER, Background, Job, Resource, runtime_message
+from computer_use.agent.background import USER, Background, Job, Pick, runtime_message
 from computer_use.agent.handover import SessionMemory, task_tool
 from computer_use.agent.blackboard import Blackboard
 from computer_use.agent.history import Earlier, load_conversation
@@ -21,7 +20,7 @@ from computer_use.agent.inbox import Inbox
 from computer_use.agent.subagent import MakeAgent, Result, Subagent
 from computer_use.agent.trajectory import MAIN, Trajectory
 from computer_use.config import RunChoices
-from computer_use.middleware.chat import ChatMiddleware, Mention, RestartingDraft
+from computer_use.middleware.chat import COMPUTERS_NAMED, ChatMiddleware, Named, RestartingDraft, named_note
 from computer_use.middleware.common import raise_if_stopped, retrying_failed_streams
 from computer_use.prompts import notes
 from computer_use.streaming import Draft
@@ -29,11 +28,13 @@ from computer_use.tools.ask_user import ask_user
 from computer_use.tools.common import for_model
 from computer_use.tools.conversations import conversation_tools
 from computer_use.tools.plan import plan_tool
-from computer_use.tools.tasks import TaskTool, handover_tools
+from computer_use.tools.tasks import handover_tools
 
 # Only a backstop: a turn replies, or hands work over and replies.
 MAIN_CALLS = 8
 
+
+COMPUTERS = "computers"  # the runtime's list of the user's computers, in the conversation
 
 def unanswered(messages: list[BaseMessage]) -> list[ToolMessage]:
     """Results for the tool calls a stopped turn left without one, saying the outcome is unknown. Model APIs reject a
@@ -91,11 +92,11 @@ MainAgent = Callable[[Sequence, Sequence], CompiledStateGraph]
 
 @dataclass(frozen=True)
 class Opening:
-    """How a session begins: the user's message, whether it names an agent, the conversation so far, the content
-    blocks of what the user attached to the message, and what to call once the run has `stored` them."""
+    """How a session begins: the user's message, the saved computers it names by id, the conversation so far, the
+    content blocks of what the user attached to the message, and what to call once the run has `stored` them."""
 
     message: str
-    mentioned: bool
+    computers: Sequence[str]
     earlier: Earlier
     media: Sequence[dict] = ()
     stored: Callable[[], Awaitable[None]] | None = None
@@ -103,16 +104,18 @@ class Opening:
 
 class Session:
     """A conversation's main agent and the tasks it hands to `agents` while it has work. `first` is its first turn's
-    log, begun by the caller; `resources` are what an agent's tasks hold while they run, by the agent's name."""
+    log, begun by the caller; `resources` pick what an agent's tasks hold while they run, by the agent's name.
+    `computers` lists the user's computers while there are several to name, which each turn tells when it changed."""
 
     def __init__(
         self, main_agent: MainAgent, *, first: Trajectory, thread: str, agents: dict[type[Subagent], MakeAgent],
-        resources: dict[str, Resource], mention: Mention | None,
+        resources: dict[str, Pick], named: Named | None,
         inbox: Inbox, draft: Draft, choices: RunChoices, models: tuple[str, str], memory: SessionMemory | None,
         project: str | None, watch: str, background: Background, blackboard: Blackboard,
+        computers: Callable[[], Awaitable[str | None]] | None = None,
     ):
         self.main_agent, self.thread, self.agents, self.watch = main_agent, thread, agents, watch
-        self.resources, self.mention, self.inbox, self.draft = resources, mention, inbox, draft
+        self.resources, self.named, self.inbox, self.draft = resources, named, inbox, draft
         self.choices, self.models, self.memory, self.project = choices, models, memory, project
         self.id, self.first = first.run, first
         self.log: Trajectory | None = first  # the turn under way
@@ -123,9 +126,12 @@ class Session:
         self.idle: set[str] = set()  # replies the main agent wrote while no task ran, whose hand-overs count
         self.messages: list[BaseMessage] = []
         self.tools: list = []
-        self.handing: dict[str, TaskTool] = {}  # what hands a task over, by the agent's name
+        self.rules = False  # whether it has remembered rules to hand over, as it found when it began
+        self.naming = False  # whether its tools let a task name a computer: while there are several to name
         self.turning: asyncio.Task | None = None  # the turn under way, which the user may stop on its own
         self.calls: set[asyncio.Future] = set()  # task tools' calls under way, which a stopped turn lets finish
+        self.computers = computers
+        self.told_computers: str | None = None  # the list the main agent last heard, in this conversation
 
     def current(self) -> Trajectory:
         """The log of the turn under way; tasks are handed over only from one."""
@@ -149,9 +155,9 @@ class Session:
             job.plan_note = notes.plan_left([step["id"] for step in left if step["status"] != "completed" and not step["tasks"]])
         self.show_plan()
 
-    async def start(self, opening: Opening) -> HumanMessage:
-        """Open the session in its first turn, closing the logs of tasks the runtime died under; the user's message,
-        which the first turn answers."""
+    async def start(self, opening: Opening) -> None:
+        """Open the session in its first turn, closing the logs of tasks the runtime died under, with the user's message
+        the first turn answers."""
         log = self.log
         log.note(f"Goal: {opening.message}\nWatch: {self.watch}\nRun: {log.run}", "goal")
         earlier = opening.earlier
@@ -179,41 +185,48 @@ class Session:
             await log.store.flush(log.run)
             await opening.stored()
         self.messages = [*earlier.messages, *unknown, *stopped, for_model(start)]
-        if opening.mentioned:
-            self.messages.append(asked := runtime_message(self.mention.asked, "mention_asked"))
-            await log.input(asked, "mention-asked", MAIN)
-        rules = await self.memory.recall() if self.memory is not None else False
+        if (note := await named_note(self.named, opening.computers)) is not None:
+            self.messages.append(note)
+            await log.input(note, COMPUTERS_NAMED, MAIN)
+        self.rules = await self.memory.recall() if self.memory is not None else False
+        listed = await self.computers() if self.computers is not None else None
+        self.told_computers = next((runtime["listed"] for message in reversed(earlier.messages)
+                                    if (runtime := message.additional_kwargs.get("runtime", {})).get("event") == COMPUTERS),
+                                   None)
+        self.equip(bool(listed))
+
+    def equip(self, naming: bool) -> None:
+        """The main agent's tools; `naming`, a task it hands over can name the computer it works on."""
         tasks = [task_tool(kind, make, self.background, self.inbox, self.current, self.id, self.thread, self.memory,
                            self.resources.get(kind.agent)) for kind, make in self.agents.items()]
-        self.handing = {each.agent: each for each in tasks}
-        self.tools = [*handover_tools(tasks, self.background, self.inbox, with_rules=rules),
+        self.naming = naming
+        self.tools = [*handover_tools(tasks, self.background, self.inbox, with_rules=self.rules, with_computers=naming),
                       plan_tool(self.blackboard.plan, self.plan_written), ask_user,
-                      *conversation_tools(log.store, self.thread)]
-        return start
-
-    async def hand_mentioned(self, text: str) -> str:
-        """Hand the user's words to the agent they name as they are, when the main agent's reply did not; what handing
-        them over answers."""
-        call_id = f"runtime-{uuid.uuid4().hex[:12]}"
-        handed = await self.handing[self.mention.agent].start(self.mention.title(text), text, [], [], call_id)
-        return handed.text if isinstance(handed, ToolMessage) else handed
+                      *conversation_tools(self.first.store, self.thread)]
 
     async def open_turn(self) -> Trajectory:
         log = await Trajectory.open(self.first.store, self.first.listeners)
         computer_model, main_model = self.models
-        log.start("", self.thread, computer_model, main_model, False, self.choices.approvals, self.project, self.id)
+        log.start("", self.thread, computer_model, main_model, (), self.choices.approvals, self.project, self.id)
         log.uses(main_model, MAIN)
         self.turns.append(log.run)
         return log
 
-    async def turn(self, mentioned: set[str]) -> None:
-        """One turn of the main agent, in the log under way, which ends with it; `mentioned` are the ids of the user's
-        messages that name an agent, not yet handed over."""
+    async def turn(self) -> None:
+        """One turn of the main agent, in the log under way, which ends with it."""
         log = self.log
         self.inbox.log = log
+        listed = await self.computers() if self.computers is not None else None
+        if listed and listed != self.told_computers:
+            note = runtime_message(listed, COMPUTERS, listed=listed)
+            self.messages.append(note)
+            await log.input(note, "computers", MAIN)
+            self.told_computers = listed
+        if bool(listed) != self.naming:  # a computer saved or removed since: the list and the tools agree
+            self.equip(bool(listed))
         given = len(self.messages)
-        chat = ChatMiddleware(log, self.inbox, self.background, given, mentioned, self.draft, self.hand_mentioned,
-                              self.date, self.mention, self.idle, self.calls)
+        chat = ChatMiddleware(log, self.inbox, self.background, given, self.draft, self.date, self.named, self.idle,
+                              self.calls)
         remembering = self.memory.middleware(log.run) if self.memory is not None else []
         agent = self.main_agent(
             self.tools, [*remembering, chat, retrying_failed_streams(), RestartingDraft(self.draft)]
@@ -238,17 +251,15 @@ class Session:
         """The session from its opening until it is quiet; the main agent's last reply. A stop or failure ends the
         turn under way and stops every task, which ends their logs, then is raised."""
         try:
-            start = await self.start(opening)
-            mentioned = {start.id} if opening.mentioned else set()
+            await self.start(opening)
             while True:
-                self.turning = asyncio.create_task(self.turn(mentioned))
+                self.turning = asyncio.create_task(self.turn())
                 try:
                     await self.turning
                 except asyncio.CancelledError:
                     if asyncio.current_task().cancelling():  # the session was stopped, not only its turn
                         raise
                     await self.stopped()
-                mentioned = set()
                 if not await self.woken():
                     break
                 self.log = await self.open_turn()

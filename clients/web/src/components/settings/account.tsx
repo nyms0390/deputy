@@ -3,17 +3,22 @@ import { UserAvatar } from "@/components/sidebar/user-avatar"
 import { Button } from "@/components/ui/button"
 import { useT } from "@/lib/i18n"
 import { signOut, useSession } from "@/lib/session"
-import { Card, Row, Section } from "@/components/settings/layout"
+import { Note, Row, Rows, Section } from "@/components/settings/layout"
 
 /** Who the page is signed in as and how, as the runtime said (runtime/src/computer_use/auth); signing out where the
  * page can. Nothing here is kept: the runtime is asked each time the page starts. */
-export function Account() {
+export function Account({ offline }: { offline: boolean }) {
   const t = useT()
   const { user, login } = useSession()
-  if (!user) return null
+  if (!user)
+    return (
+      <Section>
+        <Note>{offline ? t.settings.accountLoadFailed : t.common.loading}</Note>
+      </Section>
+    )
   return (
     <Section>
-      <Card>
+      <Rows>
         {/* Their circle as the sidebar draws it, a size up, with their name and how they signed in. */}
         <div className="flex items-center gap-4 py-5">
           <UserAvatar id={user.id} className="size-12 shrink-0" />
@@ -43,7 +48,7 @@ export function Account() {
             </Button>
           </Row>
         )}
-      </Card>
+      </Rows>
     </Section>
   )
 }

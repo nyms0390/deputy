@@ -17,7 +17,7 @@ computer-use/
 ├── clients/                  # Clients of the runtime's HTTP API
 │   ├── web/                  # React UI: conversations, live view and takeover
 │   └── cli/                  # Command line
-├── eval/                     # Windows evaluation tasks and reports
+├── eval/                     # Evaluation tasks and reports
 ├── diagrams/                 # Architecture diagrams
 └── .github/workflows/        # CI checks and image builds
 ```
@@ -25,7 +25,7 @@ computer-use/
 ## Requirements
 
 - Docker Compose, an OpenAI API key and a Windows PC with Remote Desktop ([details](runtime/README.md#requirements))
-- For development: Node.js 24, Bun 1.4.4 and uv
+- For development, install uv and the [Web toolchain](clients/web/README.md#development).
 
 ## Quick start
 
@@ -33,13 +33,13 @@ Download `deploy.tar.gz` from the [latest release](../../releases/latest), unpac
 
 ```bash
 tar -xzf deploy.tar.gz && cd deputy
-cp .env.example .env   # set OPENAI_API_KEY, RDP_HOST, RDP_USER, RDP_PASSWORD, MONGO_ROOT_PASSWORD, MONGO_RUNTIME_PASSWORD
+cp .env.example .env   # set OPENAI_API_KEY, CU_SECRET_KEY, MONGO_ROOT_PASSWORD, MONGO_RUNTIME_PASSWORD
 docker compose up -d
 ```
 
 It pulls that version's images; no build or source is needed. To upgrade, unpack the next release's bundle over it and run `docker compose up -d` again. From a clone, build the same stack instead as described in [runtime setup](runtime/README.md#setup).
 
-Open <http://localhost:8080> and send a task. Or send it from a terminal with the [CLI](clients/cli/README.md):
+Open <http://localhost:8080>, add the computer the agent works on in Settings, then send a task. Or send it from a terminal with the [CLI](clients/cli/README.md):
 
 ```bash
 uv run --project clients/cli computer-use run "<goal>"
@@ -47,7 +47,8 @@ uv run --project clients/cli computer-use run "<goal>"
 
 ## Documentation
 
+- [Architecture](ARCHITECTURE.md): dependencies, state ownership and where each kind of change belongs
 - [Runtime](runtime/README.md): design, setup, agents, API and tests
 - [CLI](clients/cli/README.md): the command line
 - [Web](clients/web/README.md): front-end development
-- [Evaluation](eval/README.md): Windows tasks and result comparisons
+- [Evaluation](eval/README.md): Windows and Linux tasks and result comparisons

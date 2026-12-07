@@ -1,4 +1,5 @@
-# RDP/runtime, the web page, isolated code runner and the database. Configuration: .env (see .env.example).
+# The runtime, the web page, isolated code runner, the database and an optional Linux desktop.
+# Configuration: .env (see .env.example).
 name: computer-use
 
 services:
@@ -10,14 +11,10 @@ services:
     # Settings pass through from .env by name; an unset one keeps its default in config.py. Only what this container
     # decides is set here.
     environment:
-      # rdp-entrypoint.sh requires these; a deployment with another backend need not provide them.
-      - RDP_HOST
-      - RDP_USER
-      - RDP_PASSWORD
-      - RDP_DOMAIN
-      # Commands on the Windows machine (README: Windows machine); off without it.
-      - WINDOWS_TOOLS_URL
-      # Runs, projects and memories go to the mongo service (files under data/ are for running outside compose).
+      # Seals the passwords of the computers users save (runtime/README.md: Computers).
+      - CU_SECRET_KEY
+      # Runs, projects, memories and saved computers go to the mongo service (files under data/ are for running
+      # outside compose).
       - CU_DATABASE_URL=mongodb://runtime:${MONGO_RUNTIME_PASSWORD}@mongo/computer_use?replicaSet=rs0
       - CU_AUTH=${CU_AUTH:-none}  # said outright: none is safe only while CU_BIND is 127.0.0.1
       - CU_BIND=${CU_BIND:-127.0.0.1}  # so the runtime refuses to start with none on any other address
@@ -45,9 +42,10 @@ services:
       - "127.0.0.1:8001:8001"  # the eval's server, for the version it tests (eval/README.md)
       - "${CU_BIND:-127.0.0.1}:3478:3478"  # TURN over TCP: the live view's WebRTC media
     volumes:
-      - ./data:/app/data  # run logs and screenshots, readable from the Mac
+      - ./data:/app/data  # screenshots, attached files and each computer's control state, readable from the Mac
       - code-runner:/run/code-runner  # the code runner's socket
-      - rdp-certs:/root/.config/freerdp  # the Windows PC's certificate, trusted on first use, kept across rebuilds
+      - rdp-certs:/root/.config/freerdp  # RDP hosts' certificates, trusted on first use, kept across rebuilds
+      - x11:/tmp/.X11-unix  # the Linux desktop's display, :99
     depends_on:
       mongo: {condition: service_healthy}
 
@@ -60,15 +58,28 @@ services:
       - "${CU_BIND:-127.0.0.1}:8080:80"
     depends_on: [runtime]
 
+  # A Linux desktop the agent can work on, with a dock of Chromium, a terminal and a file manager: save it with the CLI
+  # as a computer of kind x11 at display :99 (runtime/README.md). Only its display is shared with the runtime; its own
+  # network reaches the internet, not the runtime or the database.
+  # Started with `docker compose --profile linux up -d`.
+  linux-desktop:
+    build: linux-desktop
+    image: computer-use-linux-desktop:local
+    profiles: [linux]
+    init: true
+    networks: [desktop]
+    volumes:
+      - x11:/tmp/.X11-unix
+    restart: unless-stopped
+
   # Isolated code runner: no network, runtime files or secrets.
-  # The shared socket carries requests; working folders live in memory.
+  # The shared socket carries requests; working folders live on the workspace volume.
   code-runner:
     build: ../code-runner
     image: computer-use-code-runner:local
     init: true
     read_only: true
     tmpfs:
-      - /workspace:size=512m,uid=1000,gid=1000,mode=0700
       - /tmp:size=64m,uid=1000,gid=1000,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -80,6 +91,7 @@ services:
       SOCKET: /run/code-runner/runner.sock
     volumes:
       - code-runner:/run/code-runner
+      - workspace:/workspace
     restart: unless-stopped
 
   # One-member replica set, reachable only inside this network; the runtime's user can use only its database. A replica
@@ -108,9 +120,16 @@ services:
       start_interval: 1s
     restart: unless-stopped
 
+networks:
+  default:
+  desktop:  # the Linux desktop's own
+
 volumes:
   mongo:  # database files
+  x11:  # the Linux desktop's X socket
   rdp-certs:  # see the runtime's volumes
+  # The code runner's working folders, a conversation's until it is deleted or unused for 30 days (code-runner/server.py).
+  workspace:
   # Holds only the code runner's socket: in memory, the runner's to write, and root's (the runtime's) to use.
   code-runner:
     driver_opts: {type: tmpfs, device: tmpfs, o: "uid=1000,gid=1000,mode=0700,size=1m"}

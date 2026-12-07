@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 
 import {
+  connectionOf,
   describeAction,
   describeActions,
   formatDollars,
   formatDuration,
   greeting,
+  problemOf,
   stepCode,
 } from "@/lib/format"
 
@@ -77,6 +79,20 @@ describe("stepCode", () => {
     })
   })
 
+  it("keeps what a stopped command printed, its error line shown apart", () => {
+    expect(
+      stepCode(
+        "bash",
+        { script: "python3 slow.py" },
+        "Stopped: it ran for more than 120 seconds. What it printed:\n已處理 1000 列\n",
+        true
+      )
+    ).toEqual({ code: "python3 slow.py", output: "已處理 1000 列" })
+    expect(
+      stepCode("bash", { script: "rm -r data" }, "Not executed: refused.", true)
+    ).toEqual({ code: "rm -r data", output: "" })
+  })
+
   it("shows a file written as its content", () => {
     expect(
       stepCode("write_file", { path: "a.py", content: "print(1)\n" }, "Wrote")
@@ -107,5 +123,36 @@ describe("greeting", () => {
     expect(greeting(at(18))).toBe("Good evening. What can I help with?")
     expect(greeting(at(23, 59))).toBe("Good evening. What can I help with?")
     expect(greeting(at(0))).toBe("Up late? What can I help with?")
+  })
+})
+
+describe("a computer's connection", () => {
+  const up = { computer: { connected: true, detail: "up", final: false } }
+  const down = { computer: { connected: false, detail: "gone", final: false } }
+
+  it("is the computer's own, and no problem while it is reached", () => {
+    expect(connectionOf(up, false)).toMatchObject({ connected: true })
+    expect(problemOf(up, false)).toBeNull()
+    expect(problemOf(down, false)).toEqual({
+      code: "E-DESKTOP",
+      detail: "gone",
+    })
+  })
+
+  it("says none is connected when there is no computer", () => {
+    expect(connectionOf(null, false)).toEqual({
+      connected: false,
+      label: "Desktop not connected",
+      detail: "no computer is connected",
+    })
+    expect(problemOf(null, false)).toEqual({
+      code: "E-DESKTOP",
+      detail: "no computer is connected",
+    })
+  })
+
+  it("is the service's while the runtime cannot be reached", () => {
+    expect(connectionOf(up, true).connected).toBe(false)
+    expect(problemOf(null, true)).toEqual({ code: "E-SERVICE", detail: "" })
   })
 })

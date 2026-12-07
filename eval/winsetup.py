@@ -1,9 +1,10 @@
 """Build a task's starting state on Windows through the RDP clipboard, without the agent.
 
-eval.py runs this inside the container with a marker argument and the task's setup steps as JSON on stdin. The steps
-become one PowerShell script (setup_script), which Win+R starts from the clipboard; it answers through the clipboard
-with "<marker> ok" or "<marker> failed: <error>". The script holds the runtime's run lock throughout, as a run does, so
-nothing else types on the desktop meanwhile. Prints JSON with ok/detail, and busy when another holder has the lock."""
+eval.py runs this inside the container with a marker and the desktop's id as arguments and the task's setup steps as
+JSON on stdin. The steps become one PowerShell script (setup_script), which Win+R starts from the clipboard; it answers
+through the clipboard with "<marker> ok" or "<marker> failed: <error>". The script holds the desktop's run lock
+throughout, as a run does, so nothing else types on the desktop meanwhile. Prints JSON with ok/detail, and busy when
+another holder has the lock."""
 
 import asyncio
 import base64
@@ -125,14 +126,18 @@ async def settle(computer) -> None:
             last, still_since = now, time.monotonic()
 
 
-async def main(marker: str, steps: list[dict]) -> dict:
+async def main(marker: str, id: str, steps: list[dict]) -> dict:
     # Imported here: eval.py imports this file on the Mac only to build and check scripts.
-    from computer_use.computers.rdp import RdpComputer
+    from computer_use.adapters import build_desktops, build_stores
     from computer_use.config import get_settings
 
     settings = get_settings()
-    computer = RdpComputer(settings.display, settings.keyboard_pipe)
-    return await setup(computer, settings.display, RunLock(settings.run_lock_path), marker, steps)
+    desktops = build_desktops(settings, build_stores(settings).desktops)
+    desktop = await desktops.get(id)  # as the runtime connected it
+    if desktop is None:
+        return {"ok": False, "detail": f"{id} is not connected: connect the Windows computer first"}
+    display = (desktop.folder / "display").read_text().strip()
+    return await setup(desktop.computer, display, desktops.lock(id), marker, steps)
 
 
 async def setup(computer, display: str, lock: RunLock, marker: str, steps: list[dict]) -> dict:
@@ -165,4 +170,4 @@ async def setup(computer, display: str, lock: RunLock, marker: str, steps: list[
 
 
 if __name__ == "__main__":
-    print(json.dumps(asyncio.run(main(sys.argv[1], json.loads(sys.stdin.read()))), ensure_ascii=False))
+    print(json.dumps(asyncio.run(main(sys.argv[1], sys.argv[2], json.loads(sys.stdin.read()))), ensure_ascii=False))

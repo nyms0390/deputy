@@ -7,7 +7,10 @@ import {
 } from "react"
 import { cn } from "cn"
 
-import { AttachmentView } from "@/components/side-panel/attachment-view"
+import {
+  AttachmentView,
+  type PanelPlace,
+} from "@/components/side-panel/attachment-view"
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -36,6 +39,7 @@ import {
   COMPUTER,
   answer,
   closeFile,
+  showComputer,
   selectTab,
   shownFiles,
   shownTab,
@@ -44,17 +48,6 @@ import {
   usePanel,
   type FileTab,
 } from "@/lib/side-panel"
-
-/** What the attachment tabs need from the page: the corner button's, and where a marked-up copy goes. */
-export type PanelPlace = {
-  phone: boolean
-  corner: { expanded: boolean; onExpand: () => void } | { onClose: () => void }
-  // Expanded over the conversation by the user: one button in place of the tabs.
-  expanded: boolean
-  // Why the composer takes no file now, else null.
-  blocked: string | null
-  onAdded: (send: boolean) => void // `send`: ⌘⏎, the message goes with it
-}
 
 // How far the tab row fades out where tabs are out of sight.
 const FADE = 32
@@ -71,6 +64,15 @@ const fill = (selected: boolean) =>
     : "text-muted-foreground hover:bg-muted hover:text-foreground"
 
 type Connection = { label: string; connected: boolean } | null
+
+/** A connected computer's tab: its name, how it is reached and whether the user has it. With none connected, one tab
+ * stands for the computer, with no id. */
+export type ComputerTabInfo = {
+  id: string | null
+  name: string
+  connection: Connection
+  yours: boolean
+}
 
 /** The computer's screen, with the connection's dot on it and, while the user has the desktop, lit in the takeover
  * color, which they are to hand back. */
@@ -183,7 +185,6 @@ function useFitted(name: string, room?: number) {
   return { ref, shown, cut: shown !== name }
 }
 
-/** A file's name, fitted to `room`. */
 function FileName({ name, room }: { name: string; room: number }) {
   const { ref, shown } = useFitted(name, room)
   return (
@@ -193,55 +194,34 @@ function FileName({ name, room }: { name: string; room: number }) {
   )
 }
 
-// The narrowest a tab gets, its name still readable: past it the attachments' tabs scroll. And the room between tabs.
-const MIN_TAB = 120
-const TAB_GAP = 4
-
-/** The computer's tab. Its words go first where the row is short of room (`labelled`), so the attachments keep their
- * names; `onWords` says how wide they are. `width`: its share of the row, where it takes one. */
+/** A computer's tab, named after it, as an attachment's is: an even share of the row, no narrower than 120 (past that the row scrolls), its
+ * name cut to fit; the connection is told to a screen reader, as the dot shows it. */
 function ComputerTab({
+  computer: { id, name, connection, yours },
   selected,
-  connection,
-  yours,
-  labelled,
-  width,
-  onWords,
 }: {
+  computer: ComputerTabInfo
   selected: boolean
-  connection: Connection
-  yours: boolean
-  labelled: boolean
-  width?: number
-  onWords: (width: number) => void
 }) {
-  const label = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    const element = label.current!
-    // Their own width, whether shown or folded away.
-    const observer = new ResizeObserver(() => onWords(element.scrollWidth))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [onWords])
   const t = useT()
-  const name = connection
-    ? t.tabs.computerWith(connection.label)
-    : t.tabs.computer
-  // Folded to its icon, it says what it is on hover; the connection only to a screen reader, as the dot shows it.
+  const { ref: nameRef, shown, cut } = useFitted(name)
   return (
-    <Tooltip disabled={labelled}>
+    <Tooltip disabled={!cut}>
       <TooltipTrigger
         render={
           <button
             type="button"
             role="tab"
             aria-selected={selected}
-            aria-label={name}
-            onClick={() => selectTab(COMPUTER)}
-            style={{ width }}
+            aria-label={
+              connection ? t.tabs.computerWith(name, connection.label) : name
+            }
+            onClick={() =>
+              id ? showComputer(undefined, id) : selectTab(COMPUTER)
+            }
             className={cn(
               TAB,
-              "pl-2 text-sm font-medium transition-[color,background-color,padding] duration-200 ease-(--ease-out)",
-              labelled ? "pr-3" : "pr-2",
+              "min-w-30 grow basis-0 gap-2.5 pr-2 pl-2 text-sm font-medium",
               fill(selected)
             )}
           />
@@ -249,21 +229,18 @@ function ComputerTab({
       >
         <ComputerGlyph connection={connection} yours={yours} />
         <span
-          ref={label}
-          className={cn(
-            "overflow-hidden whitespace-nowrap transition-[max-width,margin,opacity] duration-200 ease-(--ease-out)",
-            labelled ? "ml-2.5 max-w-24" : "ml-0 max-w-0 opacity-0"
-          )}
+          ref={nameRef}
+          className="min-w-0 flex-1 overflow-hidden text-left whitespace-nowrap"
         >
-          {t.tabs.computer}
+          {shown}
         </span>
       </TooltipTrigger>
-      <TooltipContent side="bottom">{t.tabs.computer}</TooltipContent>
+      <TooltipContent side="bottom">{name}</TooltipContent>
     </Tooltip>
   )
 }
 
-/** An attachment's tab: an even share of the row, no narrower than MIN_TAB. Its close button shows on the chosen tab
+/** An attachment's tab: an even share of the row, no narrower than 120. Its close button shows on the chosen tab
  * and under the pointer, over another's name; while it holds markup a dot stands in for it until the pointer comes. */
 function FileTabButton({
   file,
@@ -350,13 +327,13 @@ function FileTabButton({
 function TabPicker({
   files,
   tab,
-  connection,
-  yours,
+  computers,
+  shown,
 }: {
   files: FileTab[]
   tab: string
-  connection: Connection
-  yours: boolean
+  computers: ComputerTabInfo[]
+  shown: ComputerTabInfo
 }) {
   const t = useT()
   const chosen = files.find((each) => each.key === tab)
@@ -365,7 +342,7 @@ function TabPicker({
     ref: nameRef,
     shown: shownName,
     cut,
-  } = useFitted(chosen?.source.name ?? t.tabs.computer, PICKED_NAME)
+  } = useFitted(chosen?.source.name ?? shown.name, PICKED_NAME)
   const check = (key: string) =>
     key === tab && <CheckIcon className="ml-auto" />
   return (
@@ -387,7 +364,7 @@ function TabPicker({
           {chosen ? (
             <FileIcon file={chosen} className="size-5" />
           ) : (
-            <ComputerGlyph connection={connection} yours={yours} />
+            <ComputerGlyph connection={shown.connection} yours={shown.yours} />
           )}
           <span ref={nameRef} className="ml-1.5 whitespace-nowrap">
             {shownName}
@@ -395,11 +372,22 @@ function TabPicker({
           <ChevronDownIcon className="size-4 text-muted-foreground" />
         </TooltipTrigger>
         <DropdownMenuContent align="start" className="max-w-80">
-          <DropdownMenuItem onClick={() => selectTab(COMPUTER)}>
-            <MonitorIcon />
-            {t.tabs.computer}
-            {check(COMPUTER)}
-          </DropdownMenuItem>
+          {computers.map((computer) => (
+            <DropdownMenuItem
+              key={computer.id ?? COMPUTER}
+              onClick={() =>
+                computer.id
+                  ? showComputer(undefined, computer.id)
+                  : selectTab(COMPUTER)
+              }
+            >
+              <MonitorIcon />
+              {computer.name}
+              {tab === COMPUTER && computer.id === shown.id && (
+                <CheckIcon className="ml-auto" />
+              )}
+            </DropdownMenuItem>
+          ))}
           {files.map((file) => (
             <DropdownMenuItem
               key={file.key}
@@ -423,7 +411,15 @@ function TabPicker({
 
 /** The attachments' tabs, scrolling sideways once even the narrowest don't fit, with no bar; a side with tabs out of
  * sight fades out, and the chosen one is brought into view. */
-function FileTabs({ files, tab }: { files: FileTab[]; tab: string }) {
+function FileTabs({
+  files,
+  tab,
+  children,
+}: {
+  files: FileTab[]
+  tab: string
+  children: ReactNode // the computers' tabs, before the attachments'
+}) {
   const row = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ start: false, end: false })
   const keys = files.map((each) => each.key)
@@ -495,6 +491,7 @@ function FileTabs({ files, tab }: { files: FileTab[]; tab: string }) {
         maskComposite: "intersect",
       }}
     >
+      {children}
       {files.map((each) => (
         <FileTabButton
           key={each.key}
@@ -508,22 +505,22 @@ function FileTabs({ files, tab }: { files: FileTab[]; tab: string }) {
 }
 
 /**
- * The panel beside the conversation: the computer's live view and the conversation's attachments, each a tab along
- * its top. The live view is drawn only while its tab is chosen: unseen, nothing is captured.
+ * The panel beside the conversation: each connected computer's live view and the conversation's attachments, each a
+ * tab along its top. The live view is drawn only while its tab is chosen: unseen, nothing is captured.
  */
 export function SidePanel({
   computer,
+  computers,
+  shownComputer,
   runs,
   draft,
-  connection,
-  yours,
   place,
 }: {
-  computer: ReactNode
+  computer: ReactNode // the live view, of the computer shown
+  computers: ComputerTabInfo[]
+  shownComputer: string | null // which of them the live view shows
   runs: readonly string[]
   draft: string
-  connection: Connection
-  yours: boolean
   place: PanelPlace
 }) {
   const t = useT()
@@ -550,25 +547,8 @@ export function SidePanel({
     return () => observer.disconnect()
   }, [])
   const compact = place.phone || narrow
-  // The tabs share the row evenly while a share holds the computer's words and MIN_TAB. Past that its words fold away,
-  // and the attachments' tabs share what is left.
-  const [row, setRow] = useState<HTMLDivElement | null>(null)
-  const [room, setRoom] = useState(0)
-  const [words, setWords] = useState(0)
-  useEffect(() => {
-    if (!row) return
-    const observer = new ResizeObserver(([entry]) =>
-      setRoom(entry.contentRect.width)
-    )
-    observer.observe(row)
-    return () => observer.disconnect()
-  }, [row])
-  const share = (room - files.length * TAB_GAP) / (files.length + 1)
-  // pl-2, the icon, the gap to the words, the words, pr-3.
-  const computerWide = 8 + 20 + 10 + words + 12
-  const shared = files.length > 0 && share >= Math.max(MIN_TAB, computerWide)
-  // Its words show while it shares the row, while it is alone in it, and until the row is measured.
-  const labelled = shared || !files.length || !room
+  const onComputer =
+    computers.find((each) => each.id === shownComputer) ?? computers[0]
   const rowTaken = compact && file?.markup != null
   return (
     <div ref={root} className="relative size-full" role="tabpanel">
@@ -589,12 +569,11 @@ export function SidePanel({
         <TabPicker
           files={files}
           tab={tab}
-          connection={connection}
-          yours={yours}
+          computers={computers}
+          shown={onComputer}
         />
       ) : (
         <div
-          ref={setRow}
           role="tablist"
           aria-label={t.tabs.title}
           className={cn(
@@ -607,15 +586,15 @@ export function SidePanel({
             "[clip-path:inset(-8px_calc(var(--slide)*100%+var(--end))_-8px_-8px)]"
           )}
         >
-          <ComputerTab
-            selected={tab === COMPUTER}
-            connection={connection}
-            yours={yours}
-            labelled={labelled}
-            width={shared ? share : undefined}
-            onWords={setWords}
-          />
-          {files.length > 0 && <FileTabs files={files} tab={tab} />}
+          <FileTabs files={files} tab={tab}>
+            {computers.map((each) => (
+              <ComputerTab
+                key={each.id ?? COMPUTER}
+                computer={each}
+                selected={tab === COMPUTER && each.id === onComputer.id}
+              />
+            ))}
+          </FileTabs>
         </div>
       )}
       <ActionDialog
