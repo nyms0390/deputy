@@ -1,7 +1,7 @@
 """What the user attaches to a message: each file is uploaded first and waits in the file store until a message names
 it, which turns it into content blocks. An image or a PDF goes to the model as it is; any other file, and a PDF too large
 for a model, only code opens, so the model is told of it instead, a short text one shown whole. With a coding agent,
-every file is also in its working folder (tools.coding). The page sends each image already shrunk to MAX_SIDE, so only
+every file is also in its working folder (tools.coding). The page sends each image already shrunk to MAX_IMAGE_SIDE, so only
 headers are read here, and a PDF's count of pages: nothing is decoded."""
 
 import base64
@@ -15,24 +15,18 @@ import pypdfium2
 from PIL import Image
 
 from computer_use.files import FileStore, upload_key
-from computer_use.tools.coding import ATTACHED
-from computer_use.tools.common import EXTENSION, MEDIA_TYPES
+from computer_use.files.media import BINARY, EXTENSION, IMAGES, MAX_IMAGE_SIDE, MAX_MEDIA_BYTES, MEDIA_TYPES, PDF
+from computer_use.sandbox import ATTACHMENTS_DIR
 
 MAX_FILES = 5
-# An image or a PDF, which goes to the model: a model API takes an image of up to 10 MB of base64 (Anthropic).
-MAX_BYTES = 5 * 1024 * 1024
 # Pages of a PDF that goes to the model, each 1,500 to 3,000 tokens: Anthropic takes 100 to a request whose context is
 # under 1M tokens, 600 above.
 MAX_PAGES = 100
 # Any other file, which only code opens.
 MAX_KEPT = 20 * 1024 * 1024
-MAX_SIDE = 2048
 MAX_NAME = 240  # bytes of a file's name
 # A text file this short is shown to the model whole, besides being in the folder.
 MAX_SHOWN = 100 * 1024
-ANY = "application/octet-stream"
-PDF = "application/pdf"
-IMAGE_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 UPLOAD_ID = re.compile(r"(\d{8})-([0-9a-f]{32})")
 # An upload no message took is erased once this many days old; days further back than KEPT_DAYS are never looked at.
@@ -48,19 +42,20 @@ def checked(name: str, mime_type: str, data: bytes) -> str:
         if len(data) > MAX_KEPT:
             raise ValueError(f"{name} is over {MAX_KEPT // 2**20} MB")
         return name
-    if len(data) > MAX_BYTES:
-        raise ValueError(f"{name} is over {MAX_BYTES // 2**20} MB")
+    if len(data) > MAX_MEDIA_BYTES:
+        raise ValueError(f"{name} is over {MAX_MEDIA_BYTES // 2**20} MB")
     if mime_type == PDF:
         if not data.startswith(b"%PDF-"):
             raise ValueError(f"{name} is not a PDF")
         return name
+    decoder, _ = IMAGES[mime_type]
     try:
-        with Image.open(io.BytesIO(data), formats=(IMAGE_FORMATS[mime_type],)) as image:
+        with Image.open(io.BytesIO(data), formats=(decoder,)) as image:
             size = image.size
     except (OSError, Image.DecompressionBombError):
-        raise ValueError(f"{name} is not a {IMAGE_FORMATS[mime_type]} image") from None
-    if max(size) > MAX_SIDE:
-        raise ValueError(f"{name} is over {MAX_SIDE} pixels on its long side")
+        raise ValueError(f"{name} is not a {decoder} image") from None
+    if max(size) > MAX_IMAGE_SIDE:
+        raise ValueError(f"{name} is over {MAX_IMAGE_SIDE} pixels on its long side")
     return name
 
 
@@ -75,7 +70,7 @@ class Uploads:
     async def put(self, user: str, name: str, mime_type: str, data: bytes, today: date | None = None) -> str:
         """Keeps a checked file and returns its id; ValueError if it cannot go. The day's first upload erases stale ones."""
         # A PDF too large for the model is a file like any: the coding agent reads the pages it needs.
-        mime_type = ANY if not mime_type or (mime_type == PDF and not model_reads(data)) else mime_type
+        mime_type = BINARY if not mime_type or (mime_type == PDF and not model_reads(data)) else mime_type
         name = checked(name, mime_type, data)
         today = today or date.today()
         day, upload = today.strftime("%Y%m%d"), uuid.uuid4().hex
@@ -88,7 +83,7 @@ class Uploads:
     async def blocks(self, user: str, ids, coding: bool) -> list[dict]:
         """The content blocks of the uploads a message names, each file named by its `filename`, unique in the
         message, and by a text ahead of it for the model, which reads no block's file name; ValueError if one is not
-        there or cannot go. With a `coding` agent each file is also in its folder, under ATTACHED, and the model is
+        there or cannot go. With a `coding` agent each file is also in its folder, under ATTACHMENTS_DIR, and the model is
         told so; without one, a file only code opens cannot go."""
         if not isinstance(ids, list) or len(ids) > MAX_FILES or not all(isinstance(each, str) for each in ids):
             raise ValueError(f"attachments must be a list of at most {MAX_FILES} upload ids")
@@ -114,7 +109,7 @@ class Uploads:
             })
         if coding and blocks:
             # Once for them all: a label ahead of a picture that also says where it is reads less as its name.
-            folder = f"The attached files are also in the coding agent's working folder, under {ATTACHED}/."
+            folder = f"The attached files are also in the coding agent's working folder, under {ATTACHMENTS_DIR}/."
             blocks.append({"type": "text", "text": folder})
         return blocks
 
@@ -141,8 +136,8 @@ class Uploads:
 
 
 def model_reads(pdf: bytes) -> bool:
-    """Whether a model takes the PDF whole: at most MAX_BYTES and MAX_PAGES, and one that opens without a password."""
-    if len(pdf) > MAX_BYTES:
+    """Whether a model takes the PDF whole: at most MAX_MEDIA_BYTES and MAX_PAGES, and one that opens without a password."""
+    if len(pdf) > MAX_MEDIA_BYTES:
         return False
     if not pdf.startswith(b"%PDF-"):  # no PDF at all, which checked() turns away
         return True
@@ -183,7 +178,7 @@ def told_of(name: str, data: bytes, readable: bool, coding: bool) -> str:
     attached, where the coding agent finds it, and its text when that is short."""
     if readable:
         return f"{name}:"
-    where = f"It is in the coding agent's working folder as {ATTACHED}/{name}." if coding else ""
+    where = f"It is in the coding agent's working folder as {ATTACHMENTS_DIR}/{name}." if coding else ""
     told = f"The user attached {name} ({size(len(data))}). {where}"
     if len(data) <= MAX_SHOWN and (text := as_text(data)) is not None:
         told += f" It reads:\n<file name=\"{name}\">\n{text}\n</file>"

@@ -5,7 +5,13 @@ import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useCopy } from "@/hooks/use-copy"
-import { type Pending, type Status } from "@/lib/api"
+import {
+  desktopFor,
+  userSince,
+  type DesktopStatus,
+  type Pending,
+  type Status,
+} from "@/lib/api"
 import { sentWith } from "@/lib/attachments"
 import { useNow } from "@/hooks/use-now"
 import {
@@ -89,6 +95,7 @@ const WORD = /[\p{L}\p{N}\p{So}]/u
 
 // No replies seen being written, for a conversation drawn from its log alone.
 const NONE: ReadonlySet<number> = new Set()
+const NO_DESKTOPS: readonly DesktopStatus[] = []
 const NO_MESSAGES: Pending[] = []
 // Rows that come from a call: what the worked line counts as work.
 const WORK: ReadonlySet<Item["kind"]> = new Set([
@@ -240,9 +247,8 @@ export function RunThread({
   loaded,
   active,
   error,
-  userSince = null,
+  desktops = NO_DESKTOPS,
   models,
-  disconnected = false,
   approving,
   takingOver = false,
   draft = "",
@@ -265,9 +271,8 @@ export function RunThread({
   loaded: boolean
   active: boolean
   error: string | null
-  userSince?: number | null // the user has had the desktop since then, by the runtime's status
+  desktops?: readonly DesktopStatus[] // the connected computers, by the runtime's status
   models?: Status["models"] // to name the models the run used
-  disconnected?: boolean // the desktop can't be reached
   approving: string | null // the step the run waits for the user to approve, which the composer asks: what it will do
   takingOver?: boolean // the run waits for the user to take over the desktop, which the composer asks
   draft?: string // the reply the main agent is writing, not logged yet
@@ -358,23 +363,27 @@ export function RunThread({
     task: Task,
     full: boolean,
     onFull: (full: boolean) => void
-  ) => (
-    <TaskGroup
-      key={task.key}
-      task={task}
-      run={run}
-      active={active}
-      last={thread.last}
-      approving={task === onComputer ? approving : null}
-      takingOver={task === onComputer && takingOver}
-      userSince={task === onComputer ? userSince : null}
-      disconnected={task === onComputer && disconnected}
-      full={full}
-      onFull={onFull}
-      onOpenShot={onOpenShot}
-      onOpenLive={onOpenLive}
-    />
-  )
+  ) => {
+    // The computer the task itself uses: another one's tab may be the one shown.
+    const on = task.record ? desktopFor({ desktops }, [task.record]) : null
+    return (
+      <TaskGroup
+        key={task.key}
+        task={task}
+        run={run}
+        active={active}
+        last={thread.last}
+        approving={task === onComputer ? approving : null}
+        takingOver={task === onComputer && takingOver}
+        userSince={userSince(on)}
+        disconnected={on !== null && !on.computer.connected}
+        full={full}
+        onFull={onFull}
+        onOpenShot={onOpenShot}
+        onOpenLive={onOpenLive}
+      />
+    )
+  }
   const group = (item: Extract<Item, { kind: "task" | "agents" }>) =>
     item.kind === "task" ? (
       // One agent alone is a line of its own, as each of several is: which agent, and what it was given.
@@ -410,6 +419,7 @@ export function RunThread({
             text={item.text}
             time={item.time}
             sentHere={sentMessage === item.id}
+            computers={item.computers}
           />
         )
       case "reply":
@@ -607,6 +617,8 @@ export function RunThread({
           time={thread.started ?? undefined}
           sentHere={sentMessage === null}
           run={run}
+          // Until its log comes, what it names is matched by name.
+          computers={thread.goal === null ? undefined : thread.computers}
           // Until its log comes, what went with it from here.
           attachments={
             thread.goal === null ? sentWith(run) : thread.attachments

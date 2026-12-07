@@ -1,6 +1,5 @@
 // The runtime's HTTP API (runtime/src/computer_use/server.py) and the events a run writes to its log.
 
-import { currentChoices } from "@/lib/choices"
 import { answered } from "@/lib/session"
 
 export type Owner = "agent" | "user"
@@ -20,6 +19,27 @@ export type ErrorCode =
 /** An agent's model ("provider:model") and reasoning effort. */
 export type Choice = { model: string; effort: string }
 
+/** Whether the main agent learns rules from the user's interventions, and whether a run is told those it has. */
+export type MemoryChoice = { learn: boolean; use: boolean }
+export type RunChoices = {
+  /** Model and effort overrides by agent. An omitted override takes the runtime default. */
+  agents: Record<string, Partial<Choice>>
+  approvals: Approvals
+  memory: MemoryChoice
+  /** Whether the desktop agent may run commands on Windows, where the runtime has a host for them. */
+  commands: boolean
+}
+
+type RunMessage = {
+  goal: string
+  choices: RunChoices
+  thread?: string | null
+  project?: string | null
+  queue?: boolean
+  attachments?: string[]
+  computers?: string[]
+}
+
 export type ModelUnavailable = "no_api_key"
 
 export type Status = {
@@ -35,21 +55,79 @@ export type Status = {
     efforts: string[]
     unavailable: ModelUnavailable | null
   }[]
-  active: string | null // the log of the task using the desktop
   titles_revision: number // changes as a conversation is named, during a run or after it (agent/title.py)
   running: Running[] // every session in progress, one per conversation at most
   error: { run: string; message: string } | null
-  control: { owner: Owner; since: number; reason: string }
-  approval: Approval | null // the step the running run waits for the user to approve
-  computer: { connected: boolean; detail: string }
   // Where the coding agent's commands run; null when the runtime has none, and then no coding agent either.
   code_runner: { connected: boolean; detail: string } | null
-  /** Commands on the Windows machine itself; null when no host is set. */
-  windows_tools: { connected: boolean; detail: string } | null
   /** The OCR service the agents' ocr tool reads through; null when none is set. */
   ocr: { connected: boolean; detail: string } | null
   ice_servers: RTCIceServer[] // for the live view; a TURN server when the runtime runs in Docker
+  desktops: DesktopStatus[] // the connected computers
 }
+
+/** A connected computer as /api/status lists it. */
+export type DesktopStatus = {
+  id: string
+  name: string
+  os: "windows" | "linux" // the system the runtime judges it runs
+  // final: not connected, and waiting will not soon change that (a refused sign-in, a computer that does not answer)
+  computer: { connected: boolean; detail: string; final: boolean }
+  control: { owner: Owner; since: number; reason: string }
+  active: string | null // the log of the task using it
+  approval: Approval | null // the step that task waits for the user to approve
+  /** Commands on the Windows machine itself; null when no host is set. */
+  windows_tools: { connected: boolean; detail: string } | null
+}
+
+/** A computer the user saved (storage/desktops.py); its secrets never come back, only whether it has them. */
+export type SavedComputer = {
+  id: string
+  name: string
+  kind: "rdp" | "x11"
+  address: string
+  username: string
+  domain: string
+  has_password: boolean
+  has_tools: boolean
+}
+
+/** What saving a computer sends: a secret left out is kept, an empty one removed. */
+export type ComputerFields = Omit<
+  SavedComputer,
+  "id" | "has_password" | "has_tools"
+> & {
+  password?: string
+  tools_url?: string
+}
+
+/** The connected computer one of these logs is using; null when none of them has one. */
+export const desktopFor = (
+  status: { desktops: readonly DesktopStatus[] } | null,
+  logs: readonly string[]
+): DesktopStatus | null =>
+  status?.desktops.find(
+    (each) => each.active !== null && logs.includes(each.active)
+  ) ?? null
+
+/** The computer the page shows: the one chosen in the panel's tabs while it is connected, else the one the session
+ * of conversation `thread` works on, else the first; null while none is connected. */
+export function shownDesktop(
+  status: Status,
+  chosen: string | null,
+  thread: string | null
+): DesktopStatus | null {
+  const picked = status.desktops.find((each) => each.id === chosen)
+  if (picked) return picked
+  const session = thread === null ? null : runningOf(status, { thread })
+  const logs = session
+    ? [session.run, ...(session.turn ? [session.turn] : []), ...session.tasks]
+    : []
+  return desktopFor(status, logs) ?? status.desktops[0] ?? null
+}
+
+const onDesktop = (desktop: string, path: string) =>
+  `/api/desktops/${desktop}/${path}`
 
 /**
  * A session in progress (agent/session.py): the user's message, the main agent's turns and the tasks they hand over,
@@ -76,6 +154,7 @@ export type Approval = {
   screenshot: string | null // the screen it decided from, its target marked
   since: number
   decision: Decision | null
+  on?: string | null // the computer it is on, by name, while several are connected (approvalFor)
 }
 export type Decision = "approve" | "reject"
 // The user is asked every flagged step, or auto review first lets through those it judges not high risk and covered by
@@ -174,7 +253,7 @@ export type RunEvent = { time: number; task?: string } & (
       agent?: string // a task's agent
       title?: string // a task's title
       goal: string // a turn's user message, a task's brief
-      computer?: boolean // the message was sent to the desktop (the command line's run)
+      computers?: string[] // the saved computers the message names, by id
       approvals?: Approvals // how the user chose, when they sent it, to have its steps approved; each confirm says
       // how it was as that step came up
     }
@@ -197,7 +276,13 @@ export type RunEvent = { time: number; task?: string } & (
       attachments?: { file: string; name: string }[]
     }
   // A message the user sent while the run worked, logged once an agent read it (agent/inbox.py)
-  | { type: "message"; id: string; text: string; sent: number }
+  | {
+      type: "message"
+      id: string
+      text: string
+      sent: number
+      computers?: string[] // the saved computers it names, by id
+    }
   // The conversation's name, made from its first message in the background (agent/title.py)
   | { type: "title"; text: string; seconds?: number }
   // The conversation's plan as it stands, whole each time; the highest version is the newest (agent/plan.py)
@@ -304,7 +389,7 @@ export type ModelEvent = Extract<RunEvent, { type: "model" }>
 export type ActionEvent = Extract<RunEvent, { type: "action" }>
 export type EndEvent = Extract<RunEvent, { type: "end" }>
 
-// Why a message was turned away (409): another run is using the desktop, or the conversation has a run in progress.
+// Why a request was turned away (409): the conversation has a run in progress, or a run is using the computer.
 type BusyReason = "desktop" | "conversation"
 
 export class ApiError extends Error {
@@ -387,20 +472,24 @@ export const api = {
   },
   // Starts or continues a conversation: a message sent while its run works steers that run, or with `queue` waits for
   // it to end. A new conversation begins in `project` when given; a message into a conversation stays in its own.
-  start: (
-    goal: string,
-    thread?: string,
-    project?: string,
-    queue = false,
-    attachments: string[] = []
-  ) =>
+  // `computers` are the saved computers it names with an @, by id, whose work goes to them.
+  start: ({
+    goal,
+    choices,
+    thread,
+    project,
+    queue,
+    attachments,
+    computers,
+  }: RunMessage) =>
     post<Started>("/api/runs", {
       goal,
       ...(thread && { thread }),
-      ...(attachments.length > 0 && { attachments }),
+      ...(attachments?.length && { attachments }),
+      ...(computers?.length && { computers }),
       ...(queue && { queue: true }),
       ...(project && !thread && { project }),
-      ...currentChoices(),
+      ...choices,
       // Today's date, for the agents, as the user's clock says it.
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     }),
@@ -435,10 +524,11 @@ export const api = {
       `/api/conversations/${thread}`,
       { method: "PATCH", body: JSON.stringify({ project }) }
     ),
-  control: (owner: Owner) => post<Status["control"]>("/api/control", { owner }),
-  // Answers the step awaiting approval; doing it oneself is a takeover (control("user")).
-  approval: (id: string, decision: Decision, message = "") =>
-    post<{ id: string; decision: Decision }>("/api/approval", {
+  control: (desktop: string, owner: Owner) =>
+    post<DesktopStatus["control"]>(onDesktop(desktop, "control"), { owner }),
+  // Answers a computer's step awaiting approval; doing it oneself is a takeover (control(desktop, "user")).
+  approval: (desktop: string, id: string, decision: Decision, message = "") =>
+    post<{ id: string; decision: Decision }>(onDesktop(desktop, "approval"), {
       id,
       decision,
       message,
@@ -448,8 +538,25 @@ export const api = {
     post<{ run: string; approvals: Approvals }>(`/api/runs/${run}/approvals`, {
       approvals,
     }),
-  live: (sdp: string) =>
-    post<RTCSessionDescriptionInit>("/api/live", { type: "offer", sdp }),
+  live: (desktop: string, sdp: string) =>
+    post<RTCSessionDescriptionInit>(onDesktop(desktop, "live"), {
+      type: "offer",
+      sdp,
+    }),
+  // The user's saved computers; which are connected, the status says.
+  computers: () => request<{ items: SavedComputer[] }>("/api/desktops"),
+  saveComputer: (id: string, fields: ComputerFields) =>
+    request<SavedComputer>(`/api/desktops/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(fields),
+    }),
+  deleteComputer: (id: string) =>
+    request<{ deleted: string }>(`/api/desktops/${id}`, { method: "DELETE" }),
+  // Answers once it has signed in, or why not; the status then shows which.
+  connectComputer: (id: string) =>
+    post<{ connected: string }>(`/api/desktops/${id}/connect`),
+  disconnectComputer: (id: string) =>
+    post<{ disconnected: string }>(`/api/desktops/${id}/disconnect`),
 }
 
 /** A conversation a search found: by its name, or by its words, with the snippet around the match (null for a name
@@ -463,41 +570,68 @@ export type Started = { id: string; thread: string; message?: string }
 // (desktop/routes.py). Any other reason is the agent's own, given when it asked them to take over (request_takeover).
 const TAKEN_OVER = "taken over from "
 
-/** Pending approval or requested takeover for the desktop owner.
- * id distinguishes consecutive waits; null means no user action is pending. */
-export function waitingOf(
-  status: Status | null
-):
-  | { id: string; run: string; for: "approval"; consequence: string }
-  | { id: string; run: string; for: "takeover"; reason: string }
-  | null {
-  if (!status) return null
-  if (status.approval)
-    return {
-      id: status.approval.id,
-      run: status.approval.run,
-      for: "approval",
-      consequence: status.approval.consequence,
+/** A step waiting for the user's approval, or a takeover the agent asked for: on which computer, for whom. id
+ * distinguishes consecutive waits. */
+export type Waiting =
+  | {
+      id: string
+      run: string
+      desktop: string
+      on: string | null
+      for: "approval"
+      consequence: string
     }
-  const { owner, reason, since } = status.control
-  if (
-    owner === "user" &&
-    status.active &&
-    reason &&
-    !reason.startsWith(TAKEN_OVER)
-  )
-    return {
-      id: `${status.active}-${since}`,
-      run: status.active,
-      for: "takeover",
-      reason,
+  | {
+      id: string
+      run: string
+      desktop: string
+      on: string | null
+      for: "takeover"
+      reason: string
     }
-  return null
+
+/** Every computer's wait for the user, in computer order: several tasks may wait at once, each on its own. */
+export function waitingsOf(status: Status | null): Waiting[] {
+  const waits: Waiting[] = []
+  for (const desktop of status?.desktops ?? []) {
+    const { id: at, approval, control, active } = desktop
+    const on = named(status!, at)
+    if (approval)
+      waits.push({
+        id: approval.id,
+        run: approval.run,
+        desktop: at,
+        on,
+        for: "approval",
+        consequence: approval.consequence,
+      })
+    const { owner, reason, since } = control
+    if (owner === "user" && active && reason && !reason.startsWith(TAKEN_OVER))
+      waits.push({
+        id: `${active}-${since}`,
+        run: active,
+        desktop: at,
+        on,
+        for: "takeover",
+        reason,
+      })
+  }
+  return waits
 }
+
+/** The first wait for the user, on any computer; null when none is pending. */
+export const waitingOf = (status: Status | null): Waiting | null =>
+  waitingsOf(status)[0] ?? null
+
+/** Computer `id`'s name, to say which one a question is about while several are connected; null while one is. */
+const named = (status: Status, id: string) =>
+  status.desktops.length > 1
+    ? (status.desktops.find((each) => each.id === id)?.name ?? null)
+    : null
 
 /** The run in progress with this id, or in this conversation; null when there is none. */
 export function runningOf(
-  status: Status | null,
+  status: Pick<Status, "running"> | null,
   which: { run: string } | { thread: string }
 ): Running | null {
   const matches = (each: Running) =>
@@ -505,9 +639,11 @@ export function runningOf(
   return status?.running.find(matches) ?? null
 }
 
-/** The session in progress that waits for the user, by any of its logs: a task asks, not the turn that gave it. */
-export function waitingSession(status: Status | null): Running | null {
-  const run = waitingOf(status)?.run
+/** The session in progress a log belongs to: a task asks, not the turn that gave it. */
+export function sessionOf(
+  status: Status | null,
+  run: string | undefined
+): Running | null {
   if (!run) return null
   return (
     status?.running.find((each) =>
@@ -516,15 +652,27 @@ export function waitingSession(status: Status | null): Running | null {
   )
 }
 
-/** Since when the user has had the desktop; null while the agent has it. */
-export const userSince = (status: Status | null) =>
-  status?.control.owner === "user" ? status.control.since : null
+/** The session in progress that waits for the user first. */
+export const waitingSession = (status: Status | null): Running | null =>
+  sessionOf(status, waitingOf(status)?.run)
 
-/** The step one of these logs (a session's) waits for the user to approve; null when they wait for none. */
-export const approvalFor = (status: Status | null, logs: readonly string[]) =>
-  status?.approval && logs.includes(status.approval.run)
-    ? status.approval
+/** Since when the user has had this computer; null while the agent has it, or for none. */
+export const userSince = (desktop: DesktopStatus | null) =>
+  desktop?.control.owner === "user" ? desktop.control.since : null
+
+/** The step one of these logs (a session's) waits for the user to approve, and on which computer; null when they wait
+ * for none. */
+export function approvalFor(
+  status: Status | null,
+  logs: readonly string[]
+): (Approval & { desktop: string }) | null {
+  const on = status?.desktops.find(
+    (each) => each.approval && logs.includes(each.approval.run)
+  )
+  return on
+    ? { ...on.approval!, desktop: on.id, on: named(status!, on.id) }
     : null
+}
 
 export const eventsUrl = (run: string) => `/api/runs/${run}/events`
 /** An upload as it was kept, before its message goes (runtime attachments.py). */

@@ -30,14 +30,19 @@ Refusal = tuple[str, ActionReason]
 
 
 class Resource(Protocol):
-    """What only one task at a time may hold. A hand-over asks in this order; the task holds it from `acquire` until
-    `release`."""
+    """What only one task at a time may hold. The task holds it from `acquire` until `release`."""
 
-    def in_use(self, task: str) -> Refusal: ...  # why not while this session's `task` holds it
-    async def unavailable(self) -> Refusal | None: ...  # why not now, whoever holds it
-    def acquire(self, run: str) -> Refusal | None: ...  # why not, if another conversation holds it; held already: None
+    id: str  # which it is, as its task's log records it
+
+    def in_use(self, task: str, since: float) -> Refusal: ...  # why not while this session's `task` has held it since
+    async def acquire(self, run: str) -> Refusal | None: ...  # take it and get it ready, or say why not, holding nothing
     def taken_by(self, run: str) -> None: ...  # the log that holds it from here on
+    def name(self) -> str: ...  # what it is, for the main agent as the task starts on it
     def release(self) -> None: ...  # not held: nothing to do
+
+
+# What a task of an agent holds, by what its hand-over names (None: nothing named), or why it may have none.
+Pick = Callable[[str | None], Awaitable["Resource | Refusal"]]
 
 
 @dataclass
@@ -57,6 +62,7 @@ class Job:
     plan_note: str = ""  # how the plan stands once it ended, said after its result
     answered: asyncio.Event = field(default_factory=asyncio.Event)  # the main agent told it something since it asked
     answer: str = ""  # the main agent's words in what it last told it, without what the runtime added
+    resource: Resource | None = None  # what only it may use while it runs, such as a desktop
 
 
 def runtime_message(text: str, event: str, content: list[dict] | None = None, **fields) -> HumanMessage:
@@ -110,8 +116,9 @@ class Background:
     def full(self) -> bool:
         return len(self.jobs) >= MAX_TASKS
 
-    def working(self, agent: str) -> Job | None:
-        return next((job for job in self.jobs.values() if job.agent == agent), None)
+    def holding(self, resource: Resource) -> Job | None:
+        """The task that holds `resource`, if one does."""
+        return next((job for job in self.jobs.values() if job.resource is resource), None)
 
     def on_steps(self) -> dict[str, list[str]]:
         """The ids of the running tasks, by the plan's step they were handed."""
@@ -135,11 +142,11 @@ class Background:
 
     def start(self, agent: str, brief: str, work: Callable[[str, Inbox], Awaitable[Result]],
               steps: Callable[[], Awaitable[list[str]]], *, turn: Trajectory, record: str, heard: int = 0,
-              title: str = "", plan_steps: Sequence[str] = ()) -> str:
+              title: str = "", plan_steps: Sequence[str] = (), resource: Resource | None = None) -> str:
         id, inbox = self.number(), Inbox()
         self.started += 1
         job = Job(id, record, agent, brief, time.time(), inbox, steps, asyncio.create_task(work(id, inbox)), title,
-                  heard, plan_steps=plan_steps)
+                  heard, plan_steps=plan_steps, resource=resource)
         self.jobs[id] = job
         turn.task(id, agent, brief, title, record)
         job.task.add_done_callback(lambda _: self._end(job))

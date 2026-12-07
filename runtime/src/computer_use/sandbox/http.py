@@ -22,10 +22,16 @@ class HttpCodeRunner:
             transport = transport or httpx.AsyncHTTPTransport(uds=url.removeprefix("unix://"))
         self._client = httpx.AsyncClient(base_url=base, transport=transport, timeout=REQUEST_SECONDS)
         self._status: tuple[float, Status] | None = None
+        self._probe: asyncio.Future[Status] | None = None  # the status read under way, shared by all who ask meanwhile
 
     async def status(self) -> Status:
         if self._status is not None and time.monotonic() - self._status[0] < STATUS_SECONDS:
             return self._status[1]
+        if self._probe is None or self._probe.done():
+            self._probe = asyncio.ensure_future(self._read_status())
+        return await asyncio.shield(self._probe)
+
+    async def _read_status(self) -> Status:
         try:
             await self._request("GET", "/status")
             status = Status(True, "Code runner: connected")

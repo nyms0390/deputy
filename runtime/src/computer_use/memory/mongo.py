@@ -6,7 +6,8 @@ from dataclasses import asdict
 from pymongo import ReturnDocument
 from pymongo.asynchronous.database import AsyncDatabase
 
-from computer_use.memory import EDITABLE, NAME, Memory, Source
+from computer_use.memory import MEMORY_ID, Memory, Source, updated_fields
+from computer_use.users import user_id
 
 NO_ID = {"_id": 0}
 # Unique keys first; storage.mongo.connect makes them.
@@ -17,9 +18,6 @@ class MongoMemoryStore:
     def __init__(self, database: AsyncDatabase):
         self.memories = database.memories
 
-    async def close(self) -> None:
-        await self.memories.database.client.close()
-
     async def list(self, user: str) -> list[Memory]:
         return [read(doc) async for doc in self.memories.find(_of(user), NO_ID).sort("created")]
 
@@ -28,14 +26,18 @@ class MongoMemoryStore:
         return read(found) if found else None
 
     async def save(self, memory: Memory) -> None:
-        if not NAME.fullmatch(memory.id):
+        if not MEMORY_ID.fullmatch(memory.id):
             raise ValueError(f"not a memory id: {memory.id!r}")
         await self.memories.replace_one(_of(memory.user, id=memory.id), asdict(memory), upsert=True)
 
-    async def update(self, user: str, id: str, **changes: str) -> Memory | None:
+    async def update(self, user: str, id: str, *, source: Source | None = None,
+                     project: str | None = None, **fields: str) -> Memory | None:
+        changes = updated_fields(fields, source, project)
+        if source is not None:
+            changes["source"] = asdict(source)
         found = await self.memories.find_one_and_update(
             _of(user, id=id),
-            {"$set": {**{name: changes[name] for name in EDITABLE if name in changes}, "updated": time.time()}},
+            {"$set": changes},
             NO_ID, return_document=ReturnDocument.AFTER,
         )
         return read(found) if found else None
@@ -58,6 +60,4 @@ def read(doc: dict) -> Memory:
 
 def _of(user: str, **fields) -> dict:
     """A query for a user's memories; ValueError for a malformed id."""
-    if not NAME.fullmatch(user):
-        raise ValueError(f"not a user id: {user!r}")
-    return {"user": user, **fields}
+    return {"user": user_id(user), **fields}

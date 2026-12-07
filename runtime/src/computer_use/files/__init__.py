@@ -1,7 +1,7 @@
 """Where runs' files (screenshots, thumbnails, what the user attached) are kept, apart from their records. Keys are
 users/<user>/runs/<run>/<name>, so a user's or a run's files share a prefix; a file the user uploaded waits under
 users/<user>/uploads/<day>/<upload>/ until a message takes it. LocalFileStore (files.local) keeps them under the data
-folder; adapters.build_file_store picks it."""
+folder. Runs and uploads share the instance created by adapters.build_stores."""
 
 from typing import Protocol
 

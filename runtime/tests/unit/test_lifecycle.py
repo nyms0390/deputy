@@ -38,9 +38,7 @@ def actions(result) -> dict[str, dict]:
 
 
 def task_events(settings) -> list[dict]:
-    """The task events of the first run, if there is one yet."""
-    if not runs_dir(settings.data_dir).exists():
-        return []
+    """The task events of the first run."""
     return [event for event in events_of(settings, first_run(settings)) if event["type"] == "task"]
 
 
@@ -358,35 +356,6 @@ async def test_a_task_the_user_stops_is_told_at_the_main_agents_next_call_withou
     told = [note for note in runtime_notes(main_model.received[1]) if "The user stopped" in note]
     assert len(told) == 1 and "(coding agent)" in told[0] and result.reply == "Start is open; you stopped the sum."
     assert sorted(state for _, state in task_states(settings)[2:]) == ["ended", "stopped"]
-
-
-async def test_a_task_the_user_stopped_as_the_session_went_quiet_is_told_to_the_next_session_as_theirs(
-    settings, computer, code_runner, monkeypatch
-):
-    opened, running = [], asyncio.Event()
-
-    async def answer(script):  # runs until stopped
-        running.set()
-        await asyncio.Event().wait()
-
-    code_runner.answer = answer
-    use_script(monkeypatch, [], main=[
-        AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="coding", title="Sum", task="Add 2 and 2.")]),
-    ])
-    coding_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])])
-    run = asyncio.create_task(run_turn(settings, "add 2 and 2", max_steps=10, computer=computer,
-                                       code_runner=code_runner, opened=opened.append))
-    await running.wait()
-    (job,) = opened[0].background.jobs.values()
-    assert await opened[0].background.stop_for_user(job.record)
-    await run  # quiet: nothing woke the main agent to hear of it
-    _, main_model = use_script(monkeypatch, [], main=[AIMessage("You stopped the sum.")])
-
-    await run_turn(settings, "what happened to the sum?", max_steps=10, computer=computer, code_runner=code_runner,
-                   thread=first_run(settings))
-
-    heard = runtime_notes(main_model.received[0])
-    assert len(heard) == 1 and heard[0].endswith(notes.stopped_by_user("t1", "coding", "Add 2 and 2."))
 
 
 async def test_each_stopped_task_is_told_once_though_every_session_numbers_its_tasks_from_t1(

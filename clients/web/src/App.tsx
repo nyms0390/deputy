@@ -21,7 +21,10 @@ import {
   type SentMessage,
 } from "@/components/conversation/message-send"
 import { LiveView } from "@/components/desktop/live-view"
-import { SidePanel } from "@/components/side-panel/side-panel"
+import {
+  SidePanel,
+  type ComputerTabInfo,
+} from "@/components/side-panel/side-panel"
 import {
   RunView,
   type AskedQuestion,
@@ -48,6 +51,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useConversations, useStatus, useThreadRuns } from "@/hooks/use-api"
+import { useSavedComputers } from "@/hooks/use-saved-computers"
 import { useOpenProject, useOpenRun } from "@/hooks/use-route"
 import { Notice, notify, showError } from "@/components/notice"
 import { useAttachments } from "@/hooks/use-attachments"
@@ -58,12 +62,22 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { usePresence } from "@/hooks/use-presence"
 import { useStoredWidth } from "@/hooks/use-stored-width"
 import { ResizeHandle } from "@/components/resize-handle"
-import { runningOf, waitingOf, waitingSession } from "@/lib/api"
+import { runningOf, shownDesktop, waitingOf, waitingSession } from "@/lib/api"
 import { conversationOf, nameOf } from "@/lib/conversations"
+import { ComputerNames, mentioned, plainMentions } from "@/lib/mentions"
 import { connectionOf, greeting } from "@/lib/format"
 import { useT } from "@/lib/i18n"
+import { openProjectMemory } from "@/lib/memory"
 import { reducedMotion } from "@/lib/motion"
-import { HandIcon, PlanIcon, SidebarIcon, TrashIcon } from "@/components/icons"
+import {
+  FolderIcon,
+  HandIcon,
+  MemoryIcon,
+  PlanIcon,
+  PlugIcon,
+  SidebarIcon,
+  TrashIcon,
+} from "@/components/icons"
 import {
   COMPUTER,
   markedTile,
@@ -85,8 +99,9 @@ const DIVIDER =
 // has Enter.
 const HAS_KEYBOARD = window.matchMedia("(pointer: fine)").matches
 
-// The banner that another conversation waits for the user: one wait at a time, as one run at a time has the desktop.
+// The banner that another conversation waits for the user: one id, so a later wait takes the earlier one's place.
 const WAITING_NOTICE = "waiting"
+const OFFLINE_NOTICE = "offline"
 /** Capture the greeting time on mount so it stays stable while the page is open. */
 function Greeting() {
   useT()
@@ -157,6 +172,23 @@ export default function App() {
   usePanelDraft(draftKey)
   // The panel beside the conversation (a sheet over it on a phone): closed at first; a takeover opens its computer.
   const panel = usePanel()
+  // The computer the panel shows: its live view, and what takes it over when no other is named.
+  const shown = status && shownDesktop(status, panel.desktop, thread)
+  // The computers an @ in the composer may name; one whose connection failed is greyed there.
+  const { saved: savedOrNone, reload: reloadSaved } = useSavedComputers()
+  const saved = useMemo(() => savedOrNone ?? [], [savedOrNone])
+  const mentionable = useMemo(
+    () =>
+      saved.map(({ id, name }) => {
+        const live = status?.desktops.find((each) => each.id === id)
+        return {
+          id,
+          name,
+          off: !!live && !live.computer.connected && live.computer.final,
+        }
+      }),
+    [saved, status]
+  )
   const isMobile = useIsMobile()
   // The live view can be dragged wider or narrower; this browser remembers its width (the sidebar's, AppSidebar).
   const [liveWidth, setLiveWidth] = useStoredWidth("live-view-width", 520)
@@ -177,7 +209,7 @@ export default function App() {
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  // A width stored before the minimum rose is shown at the minimum.
+  // A stored width under the minimum is shown at the minimum.
   const liveShown = Math.max(LIVE_MIN, Math.min(liveWidth, liveMax))
   // Expanded, the live view fills the page's middle, over the conversation; cramped, the panel covers it so, and
   // closes as the sheet on a phone does.
@@ -235,10 +267,11 @@ export default function App() {
     thread,
     project,
     status,
+    shown: shown?.id ?? null,
     liveOpen: computerShown,
     open,
-    showLive: (focus = false) => {
-      showComputer()
+    showLive: (focus = false, desktop?: string) => {
+      showComputer(undefined, desktop)
       if (focus) setFocusScreen(true)
     },
     refreshStatus,
@@ -319,14 +352,48 @@ export default function App() {
   const edits = useRef<ConversationEdits>(null)
   const projectName = (id: string) =>
     projects?.find((each) => each.id === id)?.name
-  const userHasControl = status?.control.owner === "user"
-  const connection = connectionOf(status, offline)
-
-  // The computer's tab lights up in the takeover color while the user has the desktop, which they are to hand back.
-  // The agent having it is the usual state, so it is the plain icon; and nobody has a desktop that can't be reached.
-  const yours = !!connection?.connected && userHasControl
-  // Other conversations go on while one uses the desktop; only a service that can't be reached stops a message.
+  // A computer's tab lights up in the takeover color while the user has it, which they are to hand back. The agent
+  // having it is the usual state, so it is the plain icon; and nobody has a computer that can't be reached. With none
+  // connected, one tab stands for the computer.
+  const computers: ComputerTabInfo[] =
+    status && status.desktops.length && !offline
+      ? status.desktops.map((each) => {
+          const reached = connectionOf(each)
+          return {
+            id: each.id,
+            name: each.name,
+            connection: reached,
+            yours: reached.connected && each.control.owner === "user",
+          }
+        })
+      : [
+          {
+            id: null,
+            name: say.tabs.computer,
+            // A red dot while the service can't be reached; none while no computer is connected, or before it answers.
+            connection: offline
+              ? { connected: false, label: say.connection.offline }
+              : null,
+            yours: false,
+          },
+        ]
+  // Other conversations go on while one uses a computer; only a service that can't be reached stops a message.
   const blocked = offline ? say.home.blockedOffline : null
+  // Said once it happens, not only when a message is turned away, and kept up until the runtime answers again. Nothing
+  // to take down before it was ever shown: a dismissal lands on the next frame, as the waiting notice's does.
+  const wentOffline = useRef(false)
+  useEffect(() => {
+    if (offline) {
+      wentOffline.current = true
+      notify(
+        {
+          icon: <PlugIcon reaching aria-hidden className="size-5 shrink-0" />,
+          text: say.connection.offlineNotice,
+        },
+        { id: OFFLINE_NOTICE, duration: Infinity }
+      )
+    } else if (wentOffline.current) toast.dismiss(OFFLINE_NOTICE)
+  }, [offline, say])
   // Use the conversation title; a dot marks any run waiting for user input.
   const title = conversation && nameOf(conversation)
   const waiting = waitingOf(status)
@@ -361,6 +428,7 @@ export default function App() {
       ? say.home.waitingApproval
       : say.run.agentAsks
   const waitingTakeover = waiting?.for === "takeover"
+  const waitingDesktop = waiting?.desktop
   // A notice names the conversation it is about, its icon saying what happened there; the words say it only while the
   // list doesn't have that conversation yet, and to a screen reader.
   const nameIn = useCallback(
@@ -405,7 +473,8 @@ export default function App() {
           // Asked in this conversation under an attachment's tab, it is asked over the computer's.
           const here = waitingThread === thread
           open(waitingThread)
-          if (waitingTakeover || here) showComputer(waitingThread)
+          if (waitingTakeover || here)
+            showComputer(waitingThread, waitingDesktop)
           if (waitingTakeover) setFocusScreen(true)
         },
       },
@@ -416,6 +485,7 @@ export default function App() {
     waitingThread,
     waitingFor,
     waitingTakeover,
+    waitingDesktop,
     conversationHidden,
     thread,
     say,
@@ -526,7 +596,7 @@ export default function App() {
     !approval && !many && recommended === null ? (asked?.suggestion ?? "") : ""
 
   const takeover = asking && {
-    text: say.composer.takeover.ask(asking.reason),
+    text: say.composer.takeover.ask(asking.reason, asking.on),
     onTakeOver: takeOver,
     onSkip: skip,
   }
@@ -534,7 +604,9 @@ export default function App() {
   const composer = (
     <Composer
       draftKey={draftKey}
-      onSubmit={async (goal, queue, clear, attachments) => {
+      onSubmit={async (written, queue, clear, attachments) => {
+        // A computer picked from the @ list goes as a plain @ and its name.
+        const goal = plainMentions(written)
         // A picture marked up and not put back (完成) would go as it was: its tab is shown, to finish or drop the marks.
         const marked = markedTile(attachments.map((each) => each.key))
         if (marked) {
@@ -571,9 +643,12 @@ export default function App() {
               })
             clear()
           },
-          attachments
+          attachments,
+          mentioned(written, saved)
         )
       }}
+      computers={mentionable}
+      onComputers={reloadSaved}
       // Unread messages continue in the next run.
       onStop={stop}
       running={running}
@@ -635,6 +710,7 @@ export default function App() {
   const liveView = (
     <LiveView
       status={status}
+      desktop={shown}
       offline={offline}
       onTakeover={() => setControl("user")}
       onReturn={() => setControl("agent")}
@@ -651,8 +727,8 @@ export default function App() {
       computer={liveView}
       runs={panelRuns}
       draft={draftKey}
-      connection={connection}
-      yours={yours}
+      computers={computers}
+      shownComputer={shown?.id ?? null}
       place={{
         phone: isMobile,
         corner,
@@ -737,260 +813,282 @@ export default function App() {
   if (!panelMounted && expanded) setExpanded(false)
 
   return (
-    <SidebarProvider>
-      <AppSidebar
-        conversations={conversations}
-        conversationsFailed={conversationsFailed}
-        lists={lists}
-        status={status}
-        offline={offline}
-        openConversation={thread}
-        selectedProject={project}
-        isNew={isNew}
-        onDelete={deleteConversations}
-        onRename={rename}
-        onMove={move}
-        projects={projects}
-        onCreateProject={createProject}
-        onRenameProject={renameProject}
-        onDeleteProject={deleteProject}
-        composer={input}
-        edits={edits}
-      />
-      <SidebarInset className="h-svh min-w-0 overflow-hidden">
-        <div ref={area} className="relative flex min-h-0 flex-1">
-          {/* On a phone, the sidebar is a sheet with no rail to open it from, so its toggle is here, where the header
+    <ComputerNames.Provider value={saved}>
+      <SidebarProvider>
+        <AppSidebar
+          conversations={conversations}
+          // Not asked while the runtime can't be reached: with none loaded yet, that is a list that could not load.
+          conversationsFailed={conversationsFailed || offline}
+          lists={lists}
+          status={status}
+          offline={offline}
+          openConversation={thread}
+          selectedProject={project}
+          isNew={isNew}
+          onDelete={deleteConversations}
+          onRename={rename}
+          onMove={move}
+          projects={projects}
+          onCreateProject={createProject}
+          onRenameProject={renameProject}
+          onDeleteProject={deleteProject}
+          composer={input}
+          edits={edits}
+        />
+        <SidebarInset className="h-svh min-w-0 overflow-hidden">
+          <div ref={area} className="relative flex min-h-0 flex-1">
+            {/* On a phone, the sidebar is a sheet with no rail to open it from, so its toggle is here, where the header
             would hold it. Elsewhere it is at the top of the sidebar. */}
-          {isMobile && (
-            <SidebarTrigger className="touch-target absolute top-1.5 left-2.5 z-20" />
-          )}
-          {/* Beside the panel, which covers it when expanded or cramped: it keeps its width then, so nothing reflows. It
+            {isMobile && (
+              <SidebarTrigger className="touch-target absolute top-1.5 left-2.5 z-20" />
+            )}
+            {/* Beside the panel, which covers it when expanded or cramped: it keeps its width then, so nothing reflows. It
             draws the divider while covered, so the panel sweeps over the line when it expands rather than carrying it
             along. The divider stops 8 short of the card's top and bottom, apart from its edge. */}
-          <div
-            data-slot="live-gap"
-            className={cn(
-              "relative flex min-w-0 flex-1 flex-col transition-[margin-right] duration-300 ease-(--ease-panel) motion-reduce:transition-none",
-              panelMounted && covering && [DIVIDER, "after:right-0"]
-            )}
-            style={{ marginRight: showPanel ? liveShown : 0 }}
-            inert={showPanel && covering}
-          >
-            {/* Room at its end for the live view's toggle while that lies over this column. */}
-            <header
+            <div
+              data-slot="live-gap"
               className={cn(
-                // After the sidebar's toggle on a phone.
-                "flex h-12 shrink-0 items-center gap-2 pl-11.5 transition-[padding] duration-300 ease-(--ease-panel) motion-reduce:transition-none md:h-13 md:pl-2",
-                showPanel ? "pr-2.5 md:pr-2" : "pr-13.5 md:pr-13"
+                "relative flex min-w-0 flex-1 flex-col transition-[margin-right] duration-300 ease-(--ease-panel) motion-reduce:transition-none",
+                panelMounted && covering && [DIVIDER, "after:right-0"]
               )}
+              style={{ marginRight: showPanel ? liveShown : 0 }}
+              inert={showPanel && covering}
             >
-              {/* The open conversation's name, its words on the column of the header buttons' icons. */}
-              {conversation && (
-                <TitleMenu
-                  key={conversation.id}
-                  conversation={conversation}
-                  running={running}
-                  edits={edits}
-                  onRename={rename}
-                />
-              )}
-              {/* Over the panel, so it fades out there as the panel covers it rather than being cut by its edge, and
-                back in near the end as the panel shrinks away. */}
-              <div
+              {/* Room at its end for the live view's toggle while that lies over this column. */}
+              <header
                 className={cn(
-                  "relative z-20 ml-auto flex items-center gap-2 transition-[opacity,filter,scale] ease-(--ease-out)",
-                  showPanel && covering
-                    ? "pointer-events-none scale-95 opacity-0 blur-[2px] duration-150 motion-reduce:scale-100 motion-reduce:blur-none"
-                    : "delay-150 duration-200"
+                  // After the sidebar's toggle on a phone.
+                  "flex h-12 shrink-0 items-center gap-2 pl-11.5 transition-[padding] duration-300 ease-(--ease-panel) motion-reduce:transition-none md:h-13 md:pl-2",
+                  showPanel ? "pr-2.5 md:pr-2" : "pr-13.5 md:pr-13"
                 )}
               >
-                {/* The plan, once the main agent has written one: shown beside the conversation until hidden here, or
+                {/* The open conversation's name, its words on the column of the header buttons' icons. */}
+                {conversation && (
+                  <TitleMenu
+                    key={conversation.id}
+                    conversation={conversation}
+                    project={
+                      conversation.project
+                        ? projectName(conversation.project)
+                        : undefined
+                    }
+                    running={running}
+                    edits={edits}
+                    onRename={rename}
+                  />
+                )}
+                {/* Over the panel, so it fades out there as the panel covers it rather than being cut by its edge, and
+                back in near the end as the panel shrinks away. */}
+                <div
+                  className={cn(
+                    "relative z-20 ml-auto flex items-center gap-2 transition-[opacity,filter,scale] ease-(--ease-out)",
+                    showPanel && covering
+                      ? "pointer-events-none scale-95 opacity-0 blur-[2px] duration-150 motion-reduce:scale-100 motion-reduce:blur-none"
+                      : "delay-150 duration-200"
+                  )}
+                >
+                  {/* The plan, once the main agent has written one: shown beside the conversation until hidden here, or
                   opened over it from here where there is no room. */}
-                {thread && plan.has && (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          data-plan-toggle=""
-                          variant={planShown ? "secondary" : "ghost"}
-                          size="icon"
-                          aria-label={say.run.plan}
-                          aria-pressed={planShown}
-                          // It grows in for a plan just written here; switching to a conversation, it is simply there.
-                          className={cn(
-                            "touch-target transition-[opacity,scale,background-color] duration-200 ease-(--ease-out)",
-                            plan.written > 0 &&
-                              "starting:scale-90 starting:opacity-0"
-                          )}
-                          onClick={() =>
-                            plan.docked
-                              ? setPlanHidden(!planHidden)
-                              : setPlanOpen(!planOpen)
-                          }
-                        />
-                      }
-                    >
-                      <PlanIcon className="size-5" />
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {planShown ? say.home.hidePlan : say.home.showPlan}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
-            </header>
-
-            {thread ? (
-              <RunView
-                key={thread}
-                thread={thread}
-                runs={turns}
-                logs={threadLogs}
-                goals={goals}
-                going={going}
-                started={fresh}
-                sentMessage={sentMessage}
-                listed={listed}
-                status={status}
-                asking={asking ? current : null}
-                steering={steered}
-                offline={offline}
-                composer={composer}
-                onEnded={onRunEnded}
-                onOpenLive={() => showComputer()}
-                onReply={reply}
-                onAsked={setAsked}
-                planShown={planShown}
-                onPlan={setPlan}
-                onClosePlan={closePlan}
-              />
-            ) : (
-              <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-[10vh]">
-                {/* A project's home is headed by its name, with no suggestions: what is begun here
-                    is the project's own. */}
-                {project ? (
-                  <h2 className="mb-7 text-center text-2xl tracking-tight">
-                    {projectName(project)}
-                  </h2>
-                ) : (
-                  <Greeting />
-                )}
-                <div className="w-full max-w-3xl">{composer}</div>
-                <div className="mt-5 flex max-w-3xl flex-wrap justify-center gap-2">
-                  {!project &&
-                    say.home.suggestions.map((suggestion) => (
-                      <Button
-                        key={suggestion.label}
-                        variant="outline"
-                        className="rounded-full text-muted-foreground"
-                        onClick={() => {
-                          setDraft(draftKey, suggestion.goal)
-                          input.current?.focus()
-                        }}
+                  {thread && plan.has && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            data-plan-toggle=""
+                            variant={planShown ? "secondary" : "ghost"}
+                            size="icon"
+                            aria-label={say.run.plan}
+                            aria-pressed={planShown}
+                            // It grows in for a plan just written here; switching to a conversation, it is simply there.
+                            className={cn(
+                              "touch-target transition-[opacity,scale,background-color] duration-200 ease-(--ease-out)",
+                              plan.written > 0 &&
+                                "starting:scale-90 starting:opacity-0"
+                            )}
+                            onClick={() =>
+                              plan.docked
+                                ? setPlanHidden(!planHidden)
+                                : setPlanOpen(!planOpen)
+                            }
+                          />
+                        }
                       >
-                        {suggestion.label}
-                      </Button>
-                    ))}
+                        <PlanIcon className="size-5" />
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {planShown ? say.home.hidePlan : say.home.showPlan}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
+              </header>
 
-          {/* Mounted only while open (and sliding out): a closed live view stops the stream, so nothing is captured for
+              {thread ? (
+                <RunView
+                  key={thread}
+                  thread={thread}
+                  runs={turns}
+                  logs={threadLogs}
+                  goals={goals}
+                  going={going}
+                  started={fresh}
+                  sentMessage={sentMessage}
+                  listed={listed}
+                  status={status}
+                  asking={asking ? current : null}
+                  steering={steered}
+                  offline={offline}
+                  composer={composer}
+                  onEnded={onRunEnded}
+                  onOpenLive={() => showComputer()}
+                  onReply={reply}
+                  onAsked={setAsked}
+                  planShown={planShown}
+                  onPlan={setPlan}
+                  onClosePlan={closePlan}
+                />
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-[10vh]">
+                  {/* A project's home is headed by its name and the way to its memory, with no suggestions: what is
+                    begun here is the project's own. */}
+                  {project ? (
+                    <>
+                      <h2 className="mb-3 flex items-center justify-center gap-2.5 text-center text-2xl tracking-tight">
+                        <FolderIcon className="size-7 shrink-0" />
+                        {projectName(project)}
+                      </h2>
+                      <Button
+                        variant="outline"
+                        className="mb-6 rounded-full text-muted-foreground"
+                        onClick={() => openProjectMemory(project)}
+                      >
+                        <MemoryIcon data-icon="inline-start" />
+                        {say.sidebar.projectMemory}
+                      </Button>
+                    </>
+                  ) : (
+                    <Greeting />
+                  )}
+                  <div className="w-full max-w-3xl">{composer}</div>
+                  <div className="mt-5 flex max-w-3xl flex-wrap justify-center gap-2">
+                    {!project &&
+                      say.home.suggestions.map((suggestion) => (
+                        <Button
+                          key={suggestion.label}
+                          variant="outline"
+                          className="rounded-full text-muted-foreground"
+                          onClick={() => {
+                            setDraft(draftKey, suggestion.goal)
+                            input.current?.focus()
+                          }}
+                        >
+                          {suggestion.label}
+                        </Button>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Mounted only while open (and sliding out): a closed live view stops the stream, so nothing is captured for
             no one. It slides by --slide (index.css), which its tabs and corner button also follow; with motion reduced it
             fades instead. Closing, what is on it goes at once and the empty panel slides away. Beside the column it draws
             the divider itself, so the line slides in with it: the column's edge follows on the main thread and can fall
             behind, under it. */}
-          {panelMounted && (
-            <div
-              data-slot="live-panel"
-              inert={panelClosing}
-              className={cn(
-                "@container absolute inset-y-0 right-0 z-10 translate-x-[calc(var(--slide)*100%)] bg-background transition-[width,--slide,opacity] duration-300 ease-(--ease-panel) motion-safe:animate-[reveal-panel-corner_150ms_step-end] motion-reduce:transition-opacity motion-safe:starting:[--slide:1] motion-reduce:starting:opacity-0",
-                !covering && [
-                  DIVIDER,
-                  "after:left-0",
-                  // Its part in the top row goes while less of the panel shows than the corner buttons' room
-                  // (side-panel.tsx's 92px), so it never passes behind them: from 8 down to the row's end at 52.
-                  "after:top-[calc(8px_+_clamp(0px,(92px_-_(1_-_var(--slide))_*_100cqw)_*_1000,44px))]",
-                ],
-                panelClosing &&
-                  "*:opacity-0 motion-safe:[--slide:1] motion-reduce:opacity-0"
-              )}
-              style={{ width: covering ? "100%" : liveShown }}
-            >
-              {!covering && (
-                <ResizeHandle
-                  from="right"
-                  width={liveShown}
-                  min={LIVE_MIN}
-                  max={liveMax}
-                  onWidth={setLiveWidth}
-                  label={say.tabs.resize}
-                  className="-left-1.5"
-                />
-              )}
-              {sidePanel}
-            </div>
-          )}
-          {/* The panel's toggle, at the window's corner whether it is open or not, over the panel: pressed twice in one
+            {panelMounted && (
+              <div
+                data-slot="live-panel"
+                inert={panelClosing}
+                className={cn(
+                  "@container absolute inset-y-0 right-0 z-10 translate-x-[calc(var(--slide)*100%)] bg-background transition-[width,--slide,opacity] duration-300 ease-(--ease-panel) motion-safe:animate-[reveal-panel-corner_150ms_step-end] motion-reduce:transition-opacity motion-safe:starting:[--slide:1] motion-reduce:starting:opacity-0",
+                  !covering && [
+                    DIVIDER,
+                    "after:left-0",
+                    // Its part in the top row goes while less of the panel shows than the corner buttons' room
+                    // (side-panel.tsx's 92px), so it never passes behind them: from 8 down to the row's end at 52.
+                    "after:top-[calc(8px_+_clamp(0px,(92px_-_(1_-_var(--slide))_*_100cqw)_*_1000,44px))]",
+                  ],
+                  panelClosing &&
+                    "*:opacity-0 motion-safe:[--slide:1] motion-reduce:opacity-0"
+                )}
+                style={{ width: covering ? "100%" : liveShown }}
+              >
+                {!covering && (
+                  <ResizeHandle
+                    from="right"
+                    width={liveShown}
+                    min={LIVE_MIN}
+                    max={liveMax}
+                    onWidth={setLiveWidth}
+                    label={say.tabs.resize}
+                    className="-left-1.5"
+                  />
+                )}
+                {sidePanel}
+              </div>
+            )}
+            {/* The panel's toggle, at the window's corner whether it is open or not, over the panel: pressed twice in one
             place it opens and closes it. The left sidebar's toggle, mirrored. The panel's own corner button sits
             beside it. */}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="touch-target absolute top-1.5 right-2.5 z-20 md:top-2 md:right-2"
-                  aria-label={say.tabs.title}
-                  aria-pressed={panel.open}
-                  onClick={() => setPanelOpen(!panel.open)}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="touch-target absolute top-1.5 right-2.5 z-20 md:top-2 md:right-2"
+                    aria-label={say.tabs.title}
+                    aria-pressed={panel.open}
+                    onClick={() => setPanelOpen(!panel.open)}
+                  />
+                }
+              >
+                <SidebarIcon
+                  open={panel.open}
+                  className="size-5 -scale-x-100"
                 />
-              }
-            >
-              <SidebarIcon open={panel.open} className="size-5 -scale-x-100" />
-            </TooltipTrigger>
-            <TooltipContent>
-              {panel.open ? say.tabs.hide : say.tabs.show}
-            </TooltipContent>
-          </Tooltip>
-        </div>
-      </SidebarInset>
+              </TooltipTrigger>
+              <TooltipContent>
+                {panel.open ? say.tabs.hide : say.tabs.show}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        </SidebarInset>
 
-      {isMobile && (
-        <Sheet
-          open={panel.open}
-          onOpenChange={(open, details) => {
-            // Esc on a picture being marked up is the markup's own, as beside the conversation: the sheet stays and
-            // lets the key on to it.
-            const marking = panel.files.find((each) => each.key === panelTab)
-            if (details.reason === "escape-key" && marking?.markup) {
-              details.cancel()
-              details.allowPropagation()
-              return
-            }
-            setPanelOpen(open)
-          }}
-        >
-          <SheetContent
-            side="right"
-            className="p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none"
+        {isMobile && (
+          <Sheet
+            open={panel.open}
+            onOpenChange={(open, details) => {
+              // Esc on a picture being marked up is the markup's own, as beside the conversation: the sheet stays and
+              // lets the key on to it.
+              const marking = panel.files.find((each) => each.key === panelTab)
+              if (details.reason === "escape-key" && marking?.markup) {
+                details.cancel()
+                details.allowPropagation()
+                return
+              }
+              setPanelOpen(open)
+            }}
           >
-            <SheetHeader className="sr-only">
-              <SheetTitle>{say.tabs.title}</SheetTitle>
-              <SheetDescription>{say.tabs.description}</SheetDescription>
-            </SheetHeader>
-            {sidePanel}
-          </SheetContent>
-        </Sheet>
-      )}
-      {/* Mounted once, centered in the viewport independently of the sidebar and live view. */}
-      <Toaster
-        position="bottom-center"
-        offset={{ top: 24 }}
-        mobileOffset={{ top: 64 }}
-      />
-    </SidebarProvider>
+            <SheetContent
+              side="right"
+              className="p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none"
+            >
+              <SheetHeader className="sr-only">
+                <SheetTitle>{say.tabs.title}</SheetTitle>
+                <SheetDescription>{say.tabs.description}</SheetDescription>
+              </SheetHeader>
+              {sidePanel}
+            </SheetContent>
+          </Sheet>
+        )}
+        {/* Mounted once, centered in the viewport independently of the sidebar and live view. */}
+        <Toaster
+          position="bottom-center"
+          offset={{ top: 24 }}
+          mobileOffset={{ top: 64 }}
+        />
+      </SidebarProvider>
+    </ComputerNames.Provider>
   )
 }

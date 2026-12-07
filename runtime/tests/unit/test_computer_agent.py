@@ -2,6 +2,7 @@
 -> computer -> screenshot -> computer-use agent -> ... -> the main agent's reply."""
 
 import asyncio
+import contextlib
 import json
 
 import pytest
@@ -9,16 +10,17 @@ from langchain_core.messages import AIMessage
 
 import computer_use.agent.main_agent as main_agent
 from computer_use.prompts import notes
-from computer_use.prompts.computer import DESKTOP_BUSY, SYSTEM_PROMPT
+from computer_use.prompts.computer import desktop_busy, system_prompt
 import computer_use.desktop.executor
 from computer_use.agent.inbox import Inbox
 from computer_use.middleware.subagent import SubagentMiddleware
 from computer_use.agent.history import tasks
+from conftest import TEST_DESKTOP
+from conftest import control_file, run_lock
 from conftest import SMALL
 from conftest import desktop_ended, run_turn, runs_dir
-from conftest import events_of, first_run, run_file, task_folder
+from conftest import events_of, first_run, read_events, run_file, session_folders, task_folder
 from computer_use.computers import ComputerError
-from computer_use.desktop.control import ControlFile, DesktopBusy, RunLock
 from conftest import (
     ScriptedModel,
     computer_use_result,
@@ -297,7 +299,7 @@ async def test_loop_waits_while_the_user_has_control(settings, computer, monkeyp
         AIMessage(content="", tool_calls=[tool_call("c1", "key", text="ctrl+s")]),
         AIMessage(content="Saved after the user signed in."),
     ])
-    control = ControlFile(settings.control_path)
+    control = control_file(settings)
 
     async def user_returns_control():
         # Once the agent waits for it: returned sooner, the agent's next step is refused as decided from an older screen.
@@ -333,7 +335,7 @@ async def test_what_the_main_agent_tells_a_task_while_the_user_has_the_desktop_c
         AIMessage("Got it."),
         AIMessage("Signed in."),
     ])
-    control, inbox = ControlFile(settings.control_path), Inbox()
+    control, inbox = control_file(settings), Inbox()
 
     async def user_writes_then_returns_control():
         while control.read().owner != "user":
@@ -360,7 +362,7 @@ async def test_a_run_never_takes_the_desktop_from_the_user(settings, computer, m
         AIMessage(content="", tool_calls=[tool_call("c1", "key", text="ctrl+s")]),
         AIMessage(content="Saved."),
     ])
-    control = ControlFile(settings.control_path)
+    control = control_file(settings)
     control.write("user", "editing a slide")
 
     async def user_returns_control():
@@ -387,24 +389,25 @@ async def test_a_run_lets_go_of_what_the_agent_still_held_when_it_ends(settings,
     assert computer.calls == [("mouse_button", True)] and computer.releases == 1
 
 
-async def test_a_message_for_the_desktop_does_not_start_while_another_run_has_it(settings, computer, control, monkeypatch):
-    use_script(monkeypatch, [AIMessage(content="never asked")])
+async def test_a_message_for_the_desktop_while_another_run_has_it_is_refused_with_the_fact(
+    settings, computer, control, monkeypatch,
+):
+    use_script(monkeypatch, [AIMessage(content="never asked")], main=[
+        delegate(), AIMessage("Another conversation is using the desktop."),
+    ])
     control.write("user", "taken over by user")
 
-    with RunLock(settings.run_lock_path) as other:
+    with run_lock(settings) as other:
         other.name("20261007-120000")
-        with pytest.raises(DesktopBusy) as busy:
-            await run_turn(
-                settings, "open start", max_steps=10, computer=computer, force_computer=True, take_control=True
-            )
+        result = await run_turn(settings, "open start", max_steps=10, computer=computer, computers=[TEST_DESKTOP])
 
-    assert busy.value.run == "20261007-120000"
-    assert not runs_dir(settings.data_dir).exists() and computer.calls == []
-    assert control.read().owner == "user"  # not handed to the agent: the other run would have carried on
+    handed = computer_use_result(result)
+    assert (handed["reason"], computer.calls) == ("desktopBusy", [])
+    assert control.read().owner == "user"  # nothing hands it to the agent
 
 
 async def test_other_messages_go_on_while_another_run_has_the_desktop(settings, computer, monkeypatch):
-    with RunLock(settings.run_lock_path) as other:
+    with run_lock(settings) as other:
         other.name("20261007-120000")
         use_script(monkeypatch, [], main=[AIMessage("Paris.")])
         answered = await run_turn(settings, "capital of France?", max_steps=10, computer=computer)
@@ -412,13 +415,13 @@ async def test_other_messages_go_on_while_another_run_has_the_desktop(settings, 
             delegate(), AIMessage("Another conversation is using the desktop; try again when it is done."),
         ])
         refused = await run_turn(settings, "open start", max_steps=10, computer=computer)
-        assert RunLock(settings.run_lock_path).holder()["run"] == "20261007-120000"
+        assert run_lock(settings).holder()["run"] == "20261007-120000"
 
     assert (answered.reply, desktop_ended(answered)) == ("Paris.", None)
     assert desktop_ended(refused) is None and computer_model.received == []
     assert computer.calls == [] and computer.releases == 0
     handed = computer_use_result(refused)
-    assert handed["status"] == "error" and handed["result"] == "Not executed: " + DESKTOP_BUSY
+    assert handed["status"] == "error" and handed["result"] == "Not executed: " + desktop_busy(0)
     assert handed["reason"] == "desktopBusy"
     assert tasks(events_of(settings, refused.run)) == []
     ends = logged(refused, "end")
@@ -429,10 +432,10 @@ async def test_a_run_takes_the_desktop_when_it_first_uses_it_and_lets_go_at_the_
     holders = []
 
     async def release_all():  # what the run left down is let go of while the run still has the desktop
-        holders.append(RunLock(settings.run_lock_path).holder())
+        holders.append(run_lock(settings).holder())
 
     computer.release_all = release_all
-    lock = RunLock(settings.run_lock_path)
+    lock = run_lock(settings)
     use_script(monkeypatch, [AIMessage(content="Opened Start.")])
 
     result = await run_turn(settings, "open start", max_steps=10, computer=computer)
@@ -456,18 +459,6 @@ async def test_a_run_takes_the_desktop_when_it_first_uses_it_and_lets_go_at_the_
     assert lock.holder() is None
 
 
-async def test_a_message_for_the_desktop_gets_it_from_the_user_once_the_run_has_it(settings, computer, control, monkeypatch):
-    use_script(monkeypatch, [AIMessage(content="Opened Start.")])
-    control.write("user", "taken over by user")
-
-    result = await run_turn(
-        settings, "open start", max_steps=10, computer=computer, force_computer=True, take_control=True
-    )
-
-    assert (desktop_ended(result), control.read().owner) == ("replied", "agent")
-    assert not [note for note in logged(result, "note") if "The user has control" in note["text"]]
-
-
 async def test_a_stopped_run_still_ends_its_log_and_frees_the_desktop(settings, computer, monkeypatch):
     pressing = asyncio.Event()
 
@@ -489,7 +480,7 @@ async def test_a_stopped_run_still_ends_its_log_and_frees_the_desktop(settings, 
         ("replied", "", None), ("stopped", "", None),
     ]
     assert "error" not in ends[1] and "usage" in ends[1]
-    assert RunLock(settings.run_lock_path).holder() is None
+    assert run_lock(settings).holder() is None
 
 
 async def test_a_desktop_that_cannot_be_used_is_told_to_the_main_agent_which_replies(settings, computer, monkeypatch):
@@ -529,7 +520,7 @@ async def test_a_run_whose_main_agent_fails_ends_its_log_with_the_error(settings
     end = events_of(settings, first_run(settings))[-1]
     assert (end["type"], end["stop_reason"], end["error"]) == ("end", "error", "RuntimeError: the model API is down")
     assert end["error_code"] == "E-UNKNOWN"
-    assert RunLock(settings.run_lock_path).holder() is None
+    assert run_lock(settings).holder() is None
 
 
 async def test_loop_waits_while_the_desktop_is_disconnected(settings, computer, monkeypatch, fast_polls):
@@ -561,8 +552,8 @@ async def test_loop_waits_while_the_desktop_is_disconnected(settings, computer, 
     assert handed_back(result)["reply"] == "Saved."
     assert computer.calls == [("press", [["ctrl", "a"]]), ("press", [["ctrl", "s"]])]
     notes = [note["text"] for note in logged(result, "note")]
-    assert any(note.startswith("The desktop is disconnected;") for note in notes)
-    assert any(note.startswith("The desktop reconnected after") for note in notes)
+    assert any(note.startswith("Test is disconnected;") for note in notes)
+    assert any(note.startswith("Test reconnected after") for note in notes)
     assert any("disconnected for" in json.dumps(event) for event in logged(result, "input"))
 
 
@@ -594,7 +585,7 @@ async def test_a_desktop_that_is_gone_ends_the_task_even_while_the_user_has_cont
 ):
     monkeypatch.setattr(computer_use.desktop.executor, "RECONNECT_LIMIT_SECONDS", 0.05)
     use_script(monkeypatch, [AIMessage(content="never asked")])
-    control = ControlFile(settings.control_path)
+    control = control_file(settings)
     control.write("user", "taken over by user")
     status = computer.status
     asked = []
@@ -628,13 +619,13 @@ async def test_a_desktop_task_is_refused_at_once_while_the_desktop_is_down(setti
     assert computer_model.received == [] and computer.calls == []
     refused = computer_use_result(result)
     assert refused["status"] == "error" and refused["reason"] == "disconnected"
-    assert refused["result"].startswith("Not executed: the desktop is not connected (Test session: DISCONNECTED)")
-    assert RunLock(settings.run_lock_path).holder() is None
+    assert refused["result"].startswith("Not executed: the computer is not connected (Test: Test session: DISCONNECTED)")
+    assert run_lock(settings).holder() is None
 
 
 def test_the_prompt_asks_for_updates_only_as_its_phases_change():
     """Without this rule the agent said nothing in 60 of 60 steps of a long task (2026-10-19)."""
-    assert "user-visible update only when a major phase begins" in SYSTEM_PROMPT
+    assert "user-visible update only when a major phase begins" in system_prompt(False)
 
 
 async def test_a_task_ends_on_finish_step_with_its_final_reply(settings, computer, monkeypatch):
@@ -671,3 +662,28 @@ def test_a_closing_finish_step_waits_while_the_main_agent_has_said_something_unr
     assert guard.closes()
     inbox.put("and save it as well")
     assert not guard.closes()  # read first: the next model call hears it
+
+
+async def test_a_hand_over_that_fails_before_its_task_runs_lets_go_of_the_desktop_and_ends_its_log(
+    settings, computer, monkeypatch,
+):
+    held = []
+
+    def broken(self, *args, **kwargs):
+        held.append(run_lock(settings).holder())
+        raise RuntimeError("could not build the agent")
+
+    monkeypatch.setattr(main_agent.ComputerAgent, "__init__", broken)
+    use_script(monkeypatch, [], main=[
+        AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="computer", title="Task", task="Open Start.")]),
+        AIMessage("It could not start."),
+    ])
+    with contextlib.suppress(Exception):
+        await run_turn(settings, "open start", max_steps=10, computer=computer)
+
+    assert held and held[0] is not None  # it had the desktop when it failed
+    assert run_lock(settings).holder() is None
+    (task,) = [folder for folder in session_folders(settings, first_run(settings))
+               if read_events(folder)[0].get("kind") == "task"]
+    (end,) = [event for event in read_events(task) if event["type"] == "end"]
+    assert (end["stop_reason"], "could not build the agent" in end["error"]) == ("error", True)

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 // A reply's pictures open in the viewer, whose language is the page's: neither needs a page here.
 beforeEach(() => {
   vi.resetModules()
+  vi.doMock("@/components/copy-button", () => ({ CopyButton: () => null }))
   vi.doMock("@/components/screenshot-viewer", () => ({
     ScreenshotViewer: () => null,
   }))
@@ -15,14 +16,13 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.doUnmock("./markdown-content")
-  vi.doUnmock("./copy-button")
+  vi.doUnmock("@/components/copy-button")
   vi.doUnmock("@/components/screenshot-viewer")
   vi.doUnmock("@/lib/i18n")
 })
 
 describe("deferred Markdown", () => {
   it("shows a picture the coding agent made where it is linked, with the link to download it", async () => {
-    vi.doMock("@/components/copy-button", () => ({ CopyButton: () => null }))
     const { Markdown } = await import("./markdown-content")
     const html = renderToStaticMarkup(
       createElement(Markdown, {
@@ -40,7 +40,6 @@ describe("deferred Markdown", () => {
   })
 
   it("downloads workspace links through the API while preserving ordinary links", async () => {
-    vi.doMock("@/components/copy-button", () => ({ CopyButton: () => null }))
     const { Markdown } = await import("./markdown-content")
     const html = renderToStaticMarkup(
       createElement(Markdown, {
@@ -57,7 +56,6 @@ describe("deferred Markdown", () => {
   })
 
   it("holds a fence that is still opening back while streaming, and sizes a block by its lines", async () => {
-    vi.doMock("@/components/copy-button", () => ({ CopyButton: () => null }))
     const { Markdown } = await import("./markdown-content")
     const draw = (text: string, streaming = true) =>
       renderToStaticMarkup(createElement(Markdown, { text, streaming }))
@@ -78,7 +76,6 @@ describe("deferred Markdown", () => {
   })
 
   it("draws a table being written only as a table, each row once it is whole", async () => {
-    vi.doMock("@/components/copy-button", () => ({ CopyButton: () => null }))
     const { Markdown } = await import("./markdown-content")
     const text = "計算：\n\n| 數字 | 平方 |\n|---:|---:|\n| 1 | 1 |\n| 2 | 4 |"
     let rows = 0
@@ -145,7 +142,6 @@ describe("deferred Markdown", () => {
 
   it("retains CJK, line breaks, code, tables, math and literal HTML", async () => {
     // The copy control uses browser-only locale state; exercise the real text pipeline in Node.
-    vi.doMock("@/components/copy-button", () => ({ CopyButton: () => null }))
     const { Markdown, preloadMarkdown } = await import("./markdown")
     await preloadMarkdown()
     const html = renderToStaticMarkup(

@@ -35,6 +35,16 @@ async def test_a_message_is_logged_once_when_an_agent_first_reads_it(tmp_path):
     assert [(event["id"], event["text"]) for event in logged] == [(message.id, "and Italy?")]
 
 
+async def test_a_message_is_logged_with_the_computers_it_names_by_id(tmp_path):
+    inbox = Inbox()
+    inbox.log = await new_log(tmp_path)
+    inbox.put("@Linux 二號 too", computers=["lab2"])
+    inbox.take(MAIN)
+
+    (logged,) = [event for event in read_events(runs_dir(tmp_path) / inbox.log.run) if event["type"] == "message"]
+    assert logged["computers"] == ["lab2"]
+
+
 def test_a_message_can_be_taken_back_until_an_agent_reads_it():
     inbox = Inbox()
     read, unread = inbox.put("open notepad"), inbox.put("in dark mode")

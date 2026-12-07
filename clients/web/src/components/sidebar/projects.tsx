@@ -14,7 +14,6 @@ import { cn } from "cn"
 import {
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarMenuSub,
   useSidebarSheet,
 } from "@/components/ui/sidebar"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
@@ -71,10 +70,7 @@ export function NewProjectRow({
       }}
     >
       <SidebarMenuButton
-        className={cn(
-          "h-8 pl-row-icon pointer-coarse:h-10",
-          isOver && carriedBy(active) && TAKES
-        )}
+        className={cn("pl-row-icon", isOver && carriedBy(active) && TAKES)}
         onClick={onCreate}
       >
         <FolderPlusIcon className="shrink-0" />
@@ -232,7 +228,7 @@ export function ProjectGroup({
             // Its folder as the commands' icons above it: 20px, in the text's color, on the same column.
             ref={setActivatorNodeRef}
             {...listeners}
-            className="h-8 pl-row-icon pointer-coarse:h-10"
+            className="pl-row-icon"
             isActive={selected}
             aria-expanded={shown}
             onClick={() => onOpen(!open)}
@@ -244,11 +240,11 @@ export function ProjectGroup({
               className={cn(
                 "min-w-0 flex-1 overflow-hidden mask-[linear-gradient(to_right,#000_calc(100%-2rem),transparent)] text-clip! whitespace-nowrap",
                 (spinning || mark) &&
-                  "mask-[linear-gradient(to_right,#000_calc(100%-3.375rem),transparent_calc(100%-1.875rem))]",
-                "group-hover/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.375rem),transparent_calc(100%-3.875rem))] group-has-data-popup-open/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.375rem),transparent_calc(100%-3.875rem))] group-has-[:focus-visible]/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.375rem),transparent_calc(100%-3.875rem))]",
+                  "mask-[linear-gradient(to_right,#000_calc(100%-3.625rem),transparent_calc(100%-2.125rem))]",
+                "group-hover/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.625rem),transparent_calc(100%-4.125rem))] group-has-data-popup-open/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.625rem),transparent_calc(100%-4.125rem))] group-has-[:focus-visible]/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-5.625rem),transparent_calc(100%-4.125rem))]",
                 working
-                  ? "[@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-7.375rem),transparent_calc(100%-5.875rem))]"
-                  : "[@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-5.375rem),transparent_calc(100%-3.875rem))]"
+                  ? "[@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-7.625rem),transparent_calc(100%-6.125rem))]"
+                  : "[@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-5.625rem),transparent_calc(100%-4.125rem))]"
               )}
             >
               {name}
@@ -256,9 +252,9 @@ export function ProjectGroup({
             {(spinning || mark) && (
               <span
                 className={cn(
-                  "pointer-events-none absolute inset-y-0 right-0 flex w-8 items-center justify-center group-hover/menu-item:opacity-0 group-has-data-popup-open/menu-item:opacity-0 group-has-[:focus-visible]/menu-item:opacity-0",
+                  "pointer-events-none absolute inset-y-0 right-row-end flex w-8 items-center justify-center group-hover/menu-item:opacity-0 group-has-data-popup-open/menu-item:opacity-0 group-has-[:focus-visible]/menu-item:opacity-0",
                   working
-                    ? "[@media(hover:none)]:right-16"
+                    ? "[@media(hover:none)]:right-17"
                     : "[@media(hover:none)]:opacity-0"
                 )}
               >
@@ -295,7 +291,7 @@ export function ProjectGroup({
             </div>
           )}
           {/* Shown on hover where a pointer can hover, and while the menu is open; on a touch screen they stay. */}
-          <span className="absolute inset-y-0 right-0 flex group-hover/menu-item:opacity-100 group-has-data-popup-open/menu-item:opacity-100 group-has-[:focus-visible]/menu-item:opacity-100 [@media(hover:hover)]:opacity-0">
+          <span className="absolute inset-y-0 right-row-end flex group-hover/menu-item:opacity-100 group-has-data-popup-open/menu-item:opacity-100 group-has-[:focus-visible]/menu-item:opacity-100 [@media(hover:hover)]:opacity-0">
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label={t.sidebar.more}
@@ -350,7 +346,7 @@ export function ProjectGroup({
           {/* The rows' gap above the first one too, as between any two rows. The room after the list is inside the
               panel, not on it: the panel's own padding would hold its height above zero until it unmounts, and the
               list below would jump by that much at the end. */}
-          <SidebarMenuSub className="mx-0 translate-x-0 gap-0.5 border-0 pt-0.5 pr-0 pb-1.5 pl-0">
+          <ul className="flex min-w-0 flex-col gap-0.5 pt-0.5 pb-1.5 group-data-[collapsible=icon]:hidden">
             {!lists.loaded(project) ? (
               <li className="flex h-8 items-center justify-center">
                 <Spinner />
@@ -364,7 +360,7 @@ export function ProjectGroup({
                 {t.sidebar.noChats}
               </li>
             )}
-          </SidebarMenuSub>
+          </ul>
         </CollapsibleContent>
       </Collapsible>
     </li>
@@ -422,7 +418,7 @@ function ProjectRows({
         (rows.length > limit + (appended ? 1 : 0) || more) && (
           <SidebarMenuItem>
             <SidebarMenuButton
-              className="h-8 pl-row-nested text-muted-foreground pointer-coarse:h-10"
+              className="pl-row-nested text-muted-foreground"
               onClick={(event) => {
                 const list = event.currentTarget.closest("ul")
                 if (list) grown.current = { list, from: list.offsetHeight }

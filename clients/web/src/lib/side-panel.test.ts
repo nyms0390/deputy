@@ -17,7 +17,6 @@ import {
   left,
   marked,
   opened,
-  removed,
   shownFiles,
   shownTab,
   switched,
@@ -142,9 +141,6 @@ describe("leaving markup", () => {
 })
 
 describe("the computer and the panel", () => {
-  const a = keyOf(sent("a.png"))
-  const panel = marked(opened(CLOSED, sent("a.png")), a, drawn)
-
   it("keeps the tabs and their markup when the computer is shown or the panel closes", () => {
     const kept = keyOf(sent("kept.png", "r7"))
     const tab = () => getPanel().files.find((each) => each.key === kept)
@@ -156,12 +152,6 @@ describe("the computer and the panel", () => {
     setPanelOpen(false)
     expect(getPanel().open).toBe(false)
     expect(tab()?.markup).toBe(drawn)
-  })
-
-  it("removes a tile's tab without asking", () => {
-    const tile = keyOf(draft("k"))
-    const both = opened(panel, draft("k"))
-    expect(keys(removed(both, tile, keys(both)))).toEqual([a])
   })
 })
 
@@ -264,5 +254,15 @@ describe("switching conversations", () => {
     expect(shownTab(b, shown, "t1")).toBe(keyOf(first))
     expect(switched(b, "t1").tab).toBe(keyOf(first))
     expect(switched(b, "t1").files[0].markup).toBe(drawn)
+  })
+
+  it("shows the computer a wait names, over the one chosen before", () => {
+    showComputer(undefined, "a")
+    showComputer(undefined, "b")
+    expect([getPanel().tab, getPanel().desktop, getPanel().open]).toEqual([
+      COMPUTER,
+      "b",
+      true,
+    ])
   })
 })

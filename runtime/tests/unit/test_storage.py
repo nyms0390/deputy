@@ -1,4 +1,5 @@
 import asyncio
+import fcntl
 import json
 import threading
 from pathlib import Path
@@ -17,7 +18,7 @@ from conftest import MemoryFileStore, file_runs, runs_dir
 async def stores(store_settings):
     """A store of each backend, as the runtime builds it, whose views the tests take: the local user's, or any
     user's."""
-    store, _, _ = build_stores(store_settings)
+    store, *_ = build_stores(store_settings)
     yield store
     await store.close()
 
@@ -201,7 +202,7 @@ async def test_the_revision_moves_with_the_list_and_not_with_a_runs_other_events
 
 
 async def test_another_processs_appends_are_numbered_in_turn(stores, store_settings):
-    other_store, _, _ = build_stores(store_settings)  # as another process on the same data, e.g. the page's server
+    other_store, *_ = build_stores(store_settings)  # as another process on the same data, e.g. the page's server
     store, other = stores.of("local"), other_store.of("local")
     run = await store.create()
     store.append(run, start(run))
@@ -254,7 +255,7 @@ async def every_kind_of_run(runs) -> tuple[str, str, str]:
 
 @pytest.fixture
 async def mongo_store(tmp_path, mongo_url):
-    store, _, _ = build_stores(Settings(_env_file=None, data_dir=tmp_path, database_url=mongo_url))
+    store, *_ = build_stores(Settings(_env_file=None, data_dir=tmp_path, database_url=mongo_url))
     yield store
     await store.close()
 
@@ -329,7 +330,7 @@ def test_rebuilding_one_user_from_the_command_line(tmp_path, mongo_url, capsys):
     settings = Settings(_env_file=None, database_url=mongo_url, data_dir=tmp_path)
 
     async def broken(user):
-        store, _, _ = build_stores(settings)
+        store, *_ = build_stores(settings)
         await every_kind_of_run(store.of(user))
         await store.db.conversations.delete_many({"user": user})
         await store.close()
@@ -340,7 +341,7 @@ def test_rebuilding_one_user_from_the_command_line(tmp_path, mongo_url, capsys):
     assert capsys.readouterr().out == "alice: 3 runs, 2 conversations, 1 older-format runs erased\n"
 
     async def listed(user):
-        store, _, _ = build_stores(settings)
+        store, *_ = build_stores(settings)
         try:
             return len((await store.of(user).conversations()).items)
         finally:
@@ -462,7 +463,7 @@ async def test_a_search_finds_conversations_by_what_the_user_and_the_main_agent_
 
 
 async def test_a_search_goes_on_after_a_hit_through_more_conversations_than_it_walks_at_once(store):
-    """Every third conversation matches, by its words or by its name alone; each page goes on after the last hit."""
+    """Every third conversation matches by its words, some by its name too; each page goes on after the last hit."""
     threads = []
     for n in range(130):
         run = await store.create()
@@ -580,9 +581,9 @@ async def test_the_local_files_store_takes_no_key_out_of_its_folder(tmp_path):
 
 @pytest.fixture
 async def projects(store_settings):
-    _, store, _ = build_stores(store_settings)
-    yield store
-    await store.close()
+    stores = build_stores(store_settings)
+    yield stores.projects
+    await stores.runs.close()
 
 
 async def test_projects_are_each_users_own_and_a_name_names_one(projects):
@@ -615,8 +616,33 @@ async def test_a_project_store_takes_only_user_ids(projects):
         await projects.create("../x", "a")
 
 
+async def test_project_writers_do_not_wait_for_the_file_lock_on_the_event_loop(tmp_path, monkeypatch):
+    loop = threading.get_ident()
+    flock = fcntl.flock
+
+    def acquire(lock, mode):
+        assert threading.get_ident() != loop
+        return flock(lock, mode)
+
+    monkeypatch.setattr(fcntl, "flock", acquire)
+    projects = build_stores(Settings(_env_file=None, data_dir=tmp_path, database_url="")).projects
+    made = await projects.create("local", "one")
+    await projects.rename("local", made.id, "two")
+    assert await projects.delete("local", made.id)
+
+
+async def test_a_project_file_reader_keeps_one_complete_snapshot_across_a_rename(tmp_path):
+    projects = build_stores(Settings(_env_file=None, data_dir=tmp_path, database_url="")).projects
+    made = await projects.create("local", "first")
+    path = tmp_path / "users/local/projects.json"
+    with path.open(encoding="utf-8") as previous:
+        await projects.rename("local", made.id, "second")
+        assert json.load(previous) == [{"id": made.id, "name": "first", "created": made.created}]
+    assert (await projects.get("local", made.id)).name == "second"
+
+
 async def test_projects_are_kept_between_processes(projects, store_settings):
     made = await projects.create("local", "a")
-    _, other, _ = build_stores(store_settings)
-    assert await other.list("local") == [made]
-    await other.close()
+    other = build_stores(store_settings)
+    assert await other.projects.list("local") == [made]
+    await other.runs.close()

@@ -1,6 +1,8 @@
 import base64
 import io
+import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 import pypdfium2
@@ -9,12 +11,24 @@ from langchain_core.messages import HumanMessage
 
 from computer_use.agent.models import AgentChatAnthropic, FullResolutionChatOpenAI
 from computer_use.attachments import (
-    KEPT_DAYS, MAX_BYTES, MAX_FILES, MAX_KEPT, MAX_NAME, MAX_PAGES, MAX_SHOWN, MAX_SIDE, STALE_DAYS, Uploads, checked,
+    KEPT_DAYS, MAX_FILES, MAX_KEPT, MAX_NAME, MAX_PAGES, MAX_SHOWN, STALE_DAYS, Uploads, checked,
 )
 from computer_use.files import upload_key
+from computer_use.files.media import MAX_IMAGE_SIDE, MAX_MEDIA_BYTES
 from computer_use.files.local import LocalFileStore
 from computer_use.tools.common import extension_of, for_model
+from computer_use_cli import client as cli
 from conftest import image
+
+
+def test_client_preflight_limits_match_the_runtime():
+    # Clients ship separately and can refuse a file before making any request.
+    web = Path(__file__).resolve().parents[3] / "clients/web/src/lib/attachment-limits.json"
+    limits = json.loads(web.read_text())
+    assert limits["filesPerMessage"] == cli.MAX_FILES == MAX_FILES
+    assert limits["fileMiB"] * 2**20 == cli.MAX_KEPT == MAX_KEPT
+    assert limits["imageMiB"] * 2**20 == MAX_MEDIA_BYTES
+    assert limits["imageSidePixels"] == MAX_IMAGE_SIDE
 
 
 def pdf(pages: int) -> bytes:
@@ -34,7 +48,7 @@ TODAY = date(2026, 11, 12)
 def test_a_file_goes_once_its_type_and_size_are_right_and_keeps_its_name_without_its_folder():
     assert checked("scans\\收據.jpg", "image/jpeg", image("JPEG")) == "收據.jpg"
     assert checked("shots/screen.png", "image/png", image("PNG")) == "screen.png"
-    assert checked("logo.webp", "image/webp", image("WEBP", (MAX_SIDE, 10))) == "logo.webp"
+    assert checked("logo.webp", "image/webp", image("WEBP", (MAX_IMAGE_SIDE, 10))) == "logo.webp"
     assert checked("報價\x07單.pdf", "application/pdf", PDF) == "報價單.pdf"
     long = checked("報" * 300 + ".xlsx", "application/octet-stream", b"x")  # cut to fit a folder, its kind kept
     assert len(long.encode()) <= MAX_NAME and long.endswith("報.xlsx")
@@ -42,9 +56,9 @@ def test_a_file_goes_once_its_type_and_size_are_right_and_keeps_its_name_without
 
 @pytest.mark.parametrize("name, mime_type, data, why", [
     ("a.jpg", "image/jpeg", image("PNG"), "a.jpg is not a JPEG image"),
-    ("wide.png", "image/png", image("PNG", (MAX_SIDE + 1, 1)), "over 2048 pixels"),
+    ("wide.png", "image/png", image("PNG", (MAX_IMAGE_SIDE + 1, 1)), "over 2048 pixels"),
     ("a.pdf", "application/pdf", image("PNG"), "a.pdf is not a PDF"),
-    ("big.pdf", "application/pdf", PDF + b"0" * MAX_BYTES, "over 5 MB"),
+    ("big.pdf", "application/pdf", PDF + b"0" * MAX_MEDIA_BYTES, "over 5 MB"),
     ("big.zip", "application/zip", b"0" * (MAX_KEPT + 1), "over 20 MB"),
     ("\x01", "application/pdf", PDF, "needs a name"),
 ])
@@ -129,7 +143,7 @@ async def test_any_file_goes_with_a_coding_agent_and_the_model_is_told_where_it_
 
 async def test_a_pdf_too_large_for_the_model_goes_to_the_coding_agent_only(tmp_path):
     uploads = Uploads(LocalFileStore(tmp_path))
-    long = await uploads.put("me", "年報.pdf", "application/pdf", PDF + b"0" * MAX_BYTES, TODAY)
+    long = await uploads.put("me", "年報.pdf", "application/pdf", PDF + b"0" * MAX_MEDIA_BYTES, TODAY)
 
     blocks = await uploads.blocks("me", [long], coding=True)
 

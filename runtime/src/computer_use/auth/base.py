@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 from starlette.requests import HTTPConnection
 from starlette.routing import Route
 
-from computer_use.storage import LOCAL_USER
+from computer_use.users import LOCAL_USER
 
 Login = Literal["token", "proxy"]
 

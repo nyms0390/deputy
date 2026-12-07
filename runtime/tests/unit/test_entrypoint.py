@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -25,11 +26,15 @@ def launch(tmp_path):
         path.chmod(0o755)
 
     executable("hostname", "echo 127.0.0.1\n")
-    for name in ("Xvfb", "xdotool", "python", "rm"):
+    for name in ("xdotool", "python", "flock"):
         executable(name, "exit 0\n")
+    # Xvfb -displayfd N writes the display it took to descriptor N.
+    executable("Xvfb", 'echo 91 >&3\nexec sleep 30\n')
     executable("turnserver", 'printf "%s\\n" "$@" > "$CAPTURE/turn.args"\n')
     executable("xfreerdp3", '''
-printf "%s\\n" "$@" > "$CAPTURE/rdp.args"
+printf "%s\\n" "$@" > "$CAPTURE/rdp.argv"
+cat > "$CAPTURE/rdp.args.part"
+mv "$CAPTURE/rdp.args.part" "$CAPTURE/rdp.args"  # whole, or not there: tests wait for it to exist
 echo attempt >> "$CAPTURE/attempts"
 [ -z "${RDP_ERROR:-}" ] || echo "[ERROR][com.freerdp.core] - [nla_recv_pdu]: $RDP_ERROR" >&2
 [ -z "${RDP_EXIT:-}" ] || exit "$RDP_EXIT"
@@ -40,28 +45,18 @@ test -n "$CU_TURN_PASSWORD"
 until [ -s "$CAPTURE/turn.args" ]; do sleep 0.01; done
 printf "%s\\n" "$@" > "$CAPTURE/api.args"
 echo "$$" > "$CAPTURE/api.pid"
-if [ "${EXPECT_RDP:-}" = 1 ]; then
-    until [ -s "$CAPTURE/rdp.args" ]; do sleep 0.01; done
-    printf "%s\\n" "$DISPLAY" "$RDP_KEYBOARD_PIPE" > "$CAPTURE/display"
-fi
-if [ -n "${EXPECT_LOG:-}" ]; then
-    until grep -q "$EXPECT_LOG" "$CAPTURE/output"; do sleep 0.01; done
-fi
 exit 7
 ''')
-    (binaries / "desktop-entrypoint").symlink_to(RUNTIME / "entrypoint.sh")
 
-    def run(name, **settings):
-        env = {key: value for key, value in os.environ.items() if not key.startswith("RDP_")}
-        env.update(PATH=f"{binaries}:{os.defpath}", CAPTURE=str(tmp_path), **settings)
+    def run(name):
+        env = {**os.environ, "PATH": f"{binaries}:{os.defpath}", "CAPTURE": str(tmp_path)}
         with (tmp_path / "output").open("w+") as output:
             process = subprocess.Popen(["bash", str(RUNTIME / name), "--port", "8123"], env=env,
                                        stdout=output, stderr=output, start_new_session=True)
             try:
                 code = process.wait(timeout=5)
             finally:
-                # Only the RDP fake leaves a long-lived child after the API exits.
-                if process.poll() is None or (tmp_path / "rdp.args").exists():
+                if process.poll() is None:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(process.pid, signal.SIGTERM)
                 process.wait(timeout=5)
@@ -82,17 +77,44 @@ def test_common_entrypoint_needs_no_rdp_configuration_and_execs_the_api(launch):
     assert "--no-tcp-relay" in relay  # a TCP relay would reach the API's port from the container's own address
 
 
-def test_rdp_launcher_prepares_the_shared_session_then_execs_the_common_entrypoint(launch):
-    run, captured = launch
-    code, pid, _ = run("rdp-entrypoint.sh", RDP_HOST="test-host", RDP_USER="test-user", RDP_PASSWORD="test-password",
-                       RDP_DOMAIN="test-domain", RDP_DISPLAY=":91", RDP_KEYBOARD_PIPE=str(captured / "keyboard"),
-                       RDP_SCREEN_WIDTH="1440", RDP_SCREEN_HEIGHT="900", EXPECT_RDP="1")
-    assert code == 7
-    assert (captured / "api.pid").read_text().strip() == str(pid)
-    assert (captured / "display").read_text().splitlines() == [":91", str(captured / "keyboard")]
+def session(tmp_path, password: str, *args: str, until, **settings) -> str:
+    """Run rdp-session.sh until `until(folder)` holds, then stop it: its output."""
+    folder = tmp_path / "session"
+    folder.mkdir()
+    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.defpath}", "CAPTURE": str(tmp_path), **settings}
+    with (tmp_path / "output").open("w+") as output:
+        process = subprocess.Popen(["bash", str(RUNTIME / "rdp-session.sh"), str(folder), *args], env=env,
+                                   stdin=subprocess.PIPE, stdout=output, stderr=output, start_new_session=True)
+        process.stdin.write(f"{password}\n".encode())
+        process.stdin.close()
+        try:
+            deadline = time.monotonic() + 5
+            while not until(folder) and time.monotonic() < deadline:
+                time.sleep(0.02)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=5)
+        output.seek(0)
+        return output.read()
+
+
+def test_a_session_takes_its_password_on_stdin_and_names_its_display(launch):
+    _, captured = launch
+    session(captured, "pa ss/word", "test-host", "test-user", "test-domain",
+            until=lambda folder: (captured / "rdp.args").exists() and (folder / "display").exists())
+    folder = captured / "session"
+    assert (folder / "display").read_text().strip() == ":91"
+    assert (captured / "rdp.argv").read_text().splitlines() == ["/args-from:stdin"]  # nothing for `ps` to show
     args = (captured / "rdp.args").read_text().splitlines()
-    assert "/size:1440x900" in args and "/d:test-domain" in args and "/cert:tofu" in args
-    assert f"/kbd:layout:0x00000409,lang:0x0409,pipe:{captured / 'keyboard'},unicode:on" in args
+    assert {"/v:test-host", "/u:test-user", "/p:pa ss/word", "/d:test-domain", "/cert:tofu,deny"} <= set(args)
+    assert f"/kbd:layout:0x00000409,lang:0x0409,pipe:{folder / 'keyboard'},unicode:on" in args
+
+
+def test_a_session_without_a_domain_sends_none(launch):
+    _, captured = launch
+    session(captured, "pw", "test-host", "test-user", until=lambda _: (captured / "rdp.args").exists())
+    assert not [arg for arg in (captured / "rdp.args").read_text().splitlines() if arg.startswith("/d:")]
 
 
 @pytest.mark.parametrize(("exit_code", "error", "line", "attempts"), [
@@ -101,14 +123,13 @@ def test_rdp_launcher_prepares_the_shared_session_then_execs_the_common_entrypoi
     (134, "", "RDP session ended; reconnecting in 5s", None),  # an abort exits 134 too, without the error
     (141, "ERRCONNECT_CONNECT_FAILED [0x00020006]", "RDP session ended; reconnecting in 5s", None),  # refused
 ])
-def test_rdp_launcher_stops_only_when_windows_refuses_the_sign_in(launch, exit_code, error, line, attempts):
-    run, captured = launch
-    code, _, output = run("rdp-entrypoint.sh", RDP_HOST="test-host", RDP_USER="test-user", RDP_PASSWORD="wrong",
-                          RDP_KEYBOARD_PIPE=str(captured / "keyboard"), RDP_EXIT=str(exit_code), RDP_ERROR=error,
-                          EXPECT_LOG=line)
-    assert code == 7 and line in output and error in output  # FreeRDP's own lines stay in the log
+def test_a_session_stops_retrying_only_when_windows_refuses_the_sign_in(launch, exit_code, error, line, attempts):
+    _, captured = launch
+    output = session(captured, "wrong", "test-host", "test-user", RDP_EXIT=str(exit_code), RDP_ERROR=error,
+                     until=lambda _: line in (captured / "output").read_text())
+    assert line in output and error in output  # FreeRDP's own lines stay in the log
     if attempts:
         assert (captured / "attempts").read_text().count("attempt") == attempts
-        assert (captured / "rdp-signin-failed").read_text().strip() == "ERRCONNECT_LOGON_FAILURE"
+        assert (captured / "session" / "rdp-signin-failed").read_text().strip() == "ERRCONNECT_LOGON_FAILURE"
     else:
-        assert not (captured / "rdp-signin-failed").exists()
+        assert not (captured / "session" / "rdp-signin-failed").exists()

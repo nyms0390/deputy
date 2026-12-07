@@ -18,18 +18,36 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { AttachmentTiles, DropOverlay } from "@/components/attachments"
-import { AttachMenu } from "@/components/composer/attach-menu"
-import { ArrowUpIcon, PlusIcon, StopIcon } from "@/components/icons"
+import { ComputerIcon } from "@/components/computer-icon"
+import {
+  AttachMenu,
+  menuRowId,
+  type MenuRow,
+} from "@/components/composer/attach-menu"
+import {
+  ArrowUpIcon,
+  PaperclipIcon,
+  PlusIcon,
+  SpinnerIcon,
+  StopIcon,
+} from "@/components/icons"
 import { preloadMarkdown } from "@/components/markdown/markdown"
 import { showError } from "@/components/notice"
 import { ScreenshotViewer } from "@/components/screenshot-viewer"
 import { useAttachments, useFileDrop } from "@/hooks/use-attachments"
-import { setDraft, useDraft } from "@/hooks/use-drafts"
+import { editDraft, setDraft, useDraft } from "@/hooks/use-drafts"
 import { NUDGE_MS } from "@/hooks/use-flash"
 import { type Approval, type Decision, type Pending } from "@/lib/api"
 import { type Attachment } from "@/lib/attachments"
 import { useT } from "@/lib/i18n"
 import { isComposing, shortcutLabel } from "@/lib/keys"
+import {
+  findNames,
+  PICKED,
+  PICKED_END,
+  pieces,
+  plainMentions,
+} from "@/lib/mentions"
 import { reducedMotion } from "@/lib/motion"
 import { Kbd } from "@/components/ui/kbd"
 import { QuestionRow } from "@/components/composer/question-row"
@@ -64,23 +82,31 @@ const CORNER_BUTTON =
 const TEXT =
   "block max-h-52 min-h-10 px-1 py-2 text-sm leading-6 whitespace-pre-wrap [scrollbar-gutter:stable]"
 
-/** The @ typed before the caret, with what follows it up to the caret, when that could start one of `words`: where it
- * starts and ends. An @ inside a word, as in an email address, starts none. */
-function typedAt(text: string, caret: number, words: string[]) {
+/** The @ typed before the caret and what follows it up to the caret: where it starts and ends, and what was typed
+ * after it. An @ inside a word, as in an email address, starts none. */
+function typedAt(text: string, caret: number) {
   const found = /(?<![A-Za-z0-9_])@([^\s@]*)$/.exec(text.slice(0, caret))
-  if (!found) return null
-  const query = found[1].toLowerCase()
-  // A word of a row's words starts with it, or holds it where words have no spaces between them (Chinese).
-  const fits = words.some((each) =>
-    each
-      .toLowerCase()
-      .split(/\s+/)
-      .some((word) =>
-        /^\w*$/.test(word) ? word.startsWith(query) : word.includes(query)
-      )
-  )
-  return fits ? { start: found.index, end: caret } : null
+  return found
+    ? { start: found.index, end: caret, query: found[1].toLowerCase() }
+    : null
 }
+
+/** Whether a row's words could be what was typed after an @: a word of them starts with it, or holds it where words
+ * have no spaces between them (Chinese). */
+function fits(words: string, query: string) {
+  return words
+    .toLowerCase()
+    .split(/\s+/)
+    .some((word) =>
+      /^\w*$/.test(word) ? word.startsWith(query) : word.includes(query)
+    )
+}
+
+// The list's row for adding files; a computer's row is keyed by its id.
+const FILES = "files"
+
+// How long a message may be on its way before the send button turns: a wait shorter than this reads as instant.
+const SLOW_SEND_MS = 150
 
 // The text box's height with one line in it, and with a second line begun.
 const ONE_LINE = 40
@@ -102,6 +128,8 @@ export function Composer({
   choice = null,
   queued = [],
   onWithdraw,
+  computers = [],
+  onComputers,
   placeholder,
   suggestion = "",
   autoFocus,
@@ -126,6 +154,10 @@ export function Composer({
   choice?: { accept: () => Promise<boolean>; browse: () => void } | null // the open question's options, with nothing written
   queued?: Pending[] // sent to the run in progress, not read by its agents yet
   onWithdraw?: (message: Pending) => void
+  // The saved computers an @ names, as `@name` in the text; `off`, one that could not connect. `onComputers` loads
+  // them again as the list opens, so one saved since shows.
+  computers?: { id: string; name: string; off: boolean }[]
+  onComputers?: () => void
   placeholder: string
   suggestion?: string // the answer the open question expects typed, shown as the placeholder: Tab or → writes it in
   autoFocus?: boolean
@@ -141,6 +173,17 @@ export function Composer({
     setDraft(draftKey, text)
   }
   const [sending, setSending] = useState(false)
+  // The send button turns once a message has been on its way a moment, as to a runtime on another machine; sooner, it
+  // would flash on every send.
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!sending) return
+    const timer = window.setTimeout(() => setSlow(true), SLOW_SEND_MS)
+    return () => {
+      window.clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [sending])
   const attachments = useAttachments(draftKey)
   const canSend =
     goal.trim() !== "" && !blocked && !sending && attachments.ready
@@ -217,19 +260,16 @@ export function Composer({
   // with one steering a run at work or answering a step or a takeover.
   const attachable = !running && !approval && !asking
   // The plus button's list, open until a row is picked, the text changes or loses the focus, Esc, or plus again; and
-  // while an @ is typed that could start its words ("@", "@檔"), until Esc closes it for that @. With as many
-  // files as a message takes it opens all the same: picking more says so (use-attachments).
+  // while an @ is typed that could start a row's words ("@", "@檔", "@Lin"), until Esc closes it for that @: the
+  // computers it may name, a message to a run at work too, then adding files. With as many files as a message takes
+  // it opens all the same: picking more says so (use-attachments).
   const menuId = useId()
   const [menu, setMenu] = useState(false)
   const [caret, setCaret] = useState<number | null>(null) // while the text has the focus and nothing is selected
   const [dismissed, setDismissed] = useState<number | null>(null)
   const typed =
-    attachable && caret !== null
-      ? typedAt(goal, caret, [t.composer.attachments.add])
-      : null
+    caret !== null && !approval && !asking ? typedAt(goal, caret) : null
   if (dismissed !== null && dismissed !== typed?.start) setDismissed(null)
-  const listed =
-    attachable && (menu || (typed !== null && dismissed !== typed.start))
   // What was typed for it goes first, an edit of the text box's own that undo brings back.
   function pickFiles() {
     const text = textarea.current
@@ -240,6 +280,91 @@ export function Composer({
     setMenu(false)
     picker.current?.click()
   }
+  // The computer's name takes the place of what was typed after the @, as typing it would.
+  function mention(name: string) {
+    const text = textarea.current
+    if (!typed || !text) return
+    text.setSelectionRange(typed.start, typed.end)
+    document.execCommand("insertText", false, `${PICKED}${name}${PICKED_END}`)
+  }
+  // A row picked: its computer named in the text, or files to add.
+  function choose(row: MenuRow) {
+    if (row.key === FILES) pickFiles()
+    else mention(row.label)
+  }
+  const named: MenuRow[] =
+    typed && !menu
+      ? computers
+          .filter((each) => fits(each.name, typed.query))
+          .map(({ id, name, off }) => ({
+            key: `computer-${id}`,
+            label: name,
+            computer: id,
+            off,
+          }))
+      : []
+  const files =
+    attachable &&
+    (menu || (typed !== null && fits(t.composer.attachments.add, typed.query)))
+  const rows: MenuRow[] = [
+    ...named,
+    ...(files
+      ? [
+          {
+            key: FILES,
+            label: t.composer.attachments.add,
+            icon: PaperclipIcon,
+            apart: named.length > 0,
+          },
+        ]
+      : []),
+  ]
+  const listed =
+    rows.length > 0 && (menu || (typed !== null && dismissed !== typed.start))
+  // The row Enter picks: the one the arrows or the pointer last chose for this @ (or the plus button's list), else
+  // the first that can be.
+  const listFor = menu ? -1 : (typed?.start ?? null)
+  const [chosen, setChosen] = useState<{ at: number | null; key: string }>()
+  const picks = rows.filter((row) => !row.off)
+  const active =
+    picks.find((row) => chosen?.at === listFor && row.key === chosen.key) ??
+    picks[0]
+  const pointAt = (key: string) => setChosen({ at: listFor, key })
+  function step(by: number) {
+    if (picks.length === 0) return
+    const at = active ? picks.indexOf(active) : -1
+    pointAt(picks[(at + by + picks.length) % picks.length].key)
+  }
+  // The computers picked into the text, each one piece: shown with its icon (the text box's copy, below), deleted
+  // whole, stepped over by the arrows and never split by a click.
+  const spans = findNames(
+    goal,
+    computers.map((each) => each.name),
+    PICKED,
+    PICKED_END
+  )
+  const marking = spans.length > 0
+  const mirror = useRef<HTMLDivElement>(null)
+  // The copy scrolls with the text box, from the moment it shows: a text past the box's height is scrolled already.
+  useLayoutEffect(() => {
+    if (mirror.current && textarea.current)
+      mirror.current.scrollTop = textarea.current.scrollTop
+  }, [goal, marking])
+  function keepWhole(text: HTMLTextAreaElement) {
+    const at = text.selectionStart
+    if (at !== text.selectionEnd) return
+    const inside = spans.find((each) => at > each.start && at < each.end)
+    if (inside) {
+      const nearer =
+        at - inside.start < inside.end - at ? inside.start : inside.end
+      text.setSelectionRange(nearer, nearer)
+    }
+  }
+  // The computers are loaded again as an @ opens the list, so one saved meanwhile shows.
+  const opening = typed?.start ?? null
+  useEffect(() => {
+    if (opening !== null) onComputers?.()
+  }, [opening, onComputers])
   // Files dropped, picked or pasted: whatever fails before they upload is said in a notice, as a failed upload is.
   function attach(files: File[]) {
     try {
@@ -255,7 +380,7 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null)
   // What the composer asks, in the row over its text: a step to approve, or the takeover the agent asks.
   const question = approval
-    ? t.composer.approval.ask(approval.consequence)
+    ? t.composer.approval.ask(approval.consequence, approval.on)
     : asking
       ? asking.text
       : null
@@ -369,12 +494,17 @@ export function Composer({
     if (!canSend) return
     setSending(true)
     const sent = attachments.list
+    // What was sent leaves the draft; what was written after it while it went stays. A draft changed before that point
+    // is left as it is.
     const clear = () => {
-      setDraft(draftKey, "", goal)
+      editDraft(draftKey, (now) =>
+        now.startsWith(goal) ? now.slice(goal.length).trimStart() : now
+      )
       attachments.clear(sent)
     }
     if (approval && onAnswer) {
-      if (await answer("reject", goal.trim())) clear()
+      // A note goes as the user sees it: a picked computer's marker is the composer's own.
+      if (await answer("reject", plainMentions(goal).trim())) clear()
     } else {
       await onSubmit(goal.trim(), queue, clear, sent)
     }
@@ -389,16 +519,50 @@ export function Composer({
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (isComposing(event.nativeEvent)) return
-    // While the plus button's list is open, Enter or Tab picks its row and Esc closes it; the arrows have nowhere to go.
-    if (listed && !event.shiftKey) {
-      if (
-        ["Enter", "Tab", "Escape", "ArrowUp", "ArrowDown"].includes(event.key)
+    // A picked computer goes whole on Backspace or Delete, and the arrows step over it.
+    const text = event.currentTarget
+    const at = text.selectionStart
+    if (
+      text.selectionEnd === at &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !(listed && !event.shiftKey)
+    ) {
+      const back = event.key === "Backspace" || event.key === "ArrowLeft"
+      const piece = spans.find((each) =>
+        back
+          ? at > each.start && at <= each.end
+          : at >= each.start && at < each.end
       )
+      if (piece && (event.key === "Backspace" || event.key === "Delete")) {
         event.preventDefault()
-      if (event.key === "Enter" || event.key === "Tab") return pickFiles()
+        text.setSelectionRange(piece.start, piece.end)
+        document.execCommand("delete")
+        return
+      }
+      if (
+        piece &&
+        !event.shiftKey &&
+        (event.key === "ArrowLeft" || event.key === "ArrowRight")
+      ) {
+        event.preventDefault()
+        const to = back ? piece.start : piece.end
+        text.setSelectionRange(to, to)
+        return
+      }
+    }
+    // While the list is open, the arrows move between its rows, Enter or Tab picks the active one and Esc closes it.
+    // With no row it can pick (every computer greyed), Enter and Tab do as they would without it.
+    if (listed && !event.shiftKey) {
+      const picking = active && (event.key === "Enter" || event.key === "Tab")
+      if (picking || ["Escape", "ArrowUp", "ArrowDown"].includes(event.key))
+        event.preventDefault()
+      if (picking) return choose(active)
       if (event.key === "Escape")
         return menu ? setMenu(false) : setDismissed(typed?.start ?? null)
-      if (event.key === "ArrowUp" || event.key === "ArrowDown") return
+      if (event.key === "ArrowUp") return step(-1)
+      if (event.key === "ArrowDown") return step(1)
     }
     // Enter sends, Shift+Enter adds a line, ⌘/Ctrl+Enter queues the message for when the run in progress ends. With
     // nothing written, a step waiting for approval takes it, to approve.
@@ -479,7 +643,7 @@ export function Composer({
       {/* Opaque, in dark mode too: the muted tint is mixed in, not see-through. */}
       <form
         onSubmit={submit}
-        className="relative rounded-4xl border bg-background shadow-[0_2px_8px_rgb(0_0_0/0.04)] dark:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]"
+        className="relative rounded-4xl border bg-composer shadow-[0_2px_8px_rgb(0_0_0/0.04)]"
       >
         <QuestionRow
           question={question}
@@ -495,7 +659,18 @@ export function Composer({
         <label htmlFor="goal" className="sr-only">
           {t.composer.goal}
         </label>
-        {listed && <AttachMenu id={menuId} onChoose={pickFiles} />}
+        {listed && (
+          <AttachMenu
+            id={menuId}
+            label={
+              named.length > 0 ? t.composer.mention : t.composer.attachments.add
+            }
+            rows={rows}
+            active={active?.key}
+            onPoint={pointAt}
+            onChoose={choose}
+          />
+        )}
         <AttachmentTiles
           draft={draftKey}
           list={attachments.list}
@@ -570,38 +745,88 @@ export function Composer({
               asking && "hidden"
             )}
           >
-            <textarea
-              ref={textarea}
-              id="goal"
-              value={goal}
-              onChange={(event) => {
-                setMenu(false)
-                onGoalChange(event.target.value)
-                follow(event.currentTarget)
-              }}
-              onSelect={(event) => follow(event.currentTarget)}
-              onFocus={(event) => follow(event.currentTarget)}
-              onBlur={() => {
-                setMenu(false)
-                setCaret(null)
-              }}
-              aria-activedescendant={listed ? `${menuId}-0` : undefined}
-              onKeyDown={onKeyDown}
-              // A pasted screenshot or file is attached; pasted text goes in as text.
-              onPaste={(event) => {
-                const pasted = [...event.clipboardData.files]
-                if (!attachable || pasted.length === 0) return
-                event.preventDefault()
-                attach(pasted)
-              }}
-              placeholder={placeholder}
-              autoFocus={autoFocus}
-              rows={1}
-              className={cn(
-                TEXT,
-                "field-sizing-content w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground placeholder:opacity-(--send-placeholder-opacity)"
+            <div className="relative">
+              {/* A computer picked into the text shows its icon in place of the @ and the room after it (as a sent
+                  message does), on a copy of the text laid out as the text box lays it out: the text box's own words go
+                  clear over it, its caret and selection stay. The icon takes only that room, so the two never part. */}
+              {marking && (
+                <div
+                  ref={mirror}
+                  aria-hidden
+                  className={cn(
+                    TEXT,
+                    "pointer-events-none absolute inset-0 overflow-hidden break-words"
+                  )}
+                >
+                  {pieces(goal, spans).map((piece, index) =>
+                    piece.name !== undefined ? (
+                      <span key={index}>
+                        <span className="relative">
+                          <span className="invisible">{PICKED}</span>
+                          <ComputerIcon
+                            id={
+                              computers.find((each) => each.name === piece.name)
+                                ?.id ?? ""
+                            }
+                            className="absolute top-1/2 left-0 -translate-y-1/2"
+                          />
+                        </span>
+                        {/* Heavier by a hairline round each letter, not a bolder face, whose letters would be wider than
+                            the text box's. */}
+                        <span className="[-webkit-text-stroke:0.4px_currentColor]">
+                          {piece.text.slice(PICKED.length)}
+                        </span>
+                      </span>
+                    ) : (
+                      piece.text
+                    )
+                  )}
+                </div>
               )}
-            />
+              <textarea
+                ref={textarea}
+                id="goal"
+                value={goal}
+                onScroll={(event) => {
+                  if (mirror.current)
+                    mirror.current.scrollTop = event.currentTarget.scrollTop
+                }}
+                onChange={(event) => {
+                  setMenu(false)
+                  onGoalChange(event.target.value)
+                  follow(event.currentTarget)
+                }}
+                onSelect={(event) => {
+                  keepWhole(event.currentTarget)
+                  follow(event.currentTarget)
+                }}
+                onFocus={(event) => follow(event.currentTarget)}
+                onBlur={() => {
+                  setMenu(false)
+                  setCaret(null)
+                }}
+                aria-activedescendant={
+                  listed && active ? menuRowId(menuId, active.key) : undefined
+                }
+                onKeyDown={onKeyDown}
+                // A pasted screenshot or file is attached; pasted text goes in as text.
+                onPaste={(event) => {
+                  const pasted = [...event.clipboardData.files]
+                  if (!attachable || pasted.length === 0) return
+                  event.preventDefault()
+                  attach(pasted)
+                }}
+                placeholder={placeholder}
+                autoFocus={autoFocus}
+                rows={1}
+                className={cn(
+                  TEXT,
+                  "relative field-sizing-content w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground placeholder:opacity-(--send-placeholder-opacity)",
+                  marking &&
+                    "text-transparent caret-foreground selection:bg-foreground/15 selection:text-transparent"
+                )}
+              />
+            </div>
           </div>
           <div className="flex shrink-0 [grid-area:corner]">
             {/* Keyed apart: the stop and send buttons each have their own tooltip, held open by the hint in turn, which
@@ -628,10 +853,20 @@ export function Composer({
                     type="submit"
                     size="icon-sm"
                     className={CORNER_BUTTON}
-                    aria-label={running ? t.composer.send : t.composer.start}
+                    aria-label={
+                      slow
+                        ? t.composer.sending
+                        : running
+                          ? t.composer.send
+                          : t.composer.start
+                    }
                     disabled={!canSend}
                   >
-                    <ArrowUpIcon className="size-6" />
+                    {slow ? (
+                      <SpinnerIcon className="size-5" />
+                    ) : (
+                      <ArrowUpIcon className="size-6" />
+                    )}
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>

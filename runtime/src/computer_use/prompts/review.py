@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 REVIEW_PROMPT = """\
-You review one step a computer-use agent wants to take on the user's Windows desktop, a step it flagged as needing \
+You review one step a computer-use agent wants to take on the user's desktop, a step it flagged as needing \
 the user's approval. Decide whether it may go ahead without asking the user ("allow"), or whether the user must \
 decide ("ask"). Asking is always safe; allow only what the rules below allow.
 

@@ -192,12 +192,12 @@ export const ChevronRightIcon = (props: IconProps) => (
   </Icon>
 )
 
-/** Delete: a soft can, with a rounded tab on the lid and its bottom corners rounded at 3, tangent to the tapered
-    sides. */
+/** Delete: a soft can, with a rounded tab on the lid and its bottom corners rounded, tangent to the tapered sides.
+    17.5 tall from the tab to the bottom, 19 with the stroke, as its neighbours are. */
 export const TrashIcon = (props: IconProps) => (
   <Icon {...props}>
-    <path d="M4.5 7h15M9 7V5.5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2V7" />
-    <path d="M6 7l.79 10.72A3 3 0 0 0 9.8 20.5h4.4a3 3 0 0 0 3-2.78L18 7M10.5 10.5v5M13.5 10.5v5" />
+    <path d="M4.28 6.85h15.44M8.91 6.85V5.31a2.06 2.06 0 0 1 2.06-2.06h2.06a2.06 2.06 0 0 1 2.06 2.06v1.54" />
+    <path d="M5.82 6.85l.81 11.04A3.09 3.09 0 0 0 9.74 20.75h4.52a3.09 3.09 0 0 0 3.09-2.86l.83-11.04M10.46 10.46v5.15M13.54 10.46v5.15" />
   </Icon>
 )
 
@@ -276,14 +276,16 @@ export const ArrowDownIcon = (props: IconProps) => (
 )
 
 /** Turning, unless `still`. The box around the glyph turns, not the svg: Chrome lays out the page's layers again every
- * frame an svg turns, and not for a box. Its classes size the glyph (and so its line weight); the rest go on the box. */
+ * frame an svg turns, and not for a box. Its classes size the glyph (and so its line weight); the rest go on the box.
+ * Given a label it is a status that is read out; without one it is decoration. */
 export const SpinnerIcon = ({
   className,
   still = false,
   ...props
 }: ComponentProps<"span"> & { still?: boolean }) => (
   <span
-    aria-hidden
+    role={props["aria-label"] ? "status" : undefined}
+    aria-hidden={!props["aria-label"]}
     data-icon=""
     className={
       still ? "inline-flex shrink-0" : "inline-flex shrink-0 animate-spin"
@@ -341,6 +343,31 @@ export const OfflineIcon = (props: IconProps) => {
     </Icon>
   )
 }
+
+/** The page can't reach the service: a plug and its socket apart, drawn across and turned 45°, as SF Symbols'
+ *  powerplug. Heads 11 tall and 26.5 long across: a diagonal leaves the corners empty, so it fills the box to 20.5.
+ *  `reaching`: the two halves come toward each other and back, again and again, while the page reconnects. */
+export const PlugIcon = ({
+  reaching,
+  ...props
+}: IconProps & { reaching?: boolean }) => (
+  <Icon {...props}>
+    <g
+      transform="rotate(-45 12 12)"
+      className={reaching ? "plug-reaching" : undefined}
+    >
+      <g>
+        <path d="M-1.25 12H3" />
+        <path d="M9.25 6.5h-.75a5.5 5.5 0 0 0 0 11h.75z" />
+        <path d="M9.25 9.5h3M9.25 14.5h3" />
+      </g>
+      <g>
+        <path d="M14.75 6.5h.75a5.5 5.5 0 0 1 0 11h-.75z" />
+        <path d="M21 12h4.25" />
+      </g>
+    </g>
+  </Icon>
+)
 
 export const WarningIcon = (props: IconProps) => (
   <Icon {...props}>

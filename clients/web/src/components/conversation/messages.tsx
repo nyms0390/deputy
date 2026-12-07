@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react"
+import { Fragment, useContext, useEffect, useRef, useState } from "react"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
@@ -41,12 +41,40 @@ import { MessageAttachments } from "@/components/attachments"
 import { CopyButton } from "@/components/copy-button"
 import { CitedMemoriesDialog } from "@/components/memory/lines"
 import { Markdown } from "@/components/markdown/markdown"
+import { ComputerIcon } from "@/components/computer-icon"
+import { ComputerNames, findNames, pieces } from "@/lib/mentions"
 
-// A message's actions show while the pointer is over it, the keyboard is in it or its menu is open, as the sidebar's
-// delete button does. Where nothing can hover (a touch screen) they stay. Their tooltips open below them, off the
+// A message's actions show while the pointer is over it, the keyboard is in it or its menu is open, as a sidebar
+// row's menu button does. Where nothing can hover (a touch screen) they stay. Their tooltips open below them, off the
 // message, unless there is no room there.
 const ON_HOVER =
   "transition-opacity duration-150 motion-reduce:transition-none [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 group-has-[:focus-visible]/message:opacity-100 group-has-[[data-popup-open]]/message:opacity-100"
+
+/** A message's words, each computer it names marked by the computer's icon: those it was sent naming, by id, when
+ * known (a name in the words may also start a longer one's); else each saved one written after an @. */
+function Mentioned({ text, ids }: { text: string; ids?: string[] }) {
+  const saved = useContext(ComputerNames)
+  const computers = ids ? saved.filter((each) => ids.includes(each.id)) : saved
+  const named = findNames(
+    text,
+    computers.map((each) => each.name)
+  )
+  return pieces(text, named).map((piece, index) => {
+    const id = computers.find((each) => each.name === piece.name)?.id
+    if (id === undefined) return piece.text
+    return (
+      // The computer's icon stands for the @, which stays for a copy of the words and for a screen reader.
+      <span
+        key={index}
+        className="inline-flex items-baseline gap-1.5 font-medium"
+      >
+        <ComputerIcon id={id} className="self-center" />
+        <span className="sr-only">@</span>
+        {piece.name}
+      </span>
+    )
+  })
+}
 
 export function UserMessage({
   text,
@@ -54,12 +82,14 @@ export function UserMessage({
   sentHere = false,
   run,
   attachments = [],
+  computers,
 }: {
   text: string
   time?: number // when it was sent; not yet known for one still waiting to be read
   sentHere?: boolean
   run?: string // whose files `attachments` are
   attachments?: Shown[]
+  computers?: string[] // the saved computers it was sent naming, by id; unknown until its log has it
 }) {
   return (
     <div
@@ -75,7 +105,7 @@ export function UserMessage({
         data-send-bubble={sentHere || undefined}
         className="max-w-[85%] rounded-3xl bg-bubble px-4 py-2.5 text-sm leading-6 whitespace-pre-wrap data-sending:pointer-events-none data-sending:relative data-sending:z-10"
       >
-        {text}
+        <Mentioned text={text} ids={computers} />
       </div>
       {/* Mirrors a reply's row, as the message sits on the other side: the buttons keep to the edge. */}
       <MessageActions

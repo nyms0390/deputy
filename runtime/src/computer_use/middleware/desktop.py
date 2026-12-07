@@ -59,9 +59,11 @@ class DesktopMiddleware(SubagentMiddleware):
         web_url: str,  # where the user watches and takes over
         confirm: Confirmations,
         inbox: Inbox,
+        desktop: str,  # its name, said when it drops
     ):
         super().__init__(log, inbox)
         self.executor = executor
+        self.desktop = desktop
         self.control = control
         self.web_url = web_url
         self.confirm = confirm
@@ -134,11 +136,11 @@ class DesktopMiddleware(SubagentMiddleware):
         Disconnected if it is not back in time."""
         if (await self.executor.computer.status()).connected:
             return False
-        self.log.note("The desktop is disconnected; waiting for it to reconnect.", "disconnected")
+        self.log.note(f"{self.desktop} is disconnected; waiting for it to reconnect.", "disconnected")
         # Back already between the two looks: gone for no time, but the line the log opened still closes.
         lost = await self.executor.wait_for_connection() or 0.0
-        self.log.note(f"The desktop reconnected after {lost:.0f}s; re-observing.", "reconnected", seconds=lost)
-        changes.append(disconnected_for(lost))
+        self.log.note(f"{self.desktop} reconnected after {lost:.0f}s; re-observing.", "reconnected", seconds=lost)
+        changes.append(disconnected_for(self.desktop, lost))
         return True
 
     async def stop(self, summary: str, reason: Stop, **data) -> dict:

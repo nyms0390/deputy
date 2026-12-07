@@ -1,24 +1,28 @@
 """Runs as folders: data/users/<user>/runs/<id>/steps.jsonl, one event per line; a user's folder is their whole view.
 An older format's records are left unlisted until `rebuild` erases them with their runs.
 Files go to a files store, by default beside the record. The list revision is the mtime of data/users/<user>/revision,
-so processes sharing the data see each other's changes. Projects are data/users/<user>/projects.json, rewritten
-under a lock. Records are parsed in a worker thread; appends stay on the event loop to keep their order."""
+so processes sharing the data see each other's changes. Projects and saved desktops are
+data/users/<user>/projects.json and desktops.json, each rewritten under a lock. Records are parsed in a worker thread;
+appends stay on the event loop to keep their order."""
 
 import asyncio
-import contextlib
 import fcntl
 import json
 import os
 import shutil
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from pathlib import Path
 
+from computer_use.users import user_id
 from computer_use.files import FileStore
+from computer_use.files.local import atomic_write
+from computer_use.storage.desktops import DesktopNameTaken, DesktopSpec, Sealer, Secrets, record, secrets_of, spec_of
 from computer_use.storage import (
     ALL, HITS, LISTED, PAGE, Conversation, Cursor, Event, Hit, Page, Project, RunFiles, RunId, RunSummary, Thread,
-    conversations_of, decode_cursor, named, page_of, project_name, said, snippet, summarize, supported, user_id,
+    conversations_of, decode_cursor, named, page_of, project_name, said, snippet, summarize, supported,
 )
 
 
@@ -213,63 +217,119 @@ class FileRuns(RunFiles):
         os.utime(self.revision_path, ns=(self._last_revision, self._last_revision))
 
 
+def _rows(path: Path) -> list[dict]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+
+
+def _projects(path: Path) -> list[Project]:
+    return [Project(**row) for row in _rows(path)]
+
+
+async def _edit[T, R](path: Path, read: Callable[[Path], list[T]], change: Callable[[list[T]], R]) -> R:
+    """Read, edit and publish under one file lock. A waiting writer leaves the event loop free."""
+    def apply() -> R:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            rows = read(path)
+            result = change(rows)
+            atomic_write(path, json.dumps(rows, default=asdict, ensure_ascii=False).encode("utf-8"))
+            return result
+
+    return await asyncio.to_thread(apply)
+
+
 class FileProjectStore:
     def __init__(self, data_dir: Path):
         self.users = data_dir / "users"
 
-    async def close(self) -> None:
-        pass
-
     def _path(self, user: str) -> Path:
         return self.users / user_id(user) / "projects.json"
 
-    def _read(self, user: str) -> list[Project]:
-        try:
-            return [Project(**each) for each in json.loads(self._path(user).read_text(encoding="utf-8"))]
-        except FileNotFoundError:
-            return []
-
-    @contextlib.contextmanager
-    def _changing(self, user: str):
-        """The user's projects to edit in place, written back under a lock."""
-        path = self._path(user)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with (path.parent / "projects.lock").open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            projects = self._read(user)
-            yield projects
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text(json.dumps([asdict(each) for each in projects], ensure_ascii=False), encoding="utf-8")
-            os.replace(temporary, path)
-
     async def list(self, user: str) -> list[Project]:
-        return self._read(user)
+        return _projects(self._path(user))
 
     async def get(self, user: str, id: str) -> Project | None:
         return next((each for each in await self.list(user) if each.id == id), None)
 
     async def create(self, user: str, name: str) -> Project:
         name = project_name(name)
-        with self._changing(user) as projects:
+
+        def add(projects: list[Project]) -> Project:
             if found := next((each for each in projects if each.name == name), None):
                 return found
-            projects.append(project := Project(uuid.uuid4().hex, name, time.time()))
-        return project
+            project = Project(uuid.uuid4().hex, name, time.time())
+            projects.append(project)
+            return project
+
+        return await _edit(self._path(user), _projects, add)
 
     async def rename(self, user: str, id: str, name: str) -> Project | None:
         name = project_name(name)
-        with self._changing(user) as projects:
+
+        def rename(projects: list[Project]) -> Project | None:
             index = next((n for n, each in enumerate(projects) if each.id == id), None)
             if index is None:
                 return None
             if any(each.name == name and each.id != id for each in projects):
                 raise ValueError(f"another project is named {name}")
             projects[index] = renamed = replace(projects[index], name=name)
-        return renamed
+            return renamed
+
+        return await _edit(self._path(user), _projects, rename)
 
     async def delete(self, user: str, id: str) -> bool:
-        with self._changing(user) as projects:
+        def remove(projects: list[Project]) -> bool:
             index = next((n for n, each in enumerate(projects) if each.id == id), None)
             if index is not None:
                 del projects[index]
-        return index is not None
+            return index is not None
+
+        return await _edit(self._path(user), _projects, remove)
+
+
+class FileDesktopStore:
+    """A user's desktops in data/users/<user>/desktops.json, their secrets sealed."""
+
+    def __init__(self, data_dir: Path, sealer: Sealer | None):
+        self.users = data_dir / "users"
+        self.sealer = sealer
+
+    def _path(self, user: str) -> Path:
+        return self.users / user_id(user) / "desktops.json"
+
+    async def list(self, user: str) -> list[DesktopSpec]:
+        return [spec_of(each) for each in _rows(self._path(user))]
+
+    async def get(self, user: str, id: str) -> DesktopSpec | None:
+        return next((each for each in await self.list(user) if each.id == id), None)
+
+    async def save(self, user: str, spec: DesktopSpec, secrets: Secrets = Secrets()) -> DesktopSpec:
+        def write(stored: list[dict]) -> DesktopSpec:
+            index = next((n for n, each in enumerate(stored) if each["id"] == spec.id), None)
+            kept = record(user, spec, secrets, None if index is None else stored[index], self.sealer)
+            if any(row["name"] == kept["name"] and row["id"] != spec.id for row in stored):
+                raise DesktopNameTaken(kept["name"])
+            if index is None:
+                stored.append(kept)
+            else:
+                stored[index] = kept
+            return spec_of(kept)
+
+        return await _edit(self._path(user), _rows, write)
+
+    async def secrets(self, user: str, id: str) -> Secrets:
+        found = next((each for each in _rows(self._path(user)) if each["id"] == id), None)
+        return secrets_of(found, user, self.sealer) if found else Secrets("", "")
+
+    async def delete(self, user: str, id: str) -> bool:
+        def remove(stored: list[dict]) -> bool:
+            index = next((n for n, each in enumerate(stored) if each["id"] == id), None)
+            if index is not None:
+                del stored[index]
+            return index is not None
+
+        return await _edit(self._path(user), _rows, remove)

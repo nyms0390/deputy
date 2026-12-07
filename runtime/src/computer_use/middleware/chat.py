@@ -1,12 +1,11 @@
-"""The main agent's turns: what the user sends and tasks report while it works, messages that name an agent handed to
-it, the limit on hand-overs, and every message logged as it arrives."""
+"""The main agent's turns: what the user sends and tasks report while it works, the computers a message names, the limit
+on hand-overs, and every message logged as it arrives."""
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
 
 from langchain.agents.middleware import AgentMiddleware, hook_config
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
@@ -26,23 +25,18 @@ from computer_use.tools.tasks import START_TASK, STOP_TASK, TELL_TASK
 # handed over while none of the run's tasks runs count: work handed over while some run spreads past the most tasks at
 # once.
 ROUNDS_PER_STEP = 2
-MENTION_TITLE = 20
 
 
-@dataclass(frozen=True)
-class Mention:
-    """The agent a message the user sends straight to it goes to, and what the main agent hears of it: that it hands
-    the message over in this reply (`asked`), or that the runtime did as it did not (`handed`)."""
+# The runtime's note after a message that names computers, as logged.
+COMPUTERS_NAMED = "computers_named"
+# What the main agent is told of the saved computers a user's message names by id: None when it names none of them.
+Named = Callable[[Sequence[str]], Awaitable[str | None]]
 
-    agent: str
-    asked: str
-    handed: str
 
-    @staticmethod
-    def title(message: str) -> str:
-        """The title of a message the runtime hands over itself: its first words."""
-        words = " ".join(message.split())
-        return words if len(words) <= MENTION_TITLE else words[:MENTION_TITLE - 1] + "…"
+async def named_note(named: Named | None, computers: Sequence[str]) -> HumanMessage | None:
+    """The runtime's note on the saved computers a message names; None when it names none."""
+    said = await named(computers) if named is not None and computers else None
+    return runtime_message(said, COMPUTERS_NAMED) if said else None
 
 
 def over_limit(request, idle: set[str]) -> ToolMessage | None:
@@ -96,45 +90,40 @@ class RestartingDraft(AgentMiddleware):
 
 
 class ChatMiddleware(AgentMiddleware):
-    """Handle steering, task reports, delegation limits, a message sent straight to an agent, and logging."""
+    """Handle steering, task reports, delegation limits, the computers a message names, and logging."""
 
     def __init__(
-        self, log: Trajectory, inbox: Inbox, background: Background, given: int, mentioned: set[str], draft: Draft,
-        hand_mentioned: Callable[[str], Awaitable[str]], date: str, mention: Mention | None, idle: set[str],
-        calls: set[asyncio.Future],
+        self, log: Trajectory, inbox: Inbox, background: Background, given: int, draft: Draft, date: str,
+        named: Named | None, idle: set[str], calls: set[asyncio.Future],
     ):
         super().__init__()
         self.log = log
         self.inbox = inbox
         self.background = background
         self.given = given  # messages the turn started with, logged already
-        self.mentioned = mentioned  # the ids of the user's messages sent straight to an agent, not handed over yet
-        self.hand_mentioned = hand_mentioned  # hands such messages over when the main agent's reply does not
         self.date = date  # fixed for the session, appended after the rules and recalled memory
-        self.notes: list[HumanMessage] = []  # the runtime's words for its next call, after its last calls' results
         self.draft = draft
         self.busy = False  # whether tasks ran when the main agent's model was last called
         self.idle = idle  # its replies written while none ran, whose hand-overs count (over_limit), across turns
         self.calls = calls  # its task tools' calls under way, each to finish even if the turn is stopped
-        self.mention = mention  # the agent such messages go to, if any
+        self.named = named  # what a message's named computers come with
 
     @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state, runtime) -> dict | None:
-        """Inject what arrived since the last call: task reports, the runtime's notes, and the user's messages word for
-        word. With none, a turn that has just handed work over or told a task something ends there: nothing asks the
+        """Inject what arrived since the last call: task reports, and the user's messages word for word, each with the
+        computers it names. With none, a turn that has just handed work over or told a task something ends there: nothing asks the
         main agent for more until a task ends or the user writes."""
         messages = self.background.reports()
         for message in messages:
             await self.log.input(message, "task-ended", MAIN)
-        for note in self.notes:
-            await self.log.input(note, "mention-handed", MAIN)
-        messages += self.notes
-        self.notes = []
         sent = self.inbox.take(MAIN)
         for each in sent:
             message = HumanMessage(content=each.text, id=each.id)
             await self.log.input(message, "message", MAIN)
             messages.append(message)
+            if (note := await named_note(self.named, each.computers)) is not None:
+                await self.log.input(note, COMPUTERS_NAMED, MAIN)
+                messages.append(note)
         if sent and (status := await self.background.status()) is not None:
             await self.log.input(status, "task-status", MAIN)
             messages.append(status)
@@ -160,7 +149,6 @@ class ChatMiddleware(AgentMiddleware):
             self.log.cut()
             raise
 
-    @hook_config(can_jump_to=["model"])
     async def aafter_model(self, state, runtime) -> dict | None:
         for message in state["messages"][self.given:]:
             if isinstance(message, AIMessage) and message.id not in self.log.recorded:
@@ -168,28 +156,7 @@ class ChatMiddleware(AgentMiddleware):
         if isinstance(newest := state["messages"][-1], AIMessage) and not self.busy:
             self.idle.add(newest.id)
         self.draft.clear()  # in the same step as the log line, so the page never has both or neither
-        if isinstance(newest, AIMessage) and self.mentioned:
-            return await self.to_the_mentioned(state["messages"], newest)
         return None
-
-    async def to_the_mentioned(self, messages: list[BaseMessage], reply: AIMessage) -> dict | None:
-        """The user's message sent straight to an agent goes to it: by the main agent's reply, or, when the reply hands none
-        over (a plan written first is not that reply yet), by the runtime, as they are. The main agent hears so at once
-        when its reply called nothing, else after the results of what it called."""
-        if {call["name"] for call in reply.tool_calls} == {WRITE_PLAN}:
-            return None
-        asked = [message.text for message in messages if message.id in self.mentioned]
-        self.mentioned.clear()
-        handing = (call["args"].get("agent") for call in reply.tool_calls if call["name"] == START_TASK)
-        if self.mention.agent in handing:
-            return None
-        handed = await self.hand_mentioned("\n\n".join(asked))
-        note = runtime_message(self.mention.handed + handed, "mention_handed")
-        if reply.tool_calls:
-            self.notes.append(note)
-            return None
-        await self.log.input(note, "mention-handed", MAIN)
-        return {"messages": [note], "jump_to": "model"}
 
     async def awrap_tool_call(self, request, handler):
         if request.tool_call["name"] not in (START_TASK, TELL_TASK, STOP_TASK):

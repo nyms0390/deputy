@@ -6,6 +6,7 @@ access is on the server's event loop, so no lock is needed."""
 import asyncio
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from computer_use.storage import MAIN
@@ -22,6 +23,7 @@ class Message:
     time: float
     read_by: set[str] = field(default_factory=set)
     queued: bool = False
+    computers: tuple[str, ...] = ()  # the saved computers it names, by id
 
 
 class Inbox:
@@ -33,11 +35,12 @@ class Inbox:
         self.log: Trajectory | None = None  # where the first read of each message is logged, once the run has one
         self._arrived = asyncio.Event()
 
-    def put(self, text: str, queued: bool = False) -> Message | None:
-        """Take a message for the run, or `queued` for the next one; None once the run has ended."""
+    def put(self, text: str, queued: bool = False, computers: Sequence[str] = ()) -> Message | None:
+        """Take a message for the run, or `queued` for the next one, naming `computers` by id; None once the run has
+        ended."""
         if self.closed:
             return None
-        message = Message(str(uuid.uuid4()), text, time.time(), queued=queued)
+        message = Message(str(uuid.uuid4()), text, time.time(), queued=queued, computers=tuple(computers))
         self._messages.append(message)
         if not queued:
             self._arrived.set()
@@ -59,7 +62,7 @@ class Inbox:
         new = [message for message in self._steering() if reader not in message.read_by]
         for message in new:
             if not message.read_by and self.log is not None:
-                self.log.message(message.id, message.text, message.time)
+                self.log.message(message.id, message.text, message.time, message.computers)
             message.read_by.add(reader)
         return new
 

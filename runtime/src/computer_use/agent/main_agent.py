@@ -15,7 +15,7 @@ from computer_use.agent import title
 from computer_use.agent.background import Background
 from computer_use.agent.blackboard import Blackboard
 from computer_use.agent.coding_agent import CodingAgent
-from computer_use.agent.computer_agent import MENTION, ComputerAgent, DesktopResource
+from computer_use.agent.computer_agent import ComputerAgent, DesktopPicker
 from computer_use.agent.history import Earlier, take_up
 from computer_use.agent.inbox import Inbox
 from computer_use.agent.models import MAIN_AGENT, build_chat_model, chosen
@@ -24,15 +24,14 @@ from computer_use.agent.session import Opening, Session
 from computer_use.agent.subagent import MakeAgent, Subagent, TaskContext
 from computer_use.agent.tracing import configure_tracing
 from computer_use.agent.trajectory import MAIN, Listener, Trajectory
-from computer_use.computers import Computer
+from computer_use.desktops import Desktops, system_of
 from computer_use.config import Approvals, RunChoices, Settings
-from computer_use.desktop.control import Control, RunLock, hand_over
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
-from computer_use.native.lease import Lease
 from computer_use.memory import MemoryStore
 from computer_use.middleware.memory import UserMemory
 from computer_use.middleware.skills import SkillsMiddleware
+from computer_use.prompts.computer import computers_named, listed_computers
 from computer_use.prompts.main import MAIN_PROMPT
 from computer_use.sandbox import CodeRunner, CodeRunnerError
 from computer_use.tools.coding import Attached
@@ -64,18 +63,15 @@ async def run_turn(
     message: str,
     *,
     max_steps: int,
-    computer: Computer,
-    control: Control,
+    desktops: Desktops,
     store: Runs,
     listeners: Sequence[Listener] = (),
     thread: str | None = None,
-    force_computer: bool = False,
-    take_control: bool = False,
+    computers: Sequence[str] = (),
     inbox: Inbox | None = None,
     draft: Draft | None = None,
     code_runner: CodeRunner | None = None,
     judge: ScreenJudge | None = None,
-    windows: Lease | None = None,
     ocr: TextReader | None = None,
     choices: RunChoices = RunChoices(),
     titles: title.Titles | None = None,
@@ -90,80 +86,88 @@ async def run_turn(
     """Answer a message, continuing `thread` when given; the run belongs to the store's user, in `project` when it
     begins a conversation there.
 
-    Raises ValueError if the thread cannot be continued, and DesktopBusy if force_computer finds the RunLock held. take_control transfers ownership only after the lock is acquired. Failure or
-    cancellation stops the tasks and closes the log with usage, then raises.
+    Raises ValueError if the thread cannot be continued. `computers`: the saved computers the message names, by id, which
+    the main agent is told of; whether the work needs a computer, and which, is its call. Failure or cancellation stops the tasks and closes the log with usage, then
+    raises.
 
     `max_steps` limits each task. `choices` fixes the models for the session; `approvals` is read for each step."""
     configure_tracing()
     earlier = await take_up(store, thread) if thread is not None else Earlier()
     main = chosen(settings, MAIN_AGENT, choices.agents)  # the main agent's, for the whole session
     inbox = inbox if inbox is not None else Inbox()
-    lock = RunLock(settings.run_lock_path)
     draft = draft if draft is not None else Draft()
     approvals = approvals if approvals is not None else lambda: choices.approvals
-    if force_computer:
-        lock.acquire()
+    log = await Trajectory.open(store, listeners)
+    computer_model = chosen(settings, ComputerAgent.agent, choices.agents).model
+    log.start(message, thread, computer_model, main.model, computers, choices.approvals, project, sent=sent)
+    log.uses(main.model, MAIN)
+    thread = thread or log.run
+    if titles is not None:
+        titles.start(log, thread)
+    background = Background()
+    blackboard = Blackboard(store, thread, log.run, Plan(), background)
+    blackboard.add_turns(earlier.logs)
+    context = TaskContext(
+        settings=settings, thread=thread, request=message, max_steps=max_steps, user=inbox, choices=choices,
+        blackboard=blackboard,
+    )
+    # Each computer task's desktop: the one its hand-over names, else the only one saved, connected as the task first
+    # needs it.
+    picker = DesktopPicker(desktops, store.user)
+    agents: dict[type[Subagent], MakeAgent] = {
+        ComputerAgent: lambda task, taught, held: ComputerAgent(
+            context, task, taught, held.desktop, approvals, judge, ocr,
+        ),
+    }
+
+    async def listed() -> str | None:
+        """The user's computers, for the main agent to name one, while there are several to choose from."""
+        saved = await desktops.store.list(store.user)
+        if len(saved) < 2:
+            return None
+        return listed_computers([(each.name, each.id, system_of(each)) for each in saved])
+
+    async def named(ids: Sequence[str]) -> str | None:
+        """What the main agent is told of the saved computers a message names: which they are, by name and id."""
+        saved = {each.id: each.name for each in await desktops.store.list(store.user)}
+        found = [(saved[id], id) for id in dict.fromkeys(ids) if id in saved]
+        return computers_named(found) if found else None
+
+    # Offered while the runner is down too: a task then fails at once, saying so, rather than going to the desktop.
+    attached = None
+    if code_runner is not None:
+        attached = Attached(code_runner, store, thread, earlier.logs,
+                            [each for each in media if "filename" in each], log.run)
+        agents[CodingAgent] = lambda task, taught, _: CodingAgent(context, task, taught, code_runner, attached, ocr)
+    # A message that continues a conversation is in the conversation's project, as its first turn says.
+    if earlier.logs:
+        project = earlier.project
+    remembering = (
+        UserMemory(memory, store.user, project, thread, learn=choices.learn, use=choices.recall)
+        if memory is not None else None
+    )
+
+    async def stored() -> None:
+        """The message and its files are in the run's store: its uploads can go, and its files to the folder."""
+        if kept is not None:
+            await kept()
+        if attached is not None:
+            with contextlib.suppress(CodeRunnerError):  # left for a coding task, which says the runner is down
+                await attached.put_new()
+
+    session = Session(
+        partial(main_agent, build_chat_model(main, settings, stream=True)), first=log, thread=thread,
+        agents=agents, resources={ComputerAgent.agent: picker.pick},
+        named=named, computers=listed,
+        inbox=inbox, draft=draft, choices=choices,
+        models=(computer_model, main.model), memory=remembering, project=project,
+        watch=settings.web_url, background=background, blackboard=blackboard,
+    )
+    if opened is not None:  # the caller's hold on it, to stop its turn or a task on its own
+        opened(session)
     try:
-        # Control is not taken unasked: a task that starts while the user has the desktop waits until they return it.
-        if take_control and lock.held:
-            await hand_over(control, computer, "agent", "returned by user")
-        log = await Trajectory.open(store, listeners)
-        if lock.held:
-            lock.name(log.run)
-        computer_model = chosen(settings, ComputerAgent.agent, choices.agents).model
-        log.start(message, thread, computer_model, main.model, force_computer, choices.approvals, project, sent=sent)
-        log.uses(main.model, MAIN)
-        thread = thread or log.run
-        if titles is not None:
-            titles.start(log, thread)
-        background = Background()
-        blackboard = Blackboard(store, thread, log.run, Plan(), background)
-        blackboard.add_turns(earlier.logs)
-        context = TaskContext(
-            settings=settings, thread=thread, request=message, max_steps=max_steps, user=inbox, choices=choices,
-            blackboard=blackboard,
-        )
-        agents: dict[type[Subagent], MakeAgent] = {
-            ComputerAgent: lambda task, taught: ComputerAgent(
-                context, task, taught, computer, control, approvals, judge, windows, ocr,
-            ),
-        }
-        # Offered while the runner is down too: a task then fails at once, saying so, rather than going to the desktop.
-        attached = None
-        if code_runner is not None:
-            attached = Attached(code_runner, store, thread, earlier.logs,
-                                [each for each in media if "filename" in each], log.run)
-            agents[CodingAgent] = lambda task, taught: CodingAgent(
-                context, task, taught, code_runner, attached, ocr,
-            )
-        # A message that continues a conversation is in the conversation's project, as its first turn says.
-        if earlier.logs:
-            project = earlier.project
-        remembering = (
-            UserMemory(memory, store.user, project, thread, learn=choices.learn, use=choices.recall)
-            if memory is not None else None
-        )
-
-        async def stored() -> None:
-            """The message and its files are in the run's store: its uploads can go, and its files to the folder."""
-            if kept is not None:
-                await kept()
-            if attached is not None:
-                with contextlib.suppress(CodeRunnerError):  # left for a coding task, which says the runner is down
-                    await attached.put_new()
-
-        session = Session(
-            partial(main_agent, build_chat_model(main, settings, stream=True)), first=log, thread=thread,
-            agents=agents, resources={ComputerAgent.agent: DesktopResource(computer, lock)}, mention=MENTION,
-            inbox=inbox, draft=draft, choices=choices,
-            models=(computer_model, main.model), memory=remembering, project=project,
-            watch=settings.web_url, background=background, blackboard=blackboard,
-        )
-        if opened is not None:  # the caller's hold on it, to stop its turn or a task on its own
-            opened(session)
-        reply = await session.run(Opening(message, force_computer, earlier, media, stored if media else None))
-        return TurnResult(reply, log.run)
-    finally:
-        if lock.held:
-            lock.release()
+        reply = await session.run(Opening(message, computers, earlier, media, stored if media else None))
+    finally:  # a task that never got to run, or ended without letting go, still frees its desktop
+        picker.release()
+    return TurnResult(reply, log.run)
 

@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist"
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url"
 
@@ -170,19 +176,21 @@ function Page({
 
 /** A PDF's pages, one under another, as wide as the panel or at `zoom` of their printed size: drawn here, the same in
  * every browser, rather than by a browser's own viewer, which some have not (a phone's). Says what share of the
- * printed size fits the panel (`onFit`), for the zoom's menu. */
+ * printed size fits the panel (`onFit`), for the zoom's menu, and which page is in view (`onPage`). */
 export function PdfPages({
   data,
   name,
   memory,
   zoom,
   onFit,
+  onPage,
 }: {
   data: ArrayBuffer
   name: string
   memory: string // whose place it keeps (zoomOf)
   zoom: Zoom
   onFit: (percent: number) => void
+  onPage: (page: { at: number; of: number }) => void
 }) {
   const t = useT()
   const [doc, setDoc] = useState<{ doc: PDFDocumentProxy; first: Size } | null>(
@@ -242,6 +250,24 @@ export function PdfPages({
         left: scroller.scrollLeft,
       })
   }
+  // The page across the middle of the view, or the last one begun above it; said only when it changes, as a scroll
+  // fires many times a page.
+  const shownPage = useRef("")
+  const showPage = () => {
+    const pages = scroller?.firstElementChild?.children
+    if (!scroller || !pages?.length) return
+    const middle =
+      scroller.getBoundingClientRect().top + scroller.clientHeight / 2
+    let at = 1
+    while (at < pages.length && pages[at].getBoundingClientRect().top <= middle)
+      at++
+    if (shownPage.current === `${at}/${pages.length}`) return
+    shownPage.current = `${at}/${pages.length}`
+    onPage({ at, of: pages.length })
+  }
+  // Also once laid out, and as a zoom or a wider panel changes the pages' heights.
+  const showPageNow = useEffectEvent(showPage)
+  useEffect(() => showPageNow(), [laidOut, zoom, column, doc])
   if (failed)
     return (
       <p className="flex size-full items-center justify-center text-sm text-muted-foreground">
@@ -262,7 +288,10 @@ export function PdfPages({
     // panel, the pages scroll sideways too, from their left edge.
     <div
       ref={setScroller}
-      onScroll={keepPlace}
+      onScroll={() => {
+        keepPlace()
+        showPage()
+      }}
       aria-label={name}
       className="-mx-4 h-full overflow-auto px-4 py-2"
     >

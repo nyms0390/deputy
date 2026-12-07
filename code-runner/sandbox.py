@@ -1,11 +1,13 @@
 """Run a command confined to its conversation's folder: it may read and run the system, and read and write only that
-folder (Landlock). Where the kernel has Landlock ABI 6 (Linux 6.12), it may also signal only its own processes.
+folder, whose files it may not execute (Landlock). Where the kernel has Landlock ABI 6 (Linux 6.12), it may also
+signal only its own processes. Each file it writes stops at FILE_LIMIT bytes.
 
 Usage: python3 sandbox.py FOLDER COMMAND [ARG ...]. A kernel without Landlock refuses the command rather than run it
 unconfined."""
 
 import ctypes
 import os
+import resource
 import struct
 import sys
 
@@ -19,6 +21,8 @@ SCOPE_ABSTRACT_UNIX_SOCKET, SCOPE_SIGNAL = 1 << 0, 1 << 1
 # /dev/null. Everything else, other conversations' folders and the runner's socket among them, stays out of reach.
 SYSTEM = {"/usr": EXECUTE | READ_FILE | READ_DIR, "/etc": READ_FILE | READ_DIR, "/proc": READ_FILE | READ_DIR,
           "/dev": READ_FILE | WRITE_FILE | READ_DIR}
+# The working folders' volume has no size of its own: this bounds a file written without end, not the folder.
+FILE_LIMIT = 512 * 1024 * 1024
 
 libc = ctypes.CDLL(None, use_errno=True)
 
@@ -40,7 +44,7 @@ def confine(folder: str) -> None:
     rights = handled(abi)
     attr = struct.pack("QQQ", rights, 0, SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL) if abi >= 6 else struct.pack("Q", rights)
     ruleset = call(CREATE, ctypes.c_char_p(attr), len(attr), 0)
-    for path, allowed in [*SYSTEM.items(), (folder, rights)]:
+    for path, allowed in [*SYSTEM.items(), (folder, rights & ~EXECUTE)]:
         parent = os.open(path, os.O_PATH | os.O_CLOEXEC)
         try:
             call(ADD, ruleset, PATH_BENEATH, ctypes.c_char_p(struct.pack("=Qi", allowed & rights, parent)), 0)
@@ -55,4 +59,5 @@ def confine(folder: str) -> None:
 if __name__ == "__main__":
     folder, *command = sys.argv[1:]
     confine(folder)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_LIMIT, FILE_LIMIT))
     os.execvp(command[0], command)

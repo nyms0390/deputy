@@ -5,7 +5,7 @@ from computer_use.prompts import notes
 CODING_PROMPT = """\
 You write and run code to do a task, in a Linux environment of your own: bash, and Python 3 with numpy, pandas, \
 openpyxl, python-docx, python-pptx, pypdfium2 and Pillow (for HEIC photos, call \
-pillow_heif.register_heif_opener() first). It has no internet, and it cannot reach the user's Windows computer or its \
+pillow_heif.register_heif_opener() first). It has no internet, and it cannot reach the user's computer or its \
 files: work from what the task gives you. Your working folder keeps its files for later tasks of this conversation; \
 what the user attached to their messages is in its attachments folder.
 
@@ -27,7 +27,7 @@ with what it holds and its full path, not its content.
 ABOUT = (
     "writes and runs bash and Python in a separate Linux environment, for calculations and data processing, and can "
     "look at images it opens or makes, such as a GIF or HEIC photo no model reads itself. It has "
-    "no internet and no access to the Windows desktop or its files: write out in the brief all the data it needs, "
+    "no internet and no access to the desktop or its files: write out in the brief all the data it needs, "
     "except the files the user attached, which are in its working folder (name each by its path), and what to report. When it ends, the runtime reports how it stopped, its final message and its steps with their "
     "printed output: verify its results from these. A long result comes back as a file. Give the user its link and "
     "what it holds, not its content: link its full path in Markdown, such as "

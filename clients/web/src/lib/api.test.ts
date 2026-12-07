@@ -1,24 +1,73 @@
 import { describe, expect, it, vi } from "vitest"
 
 import {
+  api,
   approvalFor,
+  desktopFor,
   runningOf,
+  shownDesktop,
   userSince,
   waitingOf,
+  waitingsOf,
   waitingSession,
+  type DesktopStatus,
   type Status,
 } from "@/lib/api"
 
-// The API's requests carry the browser's choices, which these selectors don't touch.
-vi.mock("@/lib/choices", () => ({ currentChoices: () => ({}) }))
+it("sends the dispatcher's choices and keeps a queued message in its thread", async ({
+  onTestFinished,
+}) => {
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ id: "r", thread: "t", message: "m" }))
+  onTestFinished(() => send.mockRestore())
+  const choices = {
+    agents: { main: { effort: "high" } },
+    approvals: "auto",
+    commands: false,
+    memory: { learn: false, use: true },
+  } as const
+  await api.start({
+    choices,
+    goal: "next",
+    thread: "t",
+    project: "p",
+    queue: true,
+    attachments: ["upload"],
+    computers: ["pc"],
+  })
+  const [url, request] = send.mock.calls[0]
+  expect([url, request?.method]).toEqual(["/api/runs", "POST"])
+  expect(JSON.parse(String(request?.body))).toEqual({
+    goal: "next",
+    thread: "t",
+    queue: true,
+    attachments: ["upload"],
+    computers: ["pc"],
+    ...choices,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  })
+})
 
-const status = (part: Partial<Status>) =>
+const desktop = (part: Partial<DesktopStatus>) =>
   ({
-    running: [],
+    id: "pc",
+    name: "PC",
+    os: "windows",
+    computer: { connected: true, detail: "", final: false },
+    active: null,
     control: { owner: "agent", since: 100, reason: "" },
     approval: null,
+    windows_tools: null,
     ...part,
-  }) as Status
+  }) as DesktopStatus
+
+// One computer connected: `part` is the status's, or that computer's.
+const status = ({
+  running = [],
+  ...pc
+}: Pick<Partial<Status>, "running"> & Partial<DesktopStatus>) =>
+  ({ running, desktops: [desktop(pc)] }) as Status
 
 describe("status selectors", () => {
   const running = status({
@@ -48,7 +97,7 @@ describe("status selectors", () => {
       turn: "r2",
       tasks: [] as string[],
     } as Status["running"][number]
-    const approval = { id: "a", run: "task-1" } as Status["approval"]
+    const approval = { id: "a", run: "task-1" } as DesktopStatus["approval"]
     expect(waitingSession(status({ running: [other, asking], approval }))).toBe(
       asking
     )
@@ -66,19 +115,57 @@ describe("status selectors", () => {
   })
 
   it("says since when the user has had the desktop", () => {
-    expect(userSince(status({}))).toBeNull()
+    expect(userSince(desktop({}))).toBeNull()
     expect(
-      userSince(status({ control: { owner: "user", since: 42, reason: "" } }))
+      userSince(desktop({ control: { owner: "user", since: 42, reason: "" } }))
     ).toBe(42)
     expect(userSince(null)).toBeNull()
   })
 
   it("gives the step one of a session's logs waits to have approved", () => {
-    const approval = { id: "a", run: "task-1" } as Status["approval"]
+    const approval = { id: "a", run: "task-1" } as DesktopStatus["approval"]
     const waiting = status({ approval })
-    expect(approvalFor(waiting, ["turn-1", "task-1"])).toBe(approval)
+    expect(approvalFor(waiting, ["turn-1", "task-1"])).toEqual({
+      ...approval,
+      desktop: "pc",
+      on: null, // one computer: no need to say which
+    })
     expect(approvalFor(waiting, ["turn-2"])).toBeNull()
     expect(approvalFor(waiting, [])).toBeNull()
+  })
+})
+
+describe("a task's computer", () => {
+  // The task works on A; the user has taken B, whose tab the panel shows.
+  const a = desktop({ id: "a", active: "task-1" })
+  const b = desktop({
+    id: "b",
+    active: "task-2",
+    control: { owner: "user", since: 42, reason: "taken over from web" },
+    computer: { connected: false, detail: "gone", final: false },
+  })
+  const two = { running: [], desktops: [a, b] } as unknown as Status
+
+  it("is its own, whichever tab is shown", () => {
+    expect(shownDesktop(two, "b", null)).toBe(b)
+    const own = desktopFor(two, ["task-1"])
+    expect(own).toBe(a)
+    expect(userSince(own)).toBeNull()
+    expect(own?.computer.connected).toBe(true)
+  })
+
+  it("is none for a log that has no computer", () => {
+    expect(desktopFor(two, ["task-3"])).toBeNull()
+    expect(desktopFor(two, [])).toBeNull()
+    expect(desktopFor(null, ["task-1"])).toBeNull()
+  })
+
+  it("is the one shown while no tab is chosen, then the first", () => {
+    const session = { run: "r1", thread: "t1", turn: "r1", tasks: ["task-2"] }
+    const working = { ...two, running: [session] } as unknown as Status
+    expect(shownDesktop(working, null, "t1")).toBe(b)
+    expect(shownDesktop(working, "gone", "t2")).toBe(a)
+    expect(shownDesktop({ ...two, desktops: [] }, null, null)).toBeNull()
   })
 })
 
@@ -87,16 +174,46 @@ describe("waitingOf", () => {
     waitingOf(
       status({
         active: "r1",
-        control: { owner: "user", since: 100, reason, ready: true },
-      } as Partial<Status>)
+        control: { owner: "user", since: 100, reason },
+      })
     )
 
   it("waits for the user only when the agent asked them to take over", () => {
     expect(taken("Please sign in.")).toMatchObject({
       for: "takeover",
       reason: "Please sign in.",
+      desktop: "pc",
     })
     expect(taken("taken over from web")).toBeNull()
     expect(taken("taken over from cli")).toBeNull()
+  })
+})
+
+describe("waitingsOf", () => {
+  it("lists every computer's wait, so a later one is not hidden by an earlier", () => {
+    const control = { owner: "agent", since: 0, reason: "" }
+    const both = {
+      running: [],
+      desktops: [
+        {
+          id: "a",
+          name: "A",
+          active: "r1",
+          control,
+          approval: { id: "s1", run: "r1", consequence: "Send it" },
+        },
+        {
+          id: "b",
+          name: "B",
+          active: "r2",
+          control: { owner: "user", since: 5, reason: "Please sign in." },
+          approval: null,
+        },
+      ],
+    } as unknown as Status
+    expect(waitingsOf(both).map((each) => [each.desktop, each.for])).toEqual([
+      ["a", "approval"],
+      ["b", "takeover"],
+    ])
   })
 })

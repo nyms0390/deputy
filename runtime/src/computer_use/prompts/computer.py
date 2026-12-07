@@ -1,9 +1,10 @@
 """The computer-use agent's instructions, what the main agent is told of it, and the runtime's notes in its tasks."""
 
+from computer_use.computers import OS
 from computer_use.prompts import notes
 
-SYSTEM_PROMPT = """\
-You operate a Windows desktop for the user. Respect the user's requested app, method and output; otherwise choose a \
+RULES = """\
+You operate a {desktop} desktop for the user. Respect the user's requested app, method and output; otherwise choose a \
 reliable way, carry the request through to completion with reasonable assumptions, and ask only when missing \
 information would materially change the result.
 
@@ -15,8 +16,7 @@ calls that do not need each other's results.
 finding changes the plan: say what you learned or completed and what comes next.
 - Interfaces can respond late. If an action's outcome is unclear, wait and inspect before retrying. Decide from \
 the current state rather than blindly repeating a toggle or an action that may already have succeeded.
-- You may use the Run dialog (win+r), Command Prompt or PowerShell when appropriate for the task.
-- For tools with needs_confirmation, set it true only on the step that commits any of the following, \
+{shell}- For tools with needs_confirmation, set it true only on the step that commits any of the following, \
 and say in consequence exactly what that step will do, as one short phrase in the user's language: what, to whom \
 or where, and any amount. Ask even when the user asked for it, since they have not seen this exact step: sending, \
 posting, submitting or otherwise acting as the user toward others; buying or paying.
@@ -41,6 +41,11 @@ message alone does not prove completion. Once the result is verified, finish wit
 be verified, say what remains uncertain. Unless a rule above requires stopping, try reasonable permitted alternatives \
 before reporting a blocker.
 """
+# Each system's name and its line on the shell, in RULES.
+DESKTOPS = {  # by OS
+    "windows": ("Windows", "- You may use the Run dialog (win+r), Command Prompt or PowerShell when appropriate for the task.\n"),
+    "linux": ("Linux", "- You may use a terminal when appropriate for the task.\n"),
+}
 # Added when the browser tools are offered.
 BROWSER = """\
 - For web pages, prefer the browser_ tools over the mouse: they act on a page's elements directly, faster and more \
@@ -52,14 +57,15 @@ They return text; the screen follows before your next step.
 """
 
 
-def system_prompt(browser: bool) -> str:
-    """The instructions, with the browser part when its tools are offered."""
-    return SYSTEM_PROMPT + BROWSER if browser else SYSTEM_PROMPT
+def system_prompt(browser: bool, os: OS = "windows") -> str:
+    """The instructions for a desktop running `os`, with the browser part when its tools are offered."""
+    desktop, shell = DESKTOPS[os]
+    rules = RULES.format(desktop=desktop, shell=shell)
+    return rules + BROWSER if browser else rules
 
 
-# Its line in start_task's description.
 ABOUT = (
-    "operates the Windows desktop you and the user share, with screenshots, mouse and keyboard: to inspect the screen "
+    "operates the desktop you and the user share, with screenshots, mouse and keyboard: to inspect the screen "
     "or work in its apps, files or browser. Do not work out answers it "
     "should read off the screen. Brief it with outcomes, not clicks, and name an app only if the user did. When it "
     "ends, the runtime reports how it stopped, its final message, its actions and a screenshot taken after it "
@@ -96,9 +102,9 @@ def user_had_control(seconds: float) -> str:
     return f"The user had control for {seconds:.0f} seconds and may have changed the screen."
 
 
-def disconnected_for(seconds: float) -> str:
+def disconnected_for(desktop: str, seconds: float) -> str:
     """Why the screen may have changed while the task waited: the desktop was gone."""
-    return f"The desktop was disconnected for {seconds:.0f} seconds; the screen may have changed."
+    return f"{desktop} was disconnected for {seconds:.0f} seconds; the screen may have changed."
 
 
 # What to do with the fresh screen that comes after either.
@@ -129,34 +135,56 @@ BATCHED = (
 UNEXPLAINED = "say in consequence what this step will do, to whom or where, and any amount; then send it again."
 
 
-def computer_in_use(id: str) -> str:
-    """What the main agent hears when it hands desktop work over while another task uses the computer."""
-    return f"task {id} is using the computer. Hand this over once it has ended."
+def held_for(seconds: float) -> str:
+    """How long something has gone on, roughly, for the agent to judge whether to wait."""
+    seconds = max(0, round(seconds))
+    if seconds < 90:
+        return f"{seconds} s"
+    return f"{round(seconds / 60)} min"
+
+
+# What the main agent hears when a desktop task cannot start: the facts only, for it to decide what to do.
+def computer_in_use(id: str, seconds: float) -> str:
+    return f"task {id} of this conversation has been using the computer for {held_for(seconds)}. Nothing was done."
 
 
 def desktop_offline(detail: str) -> str:
-    """Fail immediately when the desktop is down as a task would start: a task waits for one that drops while it works
-    (middleware.desktop), not for one that is down already."""
-    return (
-        f"the desktop is not connected ({detail}). Nothing was done on the desktop. Tell the user, who can try again "
-        "once it is back."
-    )
+    """When the desktop is down as a task would start; a task waits for one that drops while it works
+    (middleware.desktop)."""
+    return f"the computer is not connected ({detail}). Nothing was done."
 
 
-# Fail immediately when another conversation owns the desktop.
-DESKTOP_BUSY = (
-    "another conversation is using the desktop. Nothing was done on the desktop. Tell the user, who can "
-    "wait for it to finish or stop it there."
-)
+def no_such_computer(id: str) -> str:
+    """When a task's hand-over names a computer the user has not saved."""
+    return f"there is no saved computer {id!r}. Nothing was done."
 
 
-# Added after a message for the desktop rather than forcing the tool: forcing start_task would not choose its agent,
-# and Opus and Sonnet 5.5 take no forced tool. If the main agent still does not hand the message over, the runtime
-# does.
-DESKTOP_ASKED = (
-    "The user sent this message to the desktop: in this reply, hand its desktop work to the computer "
-    "agent, along with any other work it asks for."
-)
-DESKTOP_HANDED = (
-    "The user's message for the desktop was not handed over, so the runtime handed it to the computer agent as it is. "
-)
+# When a task would start with no computer saved.
+NO_COMPUTER = "the user has saved no computer; they add one in Settings, under Computers. Nothing was done."
+
+
+def listed_computers(computers: list[tuple[str, str, str]]) -> str:
+    """The user's computers, by (name, id, system), for the main agent to name one in a computer task. Only what
+    changes with the list itself, so it is told again only when the user saves or removes a computer."""
+    lines = "\n".join(f"- {name}: id {id}, {system}" for name, id, system in computers)
+    return f"The user's computers. A computer task works on the one it names; one not connected connects first.\n{lines}"
+
+
+def several_computers(computers: list[tuple[str, str]]) -> str:
+    """When a task would start, naming no computer, while the user has saved several: by (name, id)."""
+    named = ", ".join(f"{name} (id {id})" for name, id in computers)
+    return f"the user has saved several computers ({named}) and none was named. Nothing was done."
+
+
+def desktop_busy(seconds: float | None) -> str:
+    """When another conversation has the desktop; for how long, when its lock says."""
+    if seconds is None:
+        return "another conversation is using the computer. Nothing was done."
+    return f"another conversation has been using the computer for {held_for(seconds)}. Nothing was done."
+
+
+def computers_named(computers: list[tuple[str, str]]) -> str:
+    """After a message that names saved computers, by (name, id): which they are. A fact: the main agent judges whether
+    the work needs a computer, and which."""
+    named = ", ".join(f"{name} (id {id})" for name, id in computers)
+    return f"The user's message names these saved computers: {named}."

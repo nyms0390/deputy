@@ -44,6 +44,7 @@ def start_task(max_tasks: int, agents: Sequence[tuple[str, str]]) -> str:
 
 # What start_task's arguments say.
 AGENT = "The agent to hand the task to."
+COMPUTER = "For a computer task, the computer it works on: an id from the runtime's list of the user's computers."
 STEPS = "The ids of the plan's steps this task carries out; none if it is not part of the plan."
 BRIEF = "The goal; necessary facts you have; completion criteria; restrictions. Describe outcomes, not steps."
 

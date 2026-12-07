@@ -1,7 +1,7 @@
 [project]
 name = "computer-use"
 version = "0.1.0"
-description = "A computer use agent that operates a Windows desktop"
+description = "A computer use agent that operates Windows and Linux desktops"
 requires-python = ">=3.15"
 dependencies = [
     "aiortc==1.16.0",
@@ -37,6 +37,8 @@ select = ["F"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The CLI ships apart: contract tests check its copies of the runtime's rules.
+pythonpath = ["../clients/cli/src"]
 asyncio_mode = "auto"
 addopts = "-m 'not model and not mongo'"
 markers = [

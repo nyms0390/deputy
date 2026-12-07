@@ -16,7 +16,7 @@ import { type Choice, type Status } from "@/lib/api"
 import { chooseModel, resetModels, resolve, useChoices } from "@/lib/choices"
 import { agentName, effortName, modelName } from "@/lib/format"
 import { useT } from "@/lib/i18n"
-import { Card, Group, Row, Section } from "@/components/settings/layout"
+import { Group, Note, Row, Rows, Section } from "@/components/settings/layout"
 
 // The agents whose models are chosen here, in this order: the main agent's are every other's default. One the runtime
 // adds is shown after them, by its own name.
@@ -24,23 +24,33 @@ const AGENTS = ["main", "computer", "coding"]
 
 /** Store model choices in this browser and send them per message (lib/choices.ts).
  * Subagents follow the main agent until overridden; Reset restores runtime defaults. */
-export function Model({ status }: { status: Status | null }) {
+export function Model({
+  status,
+  offline,
+}: {
+  status: Status | null
+  offline: boolean
+}) {
   const t = useT()
   const { agents: chosen } = useChoices()
-  const order = Object.keys(status?.defaults ?? {}).sort(
+  if (!status)
+    return (
+      <Section>
+        <Note>{offline ? t.settings.modelsLoadFailed : t.common.loading}</Note>
+      </Section>
+    )
+  const order = Object.keys(status.defaults).sort(
     (a, b) =>
       (AGENTS.indexOf(a) + 1 || AGENTS.length + 1) -
       (AGENTS.indexOf(b) + 1 || AGENTS.length + 1)
   )
   const efforts = (model: string) =>
-    status?.models.find((each) => each.id === model)?.efforts ?? []
-  const atDefaults =
-    !status ||
-    order.every((agent) => {
-      const now = resolve(status, agent, chosen)
-      const start = resolve(status, agent, {})
-      return now.model === start.model && now.effort === start.effort
-    })
+    status.models.find((each) => each.id === model)?.efforts ?? []
+  const atDefaults = order.every((agent) => {
+    const now = resolve(status, agent, chosen)
+    const start = resolve(status, agent, {})
+    return now.model === start.model && now.effort === start.effort
+  })
 
   return (
     <Section>
@@ -48,33 +58,38 @@ export function Model({ status }: { status: Status | null }) {
         title={t.settings.agents}
         note={t.settings.agentsFollow}
         action={
-          <Button variant="ghost" disabled={atDefaults} onClick={resetModels}>
+          // Its words end on the rows' column: pulled right by its own padding, with no border on that side.
+          <Button
+            variant="ghost"
+            disabled={atDefaults}
+            onClick={resetModels}
+            className="-mr-3 border-r-0"
+          >
             {t.settings.resetModels}
           </Button>
         }
       >
-        <Card>
-          {status &&
-            order.map((agent) => {
-              const choice = resolve(status, agent, chosen)
-              return (
-                <Row key={agent} label={agentName(agent)}>
-                  <ModelPicker
-                    label={agentName(agent)}
-                    choice={choice}
-                    byDefault={resolve(status, agent, {})}
-                    models={status.models}
-                    efforts={efforts(choice.model)}
-                    onChange={(change) => chooseModel(status, agent, change)}
-                  />
-                </Row>
-              )
-            })}
-        </Card>
+        <Rows>
+          {order.map((agent) => {
+            const choice = resolve(status, agent, chosen)
+            return (
+              <Row key={agent} label={agentName(agent)}>
+                <ModelPicker
+                  label={agentName(agent)}
+                  choice={choice}
+                  byDefault={resolve(status, agent, {})}
+                  models={status.models}
+                  efforts={efforts(choice.model)}
+                  onChange={(change) => chooseModel(status, agent, change)}
+                />
+              </Row>
+            )
+          })}
+        </Rows>
       </Group>
-      {status?.title_model && (
+      {status.title_model && (
         <Group title={t.settings.other}>
-          <Card>
+          <Rows>
             <Row label={t.settings.titleGeneration}>
               <span className="inline-flex items-center gap-2 text-sm">
                 <ProviderIcon
@@ -87,7 +102,7 @@ export function Model({ status }: { status: Status | null }) {
                 </span>
               </span>
             </Row>
-          </Card>
+          </Rows>
         </Group>
       )}
     </Section>

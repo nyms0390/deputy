@@ -14,26 +14,21 @@ from langchain_core.tools import BaseTool, ToolException, tool
 from PIL import Image
 from pydantic import Field
 
-from computer_use.sandbox import CodeRunner
+from computer_use.files.media import IMAGE_MIME, MAX_IMAGE_SIDE, MAX_MEDIA_BYTES
+from computer_use.sandbox import ATTACHMENTS_DIR, CodeRunner
 from computer_use.tools.common import CallId
 
 logger = logging.getLogger(__name__)
 
 RUN_SECONDS = 120
-# What view_image shows: the images a model takes, as the user's are, read by their headers only.
-VIEWABLE = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
-MAX_SIDE = 2048
-MAX_VIEWED = 5 * 1024 * 1024
-# Where what the user attached sits in the conversation's folder, by the name it was attached under.
-ATTACHED = "attachments"
 
 
 class Attached:
-    """What the user attached, put in the conversation's folder under ATTACHED. The session's own message's files
+    """What the user attached, put in the conversation's folder under ATTACHMENTS_DIR. The session's own message's files
     (`media`) replace any of their names, as soon as the message is stored (`put_new`). Each earlier one (in `logs`,
-    read from the run's `files`) is put where the folder lacks that revision, since it lasts only as long as the runner,
-    once a coding task starts (`place`): a session with neither never asks the runner. Of files with one name, the
-    latest.
+    read from the run's `files`) is put where the folder lacks that revision, as after the folder expired on the
+    runner, once a coding task starts (`place`): a session with neither never asks the runner. Of files with one
+    name, the latest.
 
     A file is put once: it waits in `new` or `earlier` until it is there. One the folder or the store turns away is
     left out: the coding agent finds it missing and says so. CodeRunnerError leaves it, and those after it, to be
@@ -71,11 +66,11 @@ class Attached:
             del waiting[0]
 
     async def _put_new(self, block: dict) -> None:
-        await self.runner.put(self.thread, f"{ATTACHED}/{block['filename']}", base64.b64decode(block["base64"]), self.run)
+        await self.runner.put(self.thread, f"{ATTACHMENTS_DIR}/{block['filename']}", base64.b64decode(block["base64"]), self.run)
 
     async def _put_earlier(self, log: str, each: dict) -> None:
         # A filename alone could still hold an older upload after a failed replacement.
-        if not await self.runner.has(self.thread, path := f"{ATTACHED}/{each['name']}", log):
+        if not await self.runner.has(self.thread, path := f"{ATTACHMENTS_DIR}/{each['name']}", log):
             await self.runner.put(self.thread, path, await self.files.get_file(log, each["file"]), log)
 
 
@@ -135,13 +130,13 @@ def coding_tools(runner: CodeRunner, thread: str, task: str) -> list[BaseTool]:
 def viewable(path: str, data: bytes) -> str:
     """The image's type, once it is one a model takes and small enough; ToolException saying how to make it so."""
     try:
-        with Image.open(io.BytesIO(data), formats=tuple(VIEWABLE)) as image:
+        with Image.open(io.BytesIO(data), formats=tuple(IMAGE_MIME)) as image:
             kind, size = image.format, image.size
     except (OSError, Image.DecompressionBombError):
         raise ToolException(f"Not executed: {path} is not a PNG, JPEG or WebP image; save it as one first.") from None
-    if max(size) > MAX_SIDE or len(data) > MAX_VIEWED:
+    if max(size) > MAX_IMAGE_SIDE or len(data) > MAX_MEDIA_BYTES:
         raise ToolException(
-            f"Not executed: {path} is {size[0]}x{size[1]}, {len(data) // 1024} KB; save a copy at most {MAX_SIDE} "
-            f"pixels on its long side and {MAX_VIEWED // 2**20} MB first."
+            f"Not executed: {path} is {size[0]}x{size[1]}, {len(data) // 1024} KB; save a copy at most {MAX_IMAGE_SIDE} "
+            f"pixels on its long side and {MAX_MEDIA_BYTES // 2**20} MB first."
         )
-    return VIEWABLE[kind]
+    return IMAGE_MIME[kind]

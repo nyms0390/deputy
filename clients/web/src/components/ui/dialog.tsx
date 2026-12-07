@@ -41,7 +41,8 @@ function DialogContent({
   const t = useT()
   return (
     <DialogPortal>
-      <DialogOverlay />
+      {/* Over another dialog too (one opened from the settings), so what it sits on dims behind it. */}
+      <DialogOverlay forceRender />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

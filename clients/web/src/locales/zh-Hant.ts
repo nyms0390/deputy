@@ -1,6 +1,7 @@
 // The interface's words in Traditional Chinese, the language it was written in. Every other language has the same
 // shape (Messages), so one missing a word fails to compile.
 
+import attachmentLimits from "@/lib/attachment-limits.json"
 import type { ErrorCode, ModelUnavailable } from "@/lib/api"
 import type { Effort } from "@/lib/efforts"
 
@@ -126,7 +127,7 @@ export const zhHant = {
     ],
     placeholderNew: "問任何問題",
     placeholderNext: "接著要做什麼？",
-    // A message turned away: another conversation's task has the desktop, or this conversation is still on its last one.
+    // A request turned away: a task has the computer, or this conversation is still on its last message.
     busy: "桌面正在跑另一個任務",
     conversationBusy: "這段對話還在處理上一則",
     cantContinue: "這段對話無法接續，請開新對話",
@@ -144,10 +145,14 @@ export const zhHant = {
 
   composer: {
     goal: "任務目標",
+    // The list a typed @ opens: the computers a message may name, then adding files.
+    mention: "提及",
     stop: "停止",
     start: "開始任務",
     // Sends what is written to the run in progress.
     send: "送出",
+    // On the send button while a message is still on its way to the runtime, after a moment.
+    sending: "傳送中",
     // On the send button while the run works, with ⌘/Ctrl+Enter: the message waits for the run to end.
     queue: "排隊",
     // Takes back a message waiting above the composer, before the agent reads it.
@@ -164,8 +169,8 @@ export const zhHant = {
       fold: "收起",
       // Files dragged over the page.
       drop: "放開即可加入",
-      dropHint: "最多 5 個檔案，每個 20 MB 以內",
-      size: "檔案不能超過 20 MB",
+      dropHint: `最多 ${attachmentLimits.filesPerMessage} 個檔案，每個 ${attachmentLimits.fileMiB} MB 以內`,
+      size: `檔案不能超過 ${attachmentLimits.fileMiB} MB`,
       // A file card's kind, for a name with no extension.
       file: "檔案",
       // An upload that failed: one that can go if tried again, and one that cannot be read at all.
@@ -176,7 +181,10 @@ export const zhHant = {
     },
     // A step the agent waits for the user to approve; what they write meanwhile declines it, as the reason.
     approval: {
-      ask: (consequence: string) => `允許 Agent：${consequence}？`,
+      ask: (consequence: string, on?: string | null) =>
+        on
+          ? `允許 Agent 在 ${on}：${consequence}？`
+          : `允許 Agent：${consequence}？`,
       approve: "允許",
       decline: "拒絕",
       placeholder: "或告訴 Agent 該怎麼改",
@@ -184,7 +192,10 @@ export const zhHant = {
     // The agent asking the user to take over, for something only they can do (a password, a code); skipping hands the
     // desktop straight back, for it to carry on without.
     takeover: {
-      ask: (reason: string) => `Agent 需要你接手：${reason}`,
+      ask: (reason: string, on?: string | null) =>
+        on
+          ? `Agent 需要你在 ${on} 接手：${reason}`
+          : `Agent 需要你接手：${reason}`,
       skip: "略過",
       skipFailed: "沒有略過成功",
     },
@@ -193,6 +204,7 @@ export const zhHant = {
   connection: {
     offline: "連不到服務",
     offlineDetail: "正在自動重新連線…",
+    offlineNotice: "連不到服務，正在自動重新連線…",
     // A connection that dropped and is being made again: the conversation's events, or the live view's video.
     reconnecting: "連線中斷，重新連線中…",
     connected: "桌面已連線",
@@ -400,7 +412,8 @@ export const zhHant = {
     expand: "放大分頁",
     shrink: "縮小分頁",
     computer: "電腦",
-    computerWith: (connection: string) => `電腦，${connection}`,
+    computerWith: (name: string, connection: string) =>
+      `${name}，${connection}`,
     closeFile: (name: string) => `關閉 ${name}`,
     download: "下載",
     zoom: "縮放",
@@ -443,7 +456,7 @@ export const zhHant = {
   liveView: {
     label: "即時畫面",
     keyboard: "桌面鍵盤輸入",
-    clickToType: "點一下畫面就能用鍵盤輸入",
+    keyboardButton: "鍵盤",
     takeOverFirst: "接管後才能操作",
     takeoverFailed: "沒有接管成功",
     returnFailed: "沒有交還成功",
@@ -452,6 +465,8 @@ export const zhHant = {
     unavailable: "桌面暫時無法使用",
     recovering: "正在自動重新連線",
     stillDown: "一直沒有恢復嗎？請把錯誤資訊傳給管理員。",
+    none: "沒有連接的電腦",
+    openSettings: "開啟設定",
     exitFullscreen: "結束全螢幕",
     holdFullscreen: "長按全螢幕",
     connecting: "連線中…",
@@ -472,11 +487,12 @@ export const zhHant = {
     general: "一般",
     account: "帳號",
     userId: "使用者 ID",
+    accountLoadFailed: "無法載入帳號。",
     signInNone: "本機使用，不需登入",
     signInToken: "存取權杖",
     signInProxy: "登入代理",
     appearance: "外觀",
-    connections: "連線",
+    computers: "電腦",
     model: "模型",
     language: "語言",
     autoLanguage: "自動偵測",
@@ -489,17 +505,54 @@ export const zhHant = {
     background: "背景",
     foreground: "文字",
     customColors: "自訂顏色",
-    windowsDesktop: "Windows 桌面",
     codeRunner: "程式執行環境",
     ocrService: "OCR 服務",
-    windowsCommands: "Windows 指令",
+    // The 電腦 page: the computers the user saved, each connected or not, and how each is reached.
+    computer: {
+      loadFailed: "無法載入電腦。",
+      saveFailed: "無法儲存電腦",
+      deleteFailed: "無法刪除電腦",
+      busy: "有任務正在使用這台電腦",
+      disconnectFailed: "無法中斷連線",
+      deleteAsk: (name: string) => `要刪除「${name}」嗎？`,
+      // Whether it is connected, and whether it has a saved password or Windows Tools URL.
+      deleteDetail: (connected: boolean, secrets: boolean) =>
+        `${connected ? "會先中斷它的連線。" : ""}${secrets ? "它存的密碼和 Windows Tools 網址也會一起刪除，" : ""}無法復原。`,
+      add: "新增電腦",
+      edit: "編輯電腦",
+      addAction: "新增",
+      // Folds away what most computers do without: a Windows domain.
+      advanced: "進階",
+      empty: "還沒有電腦",
+      emptyHint: "新增一台 Windows 電腦，agent 就能在上面做事。",
+      other: "其他連線",
+      failed: "連不上",
+      name: "名稱",
+      kinds: { rdp: "遠端桌面", x11: "X 顯示器" },
+      address: "位址",
+      addressHint: {
+        rdp: "主機名稱或 IP，可加 :連接埠",
+        x11: "顯示器，例如 :99",
+      },
+      username: "使用者名稱",
+      domain: "網域",
+      password: "密碼",
+      // Under the password: where it is kept (storage/desktops.py seals it with CU_SECRET_KEY).
+      passwordHint: "加密後存在 runtime，之後不會再顯示。",
+      tools: "工具",
+      toolsUrl: "Windows Tools 網址",
+      optional: "選填",
+      keepSaved: "已儲存，留空不變",
+      connect: "連線",
+      disconnect: "中斷連線",
+      more: (name: string) => `${name} 的選項`,
+    },
     windows: "Windows",
     runCommands: {
       label: "允許執行 Windows 指令",
       description: "搜尋檔案等工作，通常比點選畫面更快、更穩定",
     },
     connected: "已連線",
-    disconnected: "未連線",
     connecting: "連線中…",
     mainAgent: "主 agent",
     computerAgent: "電腦 agent",
@@ -524,6 +577,7 @@ export const zhHant = {
       string
     >,
     resetModels: "恢復預設",
+    modelsLoadFailed: "無法載入模型。",
     // The memory page: what the agent learned from the user's interventions (lib/memory.ts), and its two switches, one
     // for writing and one for reading.
     memory: "記憶",

@@ -14,14 +14,15 @@ import { type Status } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { closeSettings, useOpenedSettings } from "@/lib/settings"
 import { General } from "@/components/settings/general"
-import { Connections } from "@/components/settings/connections"
+import { Computers } from "@/components/settings/computers"
+import { PageTitle } from "@/components/settings/layout"
 import { Model } from "@/components/settings/model"
 import { Permissions } from "@/components/settings/permissions"
 import { Account } from "@/components/settings/account"
 import { MemoryPage } from "@/components/settings/memory"
 
 type SettingsPage =
-  "general" | "model" | "permissions" | "memory" | "connections" | "account"
+  "general" | "model" | "permissions" | "memory" | "computers" | "account"
 
 // Pages are named in the interface's language. A page is its entry here: its icon, and what it shows. The search
 // finds them by name too.
@@ -33,17 +34,18 @@ export const PAGES: {
     offline: boolean
     onClose: () => void // a page's link elsewhere closes the settings to go there
   }>
+  titled?: true // it shows its own title (PageTitle), with an action at its right
 }[] = [
   { id: "general", icon: GearIcon, Content: General },
   { id: "model", icon: SparkleIcon, Content: Model },
   { id: "permissions", icon: ShieldCheckIcon, Content: Permissions },
   { id: "memory", icon: MemoryIcon, Content: MemoryPage },
-  { id: "connections", icon: MonitorIcon, Content: Connections },
+  { id: "computers", icon: MonitorIcon, Content: Computers, titled: true },
   { id: "account", icon: PersonIcon, Content: Account },
 ]
 
 /** Browser settings for language, appearance, models, approvals and memory.
- * Runtime connections are read-only. Opened from the sidebar, or from anywhere at a page (openSettings). */
+ * The computers the agent works on are saved and connected here. Opened from the sidebar, or from anywhere at a page (openSettings). */
 export function SettingsDialog({
   status,
   offline,
@@ -61,7 +63,7 @@ export function SettingsDialog({
     const at = PAGES.find(({ id }) => id === asked.page)
     if (asked.open && at) setPage(at.id)
   }
-  const { Content } = PAGES.find(({ id }) => id === page)!
+  const { Content, titled } = PAGES.find(({ id }) => id === page)!
   // Opened, the focus is on the window itself rather than its first page, so no page shows a focus ring before the
   // user moves to one; Tab goes on from there.
   const popup = useRef<HTMLDivElement>(null)
@@ -74,10 +76,10 @@ export function SettingsDialog({
         initialFocus={popup}
         className="flex h-[min(40rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 max-sm:h-dvh max-sm:max-w-full max-sm:rounded-none sm:max-w-4xl md:flex-row"
       >
-        {/* pt-2.5: the title's middle level with the close button's, 26px down. The title starts where the icons' lines
-            do (pl-row-text), as the sidebar's headings do over theirs. */}
+        {/* pt-2.5: the title's middle level with the close button's, 26px down. The title starts where the icons' boxes
+            do, with the pages' own padding (pl-row-icon, on a phone px-2.25). */}
         <aside className="flex shrink-0 flex-col gap-3 border-b p-3 pt-2.5 md:w-52 md:gap-2 md:border-r md:border-b-0 md:bg-sidebar">
-          <DialogTitle className="flex h-8 items-center pr-2.5 pl-row-text">
+          <DialogTitle className="flex h-8 items-center pr-2.5 pl-row-icon max-md:pl-2.25">
             {t.settings.title}
           </DialogTitle>
           {/* On a narrow screen the pages scroll sideways in a row, with no scrollbar track under them (Windows keeps
@@ -114,9 +116,7 @@ export function SettingsDialog({
         </aside>
 
         <main className="min-h-0 flex-1 overflow-y-auto bg-background px-5 pt-6 pb-10 md:px-8 md:pt-12">
-          <h2 className="text-xl tracking-tight md:text-2xl">
-            {t.settings[page]}
-          </h2>
+          {!titled && <PageTitle>{t.settings[page]}</PageTitle>}
           <Content status={status} offline={offline} onClose={closeSettings} />
         </main>
       </DialogContent>

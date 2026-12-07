@@ -5,7 +5,6 @@ video; models still receive lossless screenshots. TURN relays media when the
 browser cannot reach the container's addresses."""
 
 import asyncio
-import contextlib
 import fractions
 import json
 import logging
@@ -19,7 +18,7 @@ from aiortc.codecs import get_encoder, h264, vpx
 from av import CodecContext, VideoFrame
 from PIL import Image
 
-from computer_use.computers import Computer, Point
+from computer_use.computers import Computer, ComputerClosed, Point
 from computer_use.desktop.control import Control, release_input
 from computer_use.desktop.keys import normalize_key
 
@@ -127,17 +126,15 @@ class ScreenTrack(MediaStreamTrack):
 
 
 class ScreenShare:
-    """The page's WebRTC connections: the screen and the agent's pointer out, the user's input in while they have
-    control."""
+    """The page's WebRTC connections, each to one desktop: its screen and the agent's pointer out, the user's input in
+    while they have control."""
 
-    def __init__(self, computer: Computer, control: Control):
-        self.computer = computer
-        self.control = control
+    def __init__(self):
         self.peers: set[RTCPeerConnection] = set()
         self._tasks: set[asyncio.Task] = set()
 
-    async def answer(self, offer: str) -> str:
-        """Accept the page's SDP offer and return the answer, with every local candidate in it."""
+    async def answer(self, offer: str, computer: Computer, control: Control) -> str:
+        """Accept the page's SDP offer for `computer` and return the answer, with every local candidate in it."""
         # No ICE servers: aiortc would otherwise ask Google's STUN server. The browser brings the TURN server.
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         self.peers.add(peer)
@@ -150,17 +147,17 @@ class ScreenShare:
 
         @peer.on("datachannel")
         def on_channel(channel: RTCDataChannel) -> None:
-            self._take_input(channel)
-            self._report_pointer(channel)
+            self._take_input(channel, computer, control)
+            self._report_pointer(channel, computer, control)
 
         await peer.setRemoteDescription(RTCSessionDescription(sdp=offer, type="offer"))
         for transceiver in peer.getTransceivers():
             if transceiver.kind == "video":
-                peer.addTrack(ScreenTrack(self.computer, self.control))
+                peer.addTrack(ScreenTrack(computer, control))
         await peer.setLocalDescription(await peer.createAnswer())
         return peer.localDescription.sdp
 
-    def _take_input(self, channel: RTCDataChannel) -> None:
+    def _take_input(self, channel: RTCDataChannel, computer: Computer, control: Control) -> None:
         """Apply a channel's events in order. Pointer moves arrive faster than they can be applied, so a move
         still waiting is replaced by the next one."""
         waiting: deque[dict] = deque()
@@ -173,7 +170,7 @@ class ScreenShare:
                 return
             if not isinstance(event, dict):
                 return
-            state = self.control.read()
+            state = control.read()
             if not state.allows_input("user"):
                 return
             event["_control_since"] = state.since
@@ -207,9 +204,9 @@ class ScreenShare:
                                 except TimeoutError:
                                     break
                             event = {"type": "text", "text": "".join(parts), "_control_since": event["_control_since"]}
-                        await self.apply(event)
-            finally:  # the page went away: a key or button the user still held would stay down on Windows
-                await release_input(self.control, self.computer, "user")
+                        await self.apply(event, computer, control)
+            finally:  # the page went away: a key or button the user still held would stay down on the desktop
+                await release_input(control, computer, "user")
 
         worker = asyncio.ensure_future(apply_all())
         self._tasks.add(worker)
@@ -217,7 +214,7 @@ class ScreenShare:
         channel.on("message", on_message)
         channel.on("close", worker.cancel)
 
-    def _report_pointer(self, channel: RTCDataChannel) -> None:
+    def _report_pointer(self, channel: RTCDataChannel, computer: Computer, control: Control) -> None:
         """Tell the page on the channel where the agent's pointer is whenever it moves, looked up WATCH_FPS times a
         second, and null while the user has control (the page draws theirs at their mouse). Screen captures leave the
         pointer out, and the page draws it sharper than the video could, at one size and in its theme."""
@@ -227,9 +224,15 @@ class ScreenShare:
             while True:
                 await asyncio.sleep(1 / WATCH_FPS)
                 point = None
-                if self.control.read().owner != "user":
-                    with contextlib.suppress(Exception):  # e.g. the display is not up yet: nothing to draw
-                        point = await self.computer.cursor_position()
+                try:
+                    here = await computer.cursor_position()
+                except ComputerClosed:  # disconnected: closing the channel has the page connect to it afresh
+                    channel.close()
+                    return
+                except Exception:  # e.g. the display is not up yet: nothing to draw
+                    here = None
+                if control.read().owner != "user":
+                    point = here
                 if point != sent and channel.readyState == "open":
                     channel.send(json.dumps({"type": "pointer", "point": point}))
                     sent = point
@@ -239,25 +242,25 @@ class ScreenShare:
         reporter.add_done_callback(self._tasks.discard)
         channel.on("close", reporter.cancel)
 
-    async def apply(self, event: dict) -> None:
-        before = self.control.read()
+    async def apply(self, event: dict, computer: Computer, control: Control) -> None:
+        before = control.read()
         if not before.allows_input("user") or event.get("_control_since", before.since) != before.since:
             return
-        async with self.control.locked() as state:
+        async with control.locked() as state:
             if not state.allows_input("user") or state.since != before.since:
                 return
             try:
                 match event:
                     case {"type": "move", "x": int(x), "y": int(y)}:
-                        await self.computer.move((x, y), settle=False)
+                        await computer.move((x, y), settle=False)
                     case {"type": "button", "button": str(button), "down": bool(down)} if button in BUTTONS:
-                        await self.computer.mouse_button(down, button)
+                        await computer.mouse_button(down, button)
                     case {"type": "wheel", "direction": str(direction), "x": int(x), "y": int(y)} if direction in DIRECTIONS:
-                        await self.computer.scroll((x, y), direction, 1, [])
+                        await computer.scroll((x, y), direction, 1, [])
                     case {"type": "key", "key": str(key), "down": bool(down)}:
-                        await self.computer.key_state(normalize_key(key), down)
+                        await computer.key_state(normalize_key(key), down)
                     case {"type": "text", "text": str(text)} if text:
-                        await self.computer.type_text(text)
+                        await computer.type_text(text)
             except Exception as error:  # an unknown key or a failed input: drop it, keep the channel
                 logger.warning("live view input %s failed: %s", event.get("type"), error)
 

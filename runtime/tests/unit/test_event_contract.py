@@ -7,16 +7,29 @@ from typing import get_args
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from computer_use.tools.common import MEDIA_TYPES
+from computer_use.files.media import MEDIA_TYPES
 from computer_use.tools.desktop import desktop_tools, reply
 from computer_use.storage import FORMAT, TASK
 from computer_use.computers import Frame
 from computer_use.desktop.actions import ACTIONS, BATCHABLE, CLICKS, CONFIRMABLE, KEYBOARD, NO_CONFIRMATION
 from computer_use.desktop.executor import ActionResult
-from computer_use.events import ActionReason, NoteCode
+from computer_use.events import ActionReason, CONFIRM_FIELDS, NoteCode, shown_args
 from computer_use.storage import supported
+from computer_use_cli.render import line
+from conftest import control_file
 from conftest import read_events, run_dir
 from conftest import fixture_png, new_log
+
+
+def test_cli_and_runtime_show_the_same_action_arguments():
+    args = {field: True for field in CONFIRM_FIELDS} | {
+        "actions": [{"action": "scroll", "amount": 0, "x": None}, "older action"],
+        "label": "", "repeat": False, "optional": None,
+    }
+    expected = {"actions": [{"action": "scroll", "amount": 0}, "older action"], "label": "", "repeat": False}
+    assert shown_args(args) == expected
+    event = {"type": "action", "n": 1, "tool": "computer_batch", "args": args, "status": "success"}
+    assert line(event) == f"[  1] computer_batch {json.dumps(expected, ensure_ascii=False)}"
 
 
 async def test_shared_web_fixture_matches_runtime_writers(settings):
@@ -28,7 +41,7 @@ async def test_shared_web_fixture_matches_runtime_writers(settings):
             log.start_task(start["thread"], start["session"], start["parent"], start["id"], start["agent"],
                            start["goal"], start["title"])
         else:
-            log.start(start["goal"], start["thread"], settings.computer_model, settings.main_model, start["computer"],
+            log.start(start["goal"], start["thread"], settings.computer_model, settings.main_model, start["computers"],
                       session=start["session"])
         written = read_events(run_dir(settings, log.run))
         assert start["v"] == FORMAT and supported(written)
@@ -115,10 +128,9 @@ def test_action_classification_covers_the_actual_tools_and_dispatch(executor):
 
 
 async def test_refusal_metadata_survives_tool_invocation_and_batch_stop(executor, settings, computer):
-    from computer_use.desktop.control import ControlFile
 
     tools = {tool.name: tool for tool in desktop_tools(executor)}
-    ControlFile(settings.control_path).write("user", "manual")
+    control_file(settings).write("user", "manual")
     call = {"type": "tool_call", "id": "blocked", "name": "computer_batch", "args": {
         "actions": [{"action": "left_click", "coordinate": [10, 10]}], "needs_confirmation": False,
     }}
@@ -129,13 +141,12 @@ async def test_refusal_metadata_survives_tool_invocation_and_batch_stop(executor
 
 
 async def test_a_partially_executed_batch_is_not_reported_as_wholly_held_back(executor, settings, computer):
-    from computer_use.desktop.control import ControlFile
 
     click = computer.click
 
     async def take_over_after_click(*args):
         await click(*args)
-        ControlFile(settings.control_path).write("user", "manual")
+        control_file(settings).write("user", "manual")
 
     computer.click = take_over_after_click
     tools = {tool.name: tool for tool in desktop_tools(executor)}

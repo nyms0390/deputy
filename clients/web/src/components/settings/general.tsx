@@ -13,7 +13,7 @@ import {
   type Language,
 } from "@/lib/i18n"
 import { Appearance } from "@/components/settings/appearance"
-import { Card, Row, Section } from "@/components/settings/layout"
+import { Row, Rows, Section } from "@/components/settings/layout"
 
 /** The interface's language, the browser's or one named in itself; then its appearance. */
 export function General() {
@@ -25,7 +25,7 @@ export function General() {
       : LANGUAGES.find((each) => each.id === id)!.name
   return (
     <Section>
-      <Card>
+      <Rows>
         <Row label={t.settings.language}>
           <Select
             value={language}
@@ -44,7 +44,7 @@ export function General() {
             </SelectContent>
           </Select>
         </Row>
-      </Card>
+      </Rows>
       <Appearance />
     </Section>
   )

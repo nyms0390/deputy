@@ -1,8 +1,10 @@
+import io
+
 import pytest
+from conftest import Interrupted, sse
 
 from computer_use_cli import main as cli
 from computer_use_cli.client import ApiError
-from conftest import Interrupted, sse
 
 START = {"type": "start", "run": "r1", "thread": "r1", "goal": "open start"}
 NOTE = {"type": "note", "text": "Goal: open start\nRun: r1", "code": "goal"}
@@ -38,7 +40,7 @@ def test_a_run_goes_to_the_desktop_shows_its_steps_and_says_how_its_task_ended(a
                      "high"], client) == code
 
     (sent,) = api.sent("POST", "/api/runs")
-    assert sent["body"] == {"goal": "open start", "computer": True, "project_name": "eval", "max_steps": 9,
+    assert sent["body"] == {"goal": "open start", "project_name": "eval", "max_steps": 9,
                             "agents": {"computer": {"model": "openai:gpt-6-luna", "effort": "high"}}}
     out = capsys.readouterr().out
     assert ('[  1] key {"text": "win"}' in out) == (computer is not None) and "Agent: Start is open." in out
@@ -61,16 +63,11 @@ def test_ctrl_c_stops_the_run_and_shows_how_it_ended(api, client, capsys):
     assert "Stopped." in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("answer, said", [
-    ({"error": "another run is using the desktop", "reason": "desktop", "run": "r9"},
-     "another run has the desktop: r9"),
-    ({"error": "this conversation has a run in progress", "reason": "conversation", "run": "r8"},
-     "this conversation has a run in progress: r8"),
-])
-def test_a_message_turned_away_says_why_and_starts_nothing(api, client, capsys, answer, said):
-    api.on("POST", "/api/runs", 409, answer)
+def test_a_message_turned_away_says_why_and_starts_nothing(api, client, capsys):
+    api.on("POST", "/api/runs", 409,
+           {"error": "this conversation has a run in progress", "reason": "conversation", "run": "r8"})
     assert cli.main(["run", "open start"], client) == 2
-    assert said in capsys.readouterr().err and not api.sent("GET", "/api/runs/r9/events")
+    assert "this conversation has a run in progress: r8" in capsys.readouterr().err
 
 
 def test_a_run_uploads_its_files_first_and_names_them_in_the_message(api, client, tmp_path):
@@ -137,8 +134,7 @@ def test_resume_sends_the_latest_runs_message_again_in_its_conversation(api, cli
 
     assert cli.main(["resume"], client) == 2  # the desktop was not used
 
-    assert api.sent("POST", "/api/runs")[0]["body"] | {} == {"goal": "and notepad", "thread": "r1", "computer": True,
-                                                            "max_steps": 60}
+    assert api.sent("POST", "/api/runs")[0]["body"] | {} == {"goal": "and notepad", "thread": "r1"}
     assert "Continuing r3 in its conversation r1." in capsys.readouterr().out
 
 
@@ -156,27 +152,41 @@ def test_resume_without_runs_or_with_an_unknown_one_says_so(api, client, capsys)
     ("reject", ["--message", "  not yet "], "not yet", "Declined"),
 ])
 def test_approve_and_reject_answer_the_waiting_step_from_the_command_line(api, client, capsys, command, options, note, label):
-    waiting = {"approval": {"id": "c1", "consequence": "送出表單"}}
+    waiting = {"desktops": [desktop(approval={"id": "c1", "consequence": "送出表單"})]}
     api.on("GET", "/api/status", json_body=waiting)
-    api.on("POST", "/api/approval", json_body={"id": "c1", "decision": command})
+    api.on("POST", "/api/desktops/office/approval", json_body={"id": "c1", "decision": command})
 
     assert cli.main([command, *options], client) == 0
 
-    request, = api.sent("POST", "/api/approval")
+    request, = api.sent("POST", "/api/desktops/office/approval")
     assert request["body"] == {"id": "c1", "decision": command, "message": note, "by": "cli"}
     assert f"{label}: 送出表單" in capsys.readouterr().out
 
 
+def desktop(active=None, owner="agent", approval=None, id="office") -> dict:
+    """A connected desktop as /api/status lists it."""
+    return {"id": id, "name": "Office PC", "computer": {"connected": True, "detail": "RDP session: connected"},
+            "control": {"owner": owner}, "active": active, "approval": approval, "windows_tools": None}
+
+
+def test_a_command_for_a_desktop_names_one_when_several_are_connected(api, client, capsys):
+    api.on("GET", "/api/status", json_body={"desktops": [desktop(), desktop(id="lab")]})
+    api.on("POST", "/api/desktops/lab/control", json_body={"owner": "user"})
+    assert cli.main(["takeover"], client) == 2
+    assert "several computers are connected (office, lab): name one with --desktop" in capsys.readouterr().err
+    assert cli.main(["takeover", "--desktop", "lab"], client) == 0
+
+
 def test_approving_when_nothing_waits_says_so(api, client, capsys):
-    api.on("GET", "/api/status", json_body={"approval": None})
+    api.on("GET", "/api/status", json_body={"desktops": [desktop()]})
     assert cli.main(["approve"], client) == 2
     assert "No step is waiting" in capsys.readouterr().err
 
 
 def test_observe_saves_the_screen_where_asked(api, client, capsys, tmp_path):
     png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (1280).to_bytes(4, "big") + (800).to_bytes(4, "big") + b"rest"
-    api.on("GET", "/api/screen", raw=png)
-    api.on("GET", "/api/status", json_body={"computer": {"connected": True, "detail": "RDP session: connected"}})
+    api.on("GET", "/api/desktops/office/screen", raw=png)
+    api.on("GET", "/api/status", json_body={"desktops": [desktop()]})
 
     assert cli.main(["observe", "--out", str(tmp_path / "shot.png")], client) == 0
 
@@ -186,8 +196,8 @@ def test_observe_saves_the_screen_where_asked(api, client, capsys, tmp_path):
 
 def test_status_idle_fails_while_a_run_is_going_or_the_user_has_control(api, client, capsys):
     def status(active=None, running=(), owner="agent"):
-        return {"computer": {"detail": "RDP session: connected"}, "control": {"owner": owner}, "active": active,
-                "running": [{"run": run, "thread": run} for run in running], "approval": None}
+        return {"desktops": [desktop(active=active, owner=owner)],
+                "running": [{"run": run, "thread": run} for run in running]}
 
     for answer in (status(), status(running=["r1"]), status(active="r2", running=["r2"]), status(owner="user")):
         api.on("GET", "/api/status", json_body=answer)
@@ -197,15 +207,15 @@ def test_status_idle_fails_while_a_run_is_going_or_the_user_has_control(api, cli
 
 
 def test_status_without_idle_only_reports(api, client):
-    api.on("GET", "/api/status", json_body={"computer": {"detail": "x"}, "control": {"owner": "user"},
-                                             "active": "r1", "running": [], "approval": None})
+    api.on("GET", "/api/status", json_body={"desktops": [desktop(active="r1", owner="user")], "running": []})
     assert cli.main(["status"], client) == 0
 
 
 def test_takeover_and_return_hand_the_desktop_over(api, client):
-    api.on("POST", "/api/control", json_body={"owner": "user"})
+    api.on("GET", "/api/status", json_body={"desktops": [desktop()]})
+    api.on("POST", "/api/desktops/office/control", json_body={"owner": "user"})
     assert cli.main(["takeover"], client) == 0 and cli.main(["return"], client) == 0
-    assert [request["body"] for request in api.sent("POST", "/api/control")] == [
+    assert [request["body"] for request in api.sent("POST", "/api/desktops/office/control")] == [
         {"owner": "user", "by": "cli"}, {"owner": "agent", "by": "cli"},
     ]
 
@@ -311,3 +321,23 @@ def test_a_question_with_several_answers_marks_no_recommendation():
     shown = line({"type": "action", "agent": "main", "n": 1, "tool": "ask_user", "args": args, "status": "success", "result": ""})
 
     assert shown == "The agent asks (choose any): Which?\n  1. A: One."
+
+
+def test_a_computer_is_saved_with_its_secrets_from_stdin_never_from_arguments(api, client, monkeypatch, capsys):
+    api.on("PUT", "/api/desktops/office-pc", json_body={"id": "office-pc", "name": "Office PC"})
+    monkeypatch.setattr("sys.stdin", io.StringIO("sample-pass\nhttps://user@pc.example.test/abc\n"))
+    assert cli.main(["save-desktop", "office-pc", "--name", "Office PC", "--kind", "rdp", "--address",
+                     "pc.example.test", "--password", "--tools-url"], client) == 0
+    sent = api.sent("PUT", "/api/desktops/office-pc")[0]["body"]
+    assert (sent["password"], sent["tools_url"]) == ("sample-pass", "https://user@pc.example.test/abc")
+
+
+@pytest.mark.parametrize("connected, said, code", [
+    (True, "Connected office-pc.", 0), (False, "office-pc did not connect: RDP session: SIGN-IN FAILED", 1),
+])
+def test_connecting_says_whether_the_computer_came_up(api, client, capsys, connected, said, code):
+    detail = "RDP session: connected" if connected else "RDP session: SIGN-IN FAILED (ERRCONNECT_LOGON_FAILURE)"
+    api.on("POST", "/api/desktops/office-pc/connect",
+           json_body={"connected": "office-pc", "status": {"connected": connected, "detail": detail}})
+    assert cli.main(["connect", "office-pc"], client) == code
+    assert said in capsys.readouterr().out

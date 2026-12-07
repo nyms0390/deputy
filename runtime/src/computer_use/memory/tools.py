@@ -2,13 +2,12 @@
 
 import time
 import uuid
-from dataclasses import replace
 from typing import Annotated, Literal
 
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field
 
-from computer_use.memory import MAX_TEXT, Kind, Memory, MemoryStore, Source
+from computer_use.memory import Kind, Memory, MemoryStore, Source, memory_text
 
 REMEMBER = "remember"
 FORGET = "forget"
@@ -34,22 +33,23 @@ def memory_tools(store: MemoryStore, user: str, project: str | None, thread: str
         """Remember a rule the user taught by correcting how the work was done, for this and later conversations."""
         if scope == "project" and project is None:
             return "Not remembered: this conversation is in no project. Remember it as personal, or not at all."
-        now = time.time()
         fields = {
-            "text": " ".join(rule.split())[:MAX_TEXT],
-            "why": " ".join(why.split())[:MAX_TEXT],
-            "applies": " ".join(applies.split())[:MAX_TEXT],
+            "text": memory_text(rule),
+            "why": memory_text(why),
+            "applies": memory_text(applies),
             "project": project if scope == "project" else None,
             "source": Source(thread, run, learned_from),
-            "updated": now,
         }
         if not fields["text"]:
             return "Not remembered: the rule is empty."
-        old = await store.get(user, replaces) if replaces else None
-        if replaces and old is None:
-            return f"Not remembered: there is no rule {replaces} to replace."
-        memory = replace(old, **fields) if old else Memory(id=uuid.uuid4().hex, user=user, created=now, **fields)
-        await store.save(memory)
+        if replaces:
+            memory = await store.update(user, replaces, **fields)
+            if memory is None:
+                return f"Not remembered: there is no rule {replaces} to replace."
+        else:
+            now = time.time()
+            memory = Memory(id=uuid.uuid4().hex, user=user, created=now, updated=now, **fields)
+            await store.save(memory)
         return f"Remembered as {memory.id}."
 
     @tool(FORGET)

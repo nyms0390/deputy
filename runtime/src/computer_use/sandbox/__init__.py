@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from typing import Protocol
 
 
+# Where uploaded files are staged inside a conversation's workspace.
+ATTACHMENTS_DIR = "attachments"
+
+
 class CodeRunnerError(RuntimeError):
     """The code runner could not be reached, or failed."""
 

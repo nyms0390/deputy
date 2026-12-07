@@ -5,8 +5,8 @@
 @import "streamdown/styles.css";
 @import "katex/dist/katex.min.css";
 
-/* Streamdown's elements carry Tailwind classes of their own (components/markdown/markdown.tsx); its stylesheet above has the
-   keyframes a reply's words fade in by while it is written. */
+/* Streamdown's elements carry Tailwind classes of their own (components/markdown/markdown-content.tsx); its stylesheet
+   above has the keyframes a reply's words fade in by while it is written. */
 @source "../node_modules/streamdown/dist/*.js";
 
 /* Light or dark as <html data-mode> says: the system's unless chosen in 設定 (lib/appearance.ts). A subtree can set
@@ -28,6 +28,7 @@
   /* A new reply's dot: the send button's color, the theme's accent. */
   --color-unread: var(--theme-accent);
   --color-bubble: var(--bubble);
+  --color-composer: var(--composer);
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
@@ -66,6 +67,8 @@
   --spacing-row-icon: 0.625rem;
   --spacing-row-text: 0.75rem;
   --spacing-row-nested: 2.5rem;
+  /* Where a row's trailing buttons end, so their icons' middle is 28px from the edge as the leading icons' is. */
+  --spacing-row-end: 0.25rem;
   /* A transition that names no curve takes the app's ease-out, so a hover answers at once. */
   --default-transition-timing-function: var(--ease-out);
   /* A turn in 0.8s: a slower spinner makes the wait feel longer. */
@@ -107,12 +110,20 @@
   );
   /* The user's message: a tint of the accent, light enough for the ink on it and for a selection in it to show. */
   --bubble: color-mix(in srgb, var(--theme-surface) 92%, var(--theme-accent));
-  --sidebar: color-mix(in srgb, var(--theme-surface) 96%, var(--theme-ink));
-  /* The sidebar gradient's top: a trace of the accent's hue, a shade darker than the sidebar in any theme. */
+  /* What the user writes in or answers on: the page's surface, lifted a little in the dark. */
+  --composer: var(--background);
+  /* The sidebar is a tint of the accent, as the user's message is: a bubble's strength at the top, easing to half that
+     at the bottom (body below). --sidebar is the middle, for what lies on it. With ink as the accent it is grey. */
+  --sidebar: color-mix(in srgb, var(--theme-surface) 94%, var(--theme-accent));
   --sidebar-top: color-mix(
-    in oklch,
-    var(--sidebar) 92%,
-    oklch(from var(--theme-accent) 0.9 c h)
+    in srgb,
+    var(--theme-surface) 92%,
+    var(--theme-accent)
+  );
+  --sidebar-end: color-mix(
+    in srgb,
+    var(--theme-surface) 96%,
+    var(--theme-accent)
   );
   --sidebar-foreground: var(--theme-ink);
   /* A hovered or chosen row: half the accent of menus and buttons. */
@@ -129,6 +140,7 @@
   --destructive: oklch(0.577 0.245 27.325);
   --success: oklch(0.55 0.15 150);
   --warning: oklch(0.6 0.15 65);
+  /* The default theme's; each theme sets its own (lib/themes.ts). */
   --takeover: oklch(0.68 0.06 265);
   /* The takeover color made to stand out, in every theme: what lights up while the user has the desktop. On light
        pages dark enough for small text, on dark ones bright enough to glow. */
@@ -166,11 +178,18 @@
   --link: color-mix(in srgb, var(--theme-accent) 61%, white);
   --selection: color-mix(in srgb, black 75%, var(--theme-accent));
   --bubble: color-mix(in srgb, var(--theme-surface) 87%, var(--theme-accent));
-  --sidebar: color-mix(in srgb, var(--theme-surface) 84%, black);
+  --composer: color-mix(in oklch, var(--muted) 40%, var(--background));
+  --sidebar-base: color-mix(in srgb, var(--theme-surface) 84%, black);
+  --sidebar: color-mix(in srgb, var(--sidebar-base) 95%, var(--theme-accent));
   --sidebar-top: color-mix(
-    in oklch,
-    var(--sidebar) 92%,
-    oklch(from var(--theme-accent) 0.1 c h)
+    in srgb,
+    var(--sidebar-base) 93%,
+    var(--theme-accent)
+  );
+  --sidebar-end: color-mix(
+    in srgb,
+    var(--sidebar-base) 97%,
+    var(--theme-accent)
   );
   --sidebar-foreground: var(--theme-ink);
   --sidebar-accent: color-mix(in srgb, var(--theme-ink) 4%, transparent);
@@ -187,6 +206,15 @@
   --warning: oklch(0.78 0.15 75);
   --takeover: oklch(0.5 0.07 265);
   --takeover-glow: oklch(from var(--takeover) max(l, 0.74) max(c, 0.14) h);
+}
+
+/* While the colors change (lib/appearance.ts) nothing transitions: the transitions written for hover and the like
+   would fade each part at its own speed, so the page shows both themes at once. */
+[data-theme-changing],
+[data-theme-changing] *,
+[data-theme-changing] *::before,
+[data-theme-changing] *::after {
+  transition: none !important;
 }
 
 @layer base {
@@ -212,10 +240,23 @@
     background-color: var(--selection);
   }
   /* Inherited by all text: long URLs wrap at the edge, and the caret takes the theme's accent. From md up the page is
-     a card on the sidebar's color, which is then the window's own: what a pull past the top shows too, tinted
-     toward the accent at the top. */
+     a card on the sidebar's color, which is then the window's own: what a pull past the top shows too. Top to bottom
+     it eases (a scrim curve) from the sidebar's strongest tint to its lightest, so it never turns on an edge. */
   body {
-    @apply bg-background text-foreground md:bg-sidebar md:bg-linear-to-b md:from-(--sidebar-top) md:to-(--sidebar);
+    @apply bg-background text-foreground md:bg-sidebar;
+    @variant md {
+      background-image: linear-gradient(
+        var(--sidebar-top) 0%,
+        color-mix(in oklab, var(--sidebar-top) 73%, var(--sidebar-end)) 19%,
+        color-mix(in oklab, var(--sidebar-top) 53%, var(--sidebar-end)) 34.5%,
+        color-mix(in oklab, var(--sidebar-top) 38%, var(--sidebar-end)) 47%,
+        color-mix(in oklab, var(--sidebar-top) 25%, var(--sidebar-end)) 58%,
+        color-mix(in oklab, var(--sidebar-top) 15%, var(--sidebar-end)) 70%,
+        color-mix(in oklab, var(--sidebar-top) 7%, var(--sidebar-end)) 82%,
+        color-mix(in oklab, var(--sidebar-top) 2%, var(--sidebar-end)) 92%,
+        var(--sidebar-end) 100%
+      );
+    }
     overflow-wrap: break-word;
     caret-color: var(--theme-accent);
     /* Grayscale antialiasing: on a Mac the default subpixel smoothing makes text read a weight heavier than it is. */
@@ -407,6 +448,28 @@
     & > span {
       animation-name: thinking-wave-light;
     }
+  }
+}
+/* The plug and its socket come toward each other and back, a grid unit each, at the thinking wave's pace, while the page
+   reconnects (PlugIcon). Reduced motion holds them apart. */
+@utility plug-reaching {
+  & > g {
+    --reach: 1px;
+    animation: plug-reach 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+  & > g:last-child {
+    --reach: -1px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    & > g {
+      animation: none;
+    }
+  }
+}
+@keyframes plug-reach {
+  50% {
+    translate: var(--reach) 0;
   }
 }
 @keyframes thinking-wave-light {
@@ -826,8 +889,10 @@
    What passes under it shows through, dimmed to a light grey, so the glass reads as a grey disc even on white; a fine
    dark line marks its very edge and a bright ring just inside it catches the light at the top and bottom; a faint
    shadow falls below it. Lensed (lib/liquid-glass.ts, where the browser can), the rim also bends what is under it and
-   the line and ring are the lens's light; elsewhere they are inset shadows. Solid where the browser cannot blur, or
-   the viewer asked for less transparency or more contrast. */
+   the line and ring are the lens's light; elsewhere they are inset shadows. Glass that keeps its inset shadows may still
+   bend what is under it, by a filter it names in --glass-bend, and frost it by --glass-frost; bent first, so the frost
+   is not squeezed with the page into streaks along the rim. Solid where the browser cannot blur, or the viewer asked
+   for less transparency or more contrast. */
 @utility glass {
   /* The shadow it casts, faint. */
   --glass-drop: 0 2px 6px rgb(0 0 0 / 0.03);
@@ -841,7 +906,7 @@
 
   @supports (backdrop-filter: blur(0)) {
     background-color: rgb(246 246 246 / 0.7);
-    backdrop-filter: blur(0.5px);
+    backdrop-filter: var(--glass-bend,) blur(var(--glass-frost, 0.5px));
     box-shadow:
       inset 0 0 0 0.5px rgb(0 0 0 / 0.15),
       inset 0 1.5px 1px -1px rgb(255 255 255),
@@ -1043,6 +1108,11 @@
   }
 }
 
+/* A notice is no control of its own: its buttons show their focus, the notice around them none (Sonner's ring). */
+.toaster [data-sonner-toast]:focus-visible {
+  box-shadow: none;
+}
+
 /* Follow horizontal dragging directly; a cancelled swipe fades back to full opacity. */
 .toaster [data-notice] {
   opacity: var(--notice-swipe-opacity, 1);
@@ -1088,7 +1158,7 @@
   height: 64px;
   pointer-events: none;
 }
-/* Replace the blue shadow once the shader is ready; never stack a second glow on top of it. */
+/* Replace the tinted shadow once the shader is ready; never stack a second glow on top of it. */
 .agent-cursor-glow[data-renderer="webgl"] + svg {
   filter: none;
 }
@@ -1104,13 +1174,13 @@
     height: 3.25rem;
     align-items: center;
     /* Even all round: the label's own texts hold its room on the left (live-view.tsx), so without a label the button
-       sits in the middle. Its texts carry their colors, white on the blue, and blur across rather than change color. */
+       sits in the middle. Its texts carry their colors, white on the tint, and blur across rather than change color. */
     padding: 0.375rem;
     color: var(--foreground);
   }
-  /* The pill's background, a layer of its own so the canvas's blue lies between it and the pill's text. At rest there
-     is none, so label and button sit on the page unframed. It turns blue under the blue once that about covers it, as
-     the frame starts, so no sliver of the page shows at the blue's edges; returning, it goes at once, while the blue
+  /* The pill's background, a layer of its own so the canvas's tint lies between it and the pill's text. At rest there
+     is none, so label and button sit on the page unframed. It takes the tint once the canvas's about covers it, as
+     the frame starts, so no sliver of the page shows at the tint's edges; returning, it goes at once, while the tint
      still covers it. */
   .takeover-pill-bg {
     position: absolute;

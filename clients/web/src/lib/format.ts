@@ -1,6 +1,6 @@
 import type { ComponentType, SVGProps } from "react"
 
-import type { Cost, ErrorCode, Status } from "@/lib/api"
+import type { Cost, DesktopStatus, ErrorCode, Status } from "@/lib/api"
 import { locale, t } from "@/lib/i18n"
 import {
   CheckCircleIcon,
@@ -196,18 +196,28 @@ export function describeActions(calls: { tool: string; args: Args }[]) {
   return say.kindList([...kinds])
 }
 
+function afterFirstLine(text: string) {
+  const end = text.indexOf("\n")
+  return end < 0 ? "" : text.slice(end + 1)
+}
+
 /** Command output or written file for coding steps. Omit exit code 0;
- * keep nonzero codes at the start. Other steps have no code details. */
+ * keep nonzero codes at the start. A failed command's first line is its error, shown apart, so only what it printed
+ * after follows. Other steps have no code details. */
 export function stepCode(
   tool: string,
   args: Args,
-  output?: string
+  output?: string,
+  failed = false
 ): { code: string; output: string } | null {
   switch (tool) {
     case "bash":
       return {
         code: String(args.script ?? ""),
-        output: (output ?? "").replace(/^Exit code 0\.\n/, "").trimEnd(),
+        output: (failed
+          ? afterFirstLine(output ?? "")
+          : (output ?? "").replace(/^Exit code 0\.\n/, "")
+        ).trimEnd(),
       }
     case "write_file":
       return { code: String(args.content ?? ""), output: "" }
@@ -323,20 +333,16 @@ export function formatDollars(dollars: number): string {
 export const formatCost = (cost: Cost) =>
   formatDollars(cost.input + cost.cached + cost.cache_write + cost.output)
 
-/** Whether the desktop can be reached, in a few words, and the detail; null until the first status arrives. */
-export function connectionOf(
-  status: Status | null,
-  offline: boolean
-): { connected: boolean; label: string; detail: string } | null {
+/** Whether a computer is reached, and that in a few words. */
+export type Connection = { connected: boolean; label: string }
+
+export function connectionOf({
+  computer,
+}: Pick<DesktopStatus, "computer">): Connection {
   const say = t().connection
-  if (offline)
-    return { connected: false, label: say.offline, detail: say.offlineDetail }
-  if (!status) return null
-  const { connected, detail } = status.computer
   return {
-    connected,
-    label: connected ? say.connected : say.disconnected,
-    detail,
+    connected: computer.connected,
+    label: computer.connected ? say.connected : say.disconnected,
   }
 }
 
@@ -349,13 +355,12 @@ export type Problem = {
 }
 
 export function problemOf(
-  status: Status | null,
+  desktop: Pick<DesktopStatus, "computer"> | null,
   offline: boolean
 ): Problem | null {
   if (offline) return { code: "E-SERVICE", detail: "" }
-  if (status && !status.computer.connected)
-    return { code: "E-DESKTOP", detail: status.computer.detail }
-  return null
+  if (!desktop || desktop.computer.connected) return null
+  return { code: "E-DESKTOP", detail: desktop.computer.detail }
 }
 
 /** What the user copies to report a problem: in English whatever the interface's language, for whoever fixes it. */

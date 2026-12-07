@@ -1,3 +1,4 @@
 # Eval output stays local: each eval run's results, logs and screens, and the clean desktop to compare against
 results/
 clean-desktop.png
+clean-desktop-*.png

@@ -11,7 +11,7 @@ import {
 } from "react"
 import { cn } from "cn"
 
-import { TrashIcon } from "@/components/icons"
+import { ArrowUpIcon, TrashIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import { useAppearance } from "@/lib/appearance"
 import { useT } from "@/lib/i18n"
@@ -136,9 +136,9 @@ function dotCursor(color: string, line: number) {
 
 type Note = { id: string | null; at: Point; value: string }
 
-/** What is written to a pin, beside it: a new comment in one rounded line, or an earlier one in a card that also
- * deletes it. Enter keeps it and Shift+Enter starts a new line; Esc leaves it as it was; while a character is being
- * composed (an input method), its keys are its own. */
+/** What is written to a pin, beside it: a new comment in one rounded line with its own button to keep it, or an
+ * earlier one in a card that also deletes it. Enter keeps it and Shift+Enter starts a new line; Esc leaves it as it
+ * was; while a character is being composed (an input method), its keys are its own. */
 function NoteField({
   note,
   place,
@@ -177,7 +177,7 @@ function NoteField({
         "pointer-events-auto absolute bg-background text-foreground shadow-[0_4px_16px_rgb(0_0_0/0.12)] ring-1 ring-foreground/10",
         card
           ? "flex flex-col gap-2 rounded-3xl p-2"
-          : "flex h-10 items-center rounded-full px-4"
+          : "flex h-10 items-center gap-2 rounded-full ps-4 pe-1.5"
       )}
       style={{ ...place, width: card ? CARD_WIDTH : FIELD_WIDTH }}
       onPointerDown={(event) => event.stopPropagation()}
@@ -195,6 +195,18 @@ function NoteField({
           card ? "px-2 pt-2" : "h-5 overflow-hidden"
         )}
       />
+      {!card && (
+        // As the composer's send: a phone's keyboard may show no Return to keep it with.
+        <Button
+          size="icon-sm"
+          className="size-7 shrink-0 rounded-full bg-(--theme-accent) text-background hover:bg-(--theme-accent)/80"
+          aria-label={t.markup.saveComment}
+          disabled={!note.value.trim()}
+          onClick={onSave}
+        >
+          <ArrowUpIcon className="size-5" />
+        </Button>
+      )}
       {card && (
         <div className="flex items-center gap-1">
           <Button
@@ -252,7 +264,7 @@ export function MarkupStage({
   tool: Tool
   color: Color
   onWriting: (writing: boolean) => void // whether a comment's words are typed and not yet kept
-  ref?: Ref<{ flush: () => void }> // keeps a comment being written; done too as the picture goes
+  ref?: Ref<{ drop: () => void }> // lets a comment being written go unkept
 }) {
   const t = useT()
   const editing = markup !== null
@@ -265,7 +277,7 @@ export function MarkupStage({
   const [zoom, setZoom] = useState<View>(UNZOOMED)
   const [live, setLive] = useState<DrawnMark | null>(null)
   const [note, setNoteState] = useState<Note | null>(null)
-  // Read as it is now: a tap elsewhere, the tool's change and the picture going all keep it, once.
+  // Read as it is now, by the keys and taps heard on the window while it is open.
   const writing = useRef<Note | null>(null)
   const setNote = (next: Note | null) => {
     writing.current = next
@@ -364,9 +376,8 @@ export function MarkupStage({
     if (note?.id) change(marks.filter((mark) => mark.id !== note.id))
   }
 
-  useImperativeHandle(ref, () => ({ flush: saveNote }))
-  const putDown = useEffectEvent(saveNote)
-  useEffect(() => () => putDown(), [])
+  // A comment is kept only by its button, Return or 儲存; any other way out of it leaves it as it was.
+  useImperativeHandle(ref, () => ({ drop: () => setNote(null) }))
   // Words changed and not yet kept count as a change: closing the tab asks first, and the message waits for them.
   const kept = note?.id
     ? comments.find((each) => each.id === note.id)?.text
@@ -724,10 +735,7 @@ export function MarkupStage({
                 onOpen={
                   pin.id === null
                     ? undefined
-                    : () => {
-                        saveNote()
-                        setNote({ id: pin.id, at: pin.at, value: pin.text })
-                      }
+                    : () => setNote({ id: pin.id, at: pin.at, value: pin.text })
                 }
               />
             ))}

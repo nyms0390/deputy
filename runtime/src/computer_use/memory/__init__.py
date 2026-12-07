@@ -8,18 +8,24 @@ lists, edits and deletes them (routes). FileMemoryStore (memory.files) keeps eac
 (memory.mongo) as a document."""
 
 import re
+import time
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
 
 # What taught it: a message the user sent while the agent worked, a step they declined with a reason, a takeover, or
 # something they said in the conversation otherwise.
 Kind = Literal["steer", "decline", "takeover", "said"]
-KINDS: tuple[Kind, ...] = ("steer", "decline", "takeover", "said")
+KINDS = get_args(Kind)
 # A memory's fields that can be changed once it is written, by the user on the page or the agent replacing it.
 EDITABLE = ("text", "why", "applies")
-NAME = re.compile(r"[0-9a-z]{1,64}")
+MEMORY_ID = re.compile(r"[0-9a-z]{1,64}")
 # A memory's text as written is cut to this many characters: a rule is a sentence or two, not a document.
 MAX_TEXT = 500
+
+
+def memory_text(value: str) -> str:
+    """The single line kept for a rule, its reason or when it applies."""
+    return " ".join(value.split())[:MAX_TEXT].rstrip()
 
 
 @dataclass(frozen=True)
@@ -46,6 +52,15 @@ class Memory:
     last_used: float | None = None
 
 
+def updated_fields(fields: dict[str, str], source: Source | None, project: str | None) -> dict:
+    changes: dict = {name: value for name, value in fields.items() if name in EDITABLE}
+    # Relearning a rule updates its scope and provenance together. Page edits keep both.
+    if source is not None:
+        changes.update(source=source, project=project)
+    changes["updated"] = time.time()
+    return changes
+
+
 class MemoryStore(Protocol):
     """Each user's memories, apart from everyone else's."""
 
@@ -55,10 +70,11 @@ class MemoryStore(Protocol):
     async def get(self, user: str, id: str) -> Memory | None: ...
 
     async def save(self, memory: Memory) -> None:
-        """Writes it whole: a new one, one put back after it was deleted, or one replaced."""
+        """Writes it whole: a new memory or one put back after it was deleted."""
 
-    async def update(self, user: str, id: str, **fields: str) -> Memory | None:
-        """Changes EDITABLE fields; None when the user has no such memory."""
+    async def update(self, user: str, id: str, *, source: Source | None = None,
+                     project: str | None = None, **fields: str) -> Memory | None:
+        """Change an existing rule. A new source also changes its scope. Preserve concurrent usage updates."""
 
     async def delete(self, user: str, id: str) -> bool: ...
 
@@ -67,5 +83,3 @@ class MemoryStore(Protocol):
 
     async def used(self, user: str, ids: list[str]) -> None:
         """Counts a use of each, for the page to show and a later cleanup to weigh."""
-
-    async def close(self) -> None: ...

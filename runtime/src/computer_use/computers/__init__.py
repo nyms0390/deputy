@@ -17,12 +17,17 @@ Point = tuple[int, int]
 Button = Literal["left", "middle", "right"]
 Direction = Literal["up", "down", "left", "right"]
 Combo = Sequence[str]  # keys pressed together, e.g. ["ctrl", "s"]
+OS = Literal["windows", "linux"]  # the system a desktop runs, for the words and skills its agent gets
 
 
 class ComputerError(RuntimeError):
     """Input or a screenshot could not be delivered."""
 
     failure_code = "E-DESKTOP"  # agent.failures
+
+
+class ComputerClosed(ComputerError):
+    """This connection to the desktop was closed for good (it was disconnected): what still holds it needs a new one."""
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,7 @@ class Frame:
 class Status:
     connected: bool
     detail: str = ""  # shown to the model with every screenshot, e.g. "RDP session: connected"
+    final: bool = False  # not connected, and waiting will not soon change that: say so now
 
 
 class Computer(Protocol):

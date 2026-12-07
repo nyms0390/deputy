@@ -20,6 +20,7 @@ These are theme tokens in `index.css`, used as classes. Do not write the value a
 | The radius scale | `--radius`, `--radius-xs` to `--radius-4xl` | `rounded-xs` to `rounded-4xl`. No arbitrary radius (`rounded-[...]`). |
 | A popup that lists rows | `--radius-popup`, `--spacing-popup`, `--radius-row` | `rounded-popup p-popup` on the popup, `rounded-row` on its rows: menus, selects, the search list, the list over the composer (plus and @). |
 | Where a sidebar row's content starts | `--spacing-row-icon`, `--spacing-row-text`, `--spacing-row-nested` | `pl-row-icon`, `pl-row-text`, `pl-row-nested`: rows, their rename fields, loading rows, drag chips, the settings navigation. |
+| Where a sidebar row's trailing buttons end | `--spacing-row-end` | `right-row-end`, `mr-row-end`: the menu buttons, a project's new-conversation button, the marks they swap with, the heading's button, the gear. |
 
 Everything else here is a Tailwind step (`h-8`, `gap-2.5`) written where it is used: when a third place needs the same
 value for the same reason, give it a token beside these.
@@ -36,7 +37,7 @@ Icons and words each keep one column from top to bottom of a list, as in ChatGPT
 | Icon | 20, its box at x 18 to 38, so its middle is at 28. The toggle, the commands, a project's folder and the account's circle (24) all share that middle; the closed rail keeps it. |
 | Label beside an icon | x 48 (`pl-row-icon`, `gap-2.5`). A project's conversations start there too (`pl-row-nested`). |
 | Words with no icon | x 20 (`pl-row-text`): section headings and Recents rows. That is where an icon's line starts, so a heading sits over the icons under it. Their rename field and loading rows use the same edge. |
-| Trailing button | 32, flush with the row's right edge. |
+| Trailing button | 32, 4 in from the row's right edge (`right-row-end`): its icon's middle is 228, 28 from the sidebar's right edge as the icons' is from its left. A run's mark swaps with it in the same slot, and a title's fade ends short of it. On touch the gear is 40 and flush, the same middle. |
 | Key label | 24 tall, 4 from the row's top, bottom and right edge (`<Kbd row>`). |
 | Sections | 16 apart. |
 
@@ -45,17 +46,17 @@ A menu opened from a row keeps the row's columns: the account menu's icons are c
 
 ### Page card
 
-From `md` up the page is a card on the sidebar's color: 4 from the window's top, right and bottom, flush with the
-sidebar, `rounded-2xl`, its 1px edge drawn over its contents (a border would push them 1 in; a ring outside it would
-go under the sidebar on its left). The live view opens inside it, beside the conversation; the line between them
+From `md` up the page is a card on the sidebar's color: 8 from the window's top, right and bottom, flush with the
+sidebar, `rounded-2xl`, or a 32 squircle where the browser draws one (`corner-shape`), as round to the eye, its 1px
+edge drawn over its contents (a border would push them 1 in; a ring outside it would go under the sidebar on its left). The live view opens inside it, beside the conversation; the line between them
 stops 8 short of the card's top and bottom, apart from its edge.
 
 ### Header (52 tall in the card, 48 on a phone)
 
 In the card, buttons are 36 with a 20 icon, 8 from its top and right, as a dialog's close button is: the icon is 16 from
 the edge. The open conversation's name starts on that 16 column, `text-sm font-medium`. A card docked under the header,
-such as the plan, is also 8 from the edge. The header's middle is 30 from the window's top, and the sidebar's toggle
-is on that line (`md:pt-2.5` on its header, open or closed).
+such as the plan, is also 8 from the edge. The header's middle is 34 from the window's top, and the sidebar's toggle
+is on that line (`md:pt-3.5` on its header, open or closed).
 
 On a phone there is no card: buttons are 10 from the window's edge and 6 from the top, the sidebar's toggle at the left
 on the same line and the name after it.
@@ -79,7 +80,7 @@ button, as nothing goes with that answer. The plus button's icon, the text and t
 | Popup | Row | Icon and gap |
 |---|---|---|
 | Menu, select | 32 | 16, gap 8 |
-| Search | 36 | 20, gap 10; the field's text, a group's label and the icons start on the dialog's 16 column, and the times and key labels end on it (below) |
+| Search | 36 | 20, gap 10; the field's text, a group's label and the icons start on the dialog's 16 column, and the times and key labels end on it. Key labels are plain words, as the times are. Times are as wide as the language's longest (56, 88 in English), so a project's name before them keeps a column |
 | Settings navigation | 32 | 20, gap 10: the sidebar's row |
 
 ### Dialog
@@ -95,8 +96,11 @@ Every edge sits on a column drawn from top to bottom; check it with lines (Measu
 
 The settings page's content keeps its own 32 margin inside the dialog; only its close button is on the dialog's column.
 
-A settings card is `rounded-xl` with 20 inside (`px-5`); its controls are 36 tall, as a dialog's buttons and text field are. What follows a card
-without one of its own (a link, a plain list) starts where the card's words do (`px-5`).
+Settings have no card, as in ChatGPT's settings: rows lie on the page, 56 tall, a hairline between them and none
+around. The page title, a group's heading and note, and every row's words start on one column, and the controls end on
+one; a ghost button at either edge is pulled out by its own padding so its words are on the column. The page title is
+24 above the first rows or heading; groups are 32 apart; a heading is 36 tall, 8 above its rows; what acts on a whole
+group (刪除全部記憶) is 8 under its last row. Controls are 36 tall, as a dialog's buttons and text field are.
 
 A mark to choose with, a radio or a check circle, is 20.
 
@@ -126,9 +130,8 @@ A rounded shape inside another, close to its corner, has the outer radius less t
 |---|---|---|
 | Popup, 16 | 6 (`p-1.5`) | Row, 10 |
 | Dialog with a close button, 20 | 8 | Close button, 12 |
-| Page card, 20 | 8 | Header button, 12 |
+| Page card, 20 (its squircle 32 looks as round) | 8 | Header button, 12 |
 | Search dialog, 20 | 8 (`p-2`) | Row, 12 |
-| Search row, 12 | 6 (its top, bottom and end) | Key label, 6 |
 | Usage dialog, 20 | 8 (each side and the bottom) | Row or agent group, 12 |
 | Project's rules, 20 | 8 (each side and the bottom) | A lit rule, 12 |
 | Selected theme's outline, 16 | 4 (`p-1`) | Its picture, 12 |
@@ -142,7 +145,7 @@ A rounded shape inside another, close to its corner, has the outer radius less t
   and right edge, and 6 from the words on its left.
 - A round button in a rounded box sits the same distance from the top, the side and the bottom (the composer's send).
 - When the gap is as large as the outer radius, the inner shape is clear of the corner and keeps its own radius (a
-  select in a settings card, a button in a dialog with `p-4`).
+  button in a dialog with `p-4`).
 - The composer, and what takes its place, keeps its 28 in the page card's corner. A narrow conversation (a side
   panel open, a small window) puts it 16 from the card's side and bottom, inside the card's 20: the rule's 4 would
   make it a box, and 16 is nearly clear of the corner.

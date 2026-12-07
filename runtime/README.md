@@ -1,6 +1,6 @@
 # computer-use runtime
 
-The runtime runs the agents, controls the Windows desktop and serves the HTTP API. To start the web UI or CLI, see the [main README](../README.md#quick-start).
+The runtime runs the agents, controls the computers they work on and serves the HTTP API. To start the web UI or CLI, see the [main README](../README.md#quick-start).
 
 ## Design
 
@@ -15,14 +15,14 @@ The API server and the agents reach everything outside the runtime through six i
 | File store | Data volume | local files |
 | Models | Model APIs | OpenAI or Anthropic models |
 | Code runner | Code sandbox | the code-runner container, over a Unix socket |
-| Computer | Windows VM | RDP |
+| Computer | Windows or Linux desktop | RDP, or an X display |
 
 ## How it works
 
-- **Agents.** The main agent answers, or starts background tasks (up to six, one on the desktop): `computer` uses the mouse and keyboard, `coding` runs code in the code runner, which has no network and no access to Windows.
+- **Agents.** The main agent answers, or starts background tasks (up to six, one on each computer): `computer` uses the mouse and keyboard, `coding` runs code in the code runner, which has no network and no access to Windows.
 - **Windows Tools** (optional). The desktop agent can also run PowerShell with `run_command`, and act on web pages in Chrome with `browser_*` tools when the host has them installed. A running command or browser call stops when the user takes the desktop; a stopped browser call closes that Chrome. The agent may send several calls in one reply: they run in the order it wrote them and stop at the first that fails. A browser call returns text; the screen follows once before the agent's next step.
 - **OCR** (optional). With `CU_OCR_URL` naming a PaddleOCR inference server, the desktop agent and the coding agent each get an `ocr` tool, reading exact text or layout (tables, reading order): the desktop agent's off the screen, the coding agent's off PDF pages, images and the pictures in Word, Excel and PowerPoint files in its folder (the runtime reads them for it, since the code runner has no network).
-- **Keep awake** (optional). With `CU_KEEP_AWAKE_SECONDS` set below Windows' lock timeout, the runtime nudges the pointer one pixel and back that often while no task runs and nobody has taken over, so an idle session does not lock (the agent never types the password back). Check that your IT policy allows it.
+- **Keep awake** (optional). With `CU_KEEP_AWAKE_SECONDS` set below Windows' lock timeout, the runtime nudges the pointer one pixel and back that often on each connected Windows computer that no task is using and nobody has taken over, so an idle session does not lock (the agent never types the password back). Check that your IT policy allows it.
 - **Takeover.** The user takes the desktop from the web live view or `computer-use takeover`; the agent asks for it for passwords, CAPTCHAs, administrator prompts and payments.
 - **Approvals.** A step the agent flags waits for the user's approval; **Settings → Permissions** can send it to an auto reviewer first.
 - **Models.** Defaults come from `.env` (`CU_MAIN_MODEL`, `CU_COMPUTER_MODEL`); **Settings → Model** overrides them.
@@ -33,29 +33,43 @@ The API server and the agents reach everything outside the runtime through six i
 
 - Docker Compose (and [uv](https://docs.astral.sh/uv/) for development)
 - An OpenAI API key for the default models, and an Anthropic API key (`ANTHROPIC_API_KEY`) for the Claude models
-- Windows Pro or Enterprise with Remote Desktop enabled and a dedicated standard account in **Remote Desktop Users**, with English (US) as its keyboard
+- A computer for the agent: Windows Pro or Enterprise with Remote Desktop enabled and a dedicated standard account in **Remote Desktop Users**, with English (US) as its keyboard; or the Linux desktop this stack can start
 
 ### Start the stack
 
 ```bash
-cp .env.example .env   # set OPENAI_API_KEY, RDP_HOST, RDP_USER, RDP_PASSWORD, MONGO_ROOT_PASSWORD, MONGO_RUNTIME_PASSWORD
+cp .env.example .env   # set OPENAI_API_KEY, CU_SECRET_KEY, MONGO_ROOT_PASSWORD, MONGO_RUNTIME_PASSWORD
 docker compose up -d --build
 ```
 
 The web page is at <http://localhost:8080> and the API at <http://localhost:8000>. Everything listens on 127.0.0.1; to open the page from other machines, set `CU_BIND`, `CU_TURN_URL`, `CU_WEB_URL` and `CU_AUTH=token` in `.env`.
 
-- **RDP sign-in refused:** the runtime stops trying, so the account is not locked. Fix `.env` and run `docker compose up -d runtime`.
-- **RDP certificate changed on purpose:** run `docker compose down` and `docker volume rm computer-use_rdp-certs`.
+### Computers
+
+Users save the computers the agent works on in the page, and the runtime connects each when a desktop task needs it.
+Several can be connected at once, each with one task at a time; a message can name which. Each is reached over RDP (a Windows machine: its address, user, password and
+domain) or as an X display (a Linux desktop). Passwords are sealed with `CU_SECRET_KEY` and never sent back; without
+the key, computers save without them. Changing a computer's address or user drops its saved password.
+
+- **A Linux desktop:** `docker compose --profile linux up -d` starts one, with a dock of Chromium, a terminal and a file
+  manager. The page adds Remote Desktop computers only, so save it with the CLI:
+  `computer-use save-desktop linux --name Linux --kind x11 --address :99`. Only its display is shared with the runtime;
+  its own network does not reach the runtime or the database. A second one beside it takes another display:
+  `docker compose run -d -e DISPLAY=:98 linux-desktop`, saved at address `:98`.
+- **RDP sign-in refused:** the runtime stops trying, so the account is not locked. Fix the computer's user or password
+  and connect it again.
+- **RDP certificate changed on purpose** (the status shows `ERRCONNECT_TLS_CONNECT_FAILED`): remove the one first
+  trusted, `docker compose exec runtime rm /root/.config/freerdp/server/<host>_<port>.pem` (port 3389 unless the
+  address names one); the next try connects.
 
 ### Windows machine
 
 Optional: Windows Tools v0.3.1 or later, for `run_command`.
 
 1. On Windows, as the RDP account, run its `install-windows-tools.cmd` while no task runs and the live view is closed: the line it prints is the key to that computer.
-2. Put that line in `.env` as `WINDOWS_TOOLS_URL`.
-3. Run `docker compose up -d runtime`.
+2. Save that line as the computer's Windows Tools URL, then connect the computer again.
 
-**Settings → Desktop** shows whether it answers. With no **Windows commands** row there, the runtime has no URL: check `.env` and run step 3 again. To update, run the new release's installer: the line stays the same.
+**Settings → Desktop** shows whether it answers. With no **Windows commands** row there, the connected computer has no URL: save it and connect again. To update, run the new release's installer: the line stays the same.
 
 For the browser tools, Windows Tools v0.4.0 or later: install Google Chrome, run its `install-browser-tools.ps1` as the same account, and restart the host. Each desktop task offers them once the host lists them. They drive a Chrome profile of their own, without the user's tabs or sign-ins.
 
@@ -81,7 +95,7 @@ runtime/
 │   ├── prompts/          # Everything the agents are told
 │   ├── skills/           # Instructions an agent reads when needed, a folder for each agent
 │   ├── desktop/          # Screenshots, input and live view
-│   ├── computers/        # The desktop port and its RDP backend
+│   ├── computers/        # The desktop port and its RDP and X display backends
 │   ├── native/           # Commands and browser tools on Windows through the Windows Tools host
 │   ├── sandbox/          # The code runner client
 │   ├── storage/          # The run store: files or MongoDB

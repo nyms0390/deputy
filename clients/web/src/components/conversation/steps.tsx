@@ -102,7 +102,7 @@ export function StepLine({
 }: {
   step: Step
   run: string
-  running: boolean // under way
+  running: boolean
   waiting: string | null // the step waits for the user: what it says instead of its action
   full: boolean // every step shows its screen
   ended: boolean // the run is over: a step still waiting for the user's approval never ran
@@ -114,8 +114,8 @@ export function StepLine({
   const { tool, args } = stepTool(step)
   const errored = step.action?.status === "error"
   const { icon: Icon, label } = describeAction(tool, args)
-  // A failed command's output is its error, shown below already.
-  const code = stepCode(tool, args, errored ? "" : step.action?.result)
+  // A failed command's first line is its error, shown below already; what it printed follows in the code block.
+  const code = stepCode(tool, args, step.action?.result, errored)
   // An action held back on purpose (the user had control, the screen moved on, the user declined it) did not fail: it
   // is struck out, with the reason, and not shown in red.
   const skipped = step.action

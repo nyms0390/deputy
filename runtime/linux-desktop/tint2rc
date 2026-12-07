@@ -1,0 +1,35 @@
+# The dock: a translucent rounded bar at the bottom middle (the compositor draws what is behind it) with the three apps.
+# A click on one brings its window forward, or opens it (open-app). Windows open and maximize above it.
+# Background 1: the bar.
+rounded = 16
+border_width = 1
+border_sides = TBLR
+background_color = #ffffff 70
+border_color = #000000 10
+
+panel_items = L
+panel_size = 0 60
+panel_shrink = 1
+panel_margin = 0 10
+panel_padding = 10 8 10
+panel_background_id = 1
+panel_position = bottom center horizontal
+panel_layer = top
+panel_dock = 0
+strut_policy = follow_size
+panel_window_name = dock
+disable_transparency = 0
+mouse_effects = 1
+mouse_hover_icon_asb = 100 0 10
+mouse_pressed_icon_asb = 100 0 -10
+
+launcher_padding = 0 0 10
+launcher_background_id = 0
+launcher_icon_size = 40
+launcher_icon_theme = Papirus
+launcher_icon_theme_override = 1
+launcher_tooltip = 1
+startup_notifications = 0
+launcher_item_app = /usr/local/share/applications/browser.desktop
+launcher_item_app = /usr/local/share/applications/terminal.desktop
+launcher_item_app = /usr/local/share/applications/files.desktop

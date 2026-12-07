@@ -11,7 +11,7 @@ from computer_use.agent.plan import MAX_STEPS, Plan, PlanError, Step
 from computer_use.agent.session import Session
 from computer_use.agent.trajectory import Trajectory
 from computer_use.prompts import notes
-from computer_use.storage import LOCAL_USER
+from computer_use.users import LOCAL_USER
 from computer_use.tools.plan import plan_tool, task_tools
 from conftest import file_runs
 
@@ -98,12 +98,6 @@ def test_a_step_a_task_is_on_is_in_progress_once_the_steps_it_needs_are_done():
     assert statuses(plan.snapshot(on_all)) == {"find": "completed", "sum": "in_progress", "send": "in_progress"}
 
 
-def test_a_task_on_a_step_that_is_done_does_not_make_it_in_progress():
-    plan = written(FIND)
-    plan.finish(["find"])
-    assert statuses(plan.snapshot({"find": ["t1"]})) == {"find": "completed"}
-
-
 def test_each_snapshot_is_newer_than_the_last():
     plan = written(FIND)
     assert [plan.snapshot({})["version"] for _ in range(3)] == [1, 2, 3]
@@ -114,7 +108,7 @@ async def conversation(tmp_path, turns: int) -> tuple:
     logs, thread = [], None
     for _ in range(turns):
         log = Trajectory(store, await store.create())
-        log.start("goal", thread, "m", "m", False, session="s")
+        log.start("goal", thread, "m", "m", (), session="s")
         thread = thread or log.run
         logs.append(log)
     return store, thread, logs

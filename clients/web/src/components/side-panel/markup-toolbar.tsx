@@ -118,6 +118,7 @@ export function MarkupToolbar({
   onRedo,
   ends,
   zoom,
+  page,
 }: {
   editing: boolean
   markable: boolean
@@ -134,13 +135,14 @@ export function MarkupToolbar({
   onRedo: () => void
   ends: ReactNode // 取消 and the copy's button, here where the top row doesn't hold them
   zoom?: { value: Zoom; fit: number; onChange: (zoom: Zoom) => void } // a PDF's
+  page?: { at: number; of: number } | null // a PDF's page in view, of how many
 }) {
   const t = useT()
   const Shaped = SHAPES[shape]
   return (
     <div
       role="toolbar"
-      className="flex max-w-full animate-in items-center gap-1 rounded-full border bg-background p-1 shadow-[0_2px_8px_rgb(0_0_0/0.04)] duration-200 ease-(--ease-out) fade-in slide-in-from-bottom-1 motion-reduce:slide-in-from-bottom-0 dark:bg-[color-mix(in_oklch,var(--muted)_40%,var(--background))]"
+      className="flex max-w-full animate-in items-center gap-1 rounded-full border bg-composer p-1 shadow-[0_2px_8px_rgb(0_0_0/0.04)] duration-200 ease-(--ease-out) fade-in slide-in-from-bottom-1 motion-reduce:slide-in-from-bottom-0"
     >
       {/* Fades in afresh as the bar turns from previewing to marking up and back. */}
       <div
@@ -228,6 +230,11 @@ export function MarkupToolbar({
           </>
         ) : (
           <>
+            {page && (
+              <span className="px-2 text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+                {page.at} / {page.of}
+              </span>
+            )}
             {zoom && (
               <DropdownMenu>
                 <DropdownMenuTrigger

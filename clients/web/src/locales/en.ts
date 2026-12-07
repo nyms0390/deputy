@@ -1,3 +1,4 @@
+import attachmentLimits from "@/lib/attachment-limits.json"
 import type { Messages } from "@/locales/zh-Hant"
 
 // The interface's words in English.
@@ -133,9 +134,13 @@ export const en: Messages = {
 
   composer: {
     goal: "Task goal",
+    // The list a typed @ opens: the computers a message may name, then adding files.
+    mention: "Mention",
     stop: "Stop",
     start: "Start the task",
     send: "Send",
+    // On the send button while a message is still on its way to the runtime, after a moment.
+    sending: "Sending",
     queue: "Queue",
     withdraw: "Delete",
     attachments: {
@@ -148,8 +153,8 @@ export const en: Messages = {
       fold: "Show less",
       // Files dragged over the page.
       drop: "Drop to attach",
-      dropHint: "Up to 5 files, each up to 20 MB",
-      size: "A file can be at most 20 MB",
+      dropHint: `Up to ${attachmentLimits.filesPerMessage} files, each up to ${attachmentLimits.fileMiB} MB`,
+      size: `A file can be at most ${attachmentLimits.fileMiB} MB`,
       // A file card's kind, for a name with no extension.
       file: "File",
       // An upload that failed: one that can go if tried again, and one that cannot be read at all.
@@ -159,13 +164,19 @@ export const en: Messages = {
       folder: "Can't attach a folder. Zip it first.",
     },
     approval: {
-      ask: (consequence) => `Allow the agent to: ${consequence}?`,
+      ask: (consequence, on) =>
+        on
+          ? `Allow the agent, on ${on}, to: ${consequence}?`
+          : `Allow the agent to: ${consequence}?`,
       approve: "Allow",
       decline: "Decline",
       placeholder: "Or tell the agent what to do instead",
     },
     takeover: {
-      ask: (reason) => `The agent needs you to take over: ${reason}`,
+      ask: (reason, on) =>
+        on
+          ? `The agent needs you to take over ${on}: ${reason}`
+          : `The agent needs you to take over: ${reason}`,
       skip: "Skip",
       skipFailed: "Couldn't skip",
     },
@@ -174,6 +185,7 @@ export const en: Messages = {
   connection: {
     offline: "Can't reach the service",
     offlineDetail: "Reconnecting…",
+    offlineNotice: "Can't reach the service. Reconnecting…",
     reconnecting: "Connection lost, reconnecting…",
     connected: "Desktop connected",
     disconnected: "Desktop not connected",
@@ -372,7 +384,7 @@ export const en: Messages = {
     expand: "Expand tabs",
     shrink: "Shrink tabs",
     computer: "Computer",
-    computerWith: (connection) => `Computer, ${connection}`,
+    computerWith: (name, connection) => `${name}, ${connection}`,
     closeFile: (name) => `Close ${name}`,
     download: "Download",
     zoom: "Zoom",
@@ -421,13 +433,15 @@ export const en: Messages = {
   liveView: {
     label: "Live view",
     keyboard: "Keyboard input for the desktop",
-    clickToType: "Click the screen to type",
+    keyboardButton: "Keyboard",
     takeOverFirst: "Take over to use it",
     takeoverFailed: "Couldn't take over",
     returnFailed: "Couldn't return control",
     unavailable: "The desktop is unavailable",
     recovering: "Reconnecting",
     stillDown: "Still not back? Send the error details to your admin.",
+    none: "No computer connected",
+    openSettings: "Open settings",
     exitFullscreen: "Exit full screen",
     holdFullscreen: "Hold for full screen",
     connecting: "Connecting…",
@@ -446,11 +460,12 @@ export const en: Messages = {
     general: "General",
     account: "Account",
     userId: "User ID",
+    accountLoadFailed: "Couldn't load your account.",
     signInNone: "On this computer, no sign-in",
     signInToken: "Access token",
     signInProxy: "Sign-in proxy",
     appearance: "Appearance",
-    connections: "Connections",
+    computers: "Computers",
     model: "Models",
     language: "Language",
     autoLanguage: "Auto-detect",
@@ -462,10 +477,51 @@ export const en: Messages = {
     background: "Background",
     foreground: "Text",
     customColors: "Custom colors",
-    windowsDesktop: "Windows desktop",
     codeRunner: "Code runner",
     ocrService: "OCR service",
-    windowsCommands: "Windows commands",
+    computer: {
+      loadFailed: "Couldn't load the computers.",
+      saveFailed: "Couldn't save the computer",
+      deleteFailed: "Couldn't delete the computer",
+      busy: "A task is using this computer",
+      disconnectFailed: "Couldn't disconnect",
+      deleteAsk: (name: string) => `Delete “${name}”?`,
+      // Whether it is connected, and whether it has a saved password or Windows Tools URL.
+      deleteDetail: (connected: boolean, secrets: boolean) =>
+        `${connected ? "It's disconnected first. " : ""}${secrets ? "Its saved password and Windows Tools URL go with it. " : ""}This can't be undone.`,
+      add: "Add computer",
+      edit: "Edit computer",
+      addAction: "Add",
+      // Folds away what most computers do without: a Windows domain.
+      advanced: "Advanced",
+      empty: "No computers yet",
+      emptyHint: "Add a Windows computer for the agent to work on.",
+      other: "Other connections",
+      failed: "Can't connect",
+      name: "Name",
+      kinds: {
+        rdp: "Remote Desktop",
+        x11: "X display",
+      },
+      address: "Address",
+      addressHint: {
+        rdp: "Host name or IP, with :port if needed",
+        x11: "Display, e.g. :99",
+      },
+      username: "User name",
+      domain: "Domain",
+      password: "Password",
+      // Under the password: where it is kept (storage/desktops.py seals it with CU_SECRET_KEY).
+      passwordHint:
+        "Encrypted and kept on the runtime. It's never shown again.",
+      tools: "Tools",
+      toolsUrl: "Windows Tools URL",
+      optional: "Optional",
+      keepSaved: "Saved; leave empty to keep",
+      connect: "Connect",
+      disconnect: "Disconnect",
+      more: (name: string) => `Options for ${name}`,
+    },
     windows: "Windows",
     runCommands: {
       label: "Allow Windows commands",
@@ -473,7 +529,6 @@ export const en: Messages = {
         "Often faster and more reliable than clicking, for tasks like searching files",
     },
     connected: "Connected",
-    disconnected: "Not connected",
     connecting: "Connecting…",
     mainAgent: "Main agent",
     computerAgent: "Computer-use agent",
@@ -496,6 +551,7 @@ export const en: Messages = {
     byDefault: " (Default)",
     modelUnavailable: { no_api_key: "API key not set" },
     resetModels: "Restore defaults",
+    modelsLoadFailed: "Couldn't load models.",
     // The memory page: what the agent learned from the user's interventions (lib/memory.ts), and its two switches, one
     // for writing and one for reading.
     memory: "Memory",

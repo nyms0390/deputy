@@ -107,12 +107,10 @@ export const ConversationItem = memo(function ConversationItem({
         moving === "out" && "pointer-events-none"
       )}
     >
-      {/* 32px rows, 40px on touch screens. */}
       <SidebarMenuButton
         ref={setNodeRef}
         {...listeners}
         className={cn(
-          "h-8 pointer-coarse:h-10",
           inset ? "pl-row-nested" : "pl-row-text",
           // Faint while its chip is carried, coming back as the chip does (HOME).
           "transition-[width,height,padding,opacity]",
@@ -127,9 +125,9 @@ export const ConversationItem = memo(function ConversationItem({
           className={cn(
             "min-w-0 flex-1 overflow-hidden mask-[linear-gradient(to_right,#000_calc(100%-2rem),transparent)] text-clip! whitespace-nowrap",
             (mark || active) &&
-              "mask-[linear-gradient(to_right,#000_calc(100%-3.375rem),transparent_calc(100%-1.875rem))]",
+              "mask-[linear-gradient(to_right,#000_calc(100%-3.625rem),transparent_calc(100%-2.125rem))]",
             actionable &&
-              "group-hover/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-3.375rem),transparent_calc(100%-1.875rem))] group-has-data-popup-open/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-3.375rem),transparent_calc(100%-1.875rem))] group-has-[:focus-visible]/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-3.375rem),transparent_calc(100%-1.875rem))] [@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-3.375rem),transparent_calc(100%-1.875rem))]"
+              "group-hover/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-3.625rem),transparent_calc(100%-2.125rem))] group-has-data-popup-open/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-3.625rem),transparent_calc(100%-2.125rem))] group-has-[:focus-visible]/menu-item:mask-[linear-gradient(to_right,#000_calc(100%-3.625rem),transparent_calc(100%-2.125rem))] [@media(hover:none)]:mask-[linear-gradient(to_right,#000_calc(100%-3.625rem),transparent_calc(100%-2.125rem))]"
           )}
         >
           <ConversationName
@@ -143,7 +141,7 @@ export const ConversationItem = memo(function ConversationItem({
         {(mark || active) && (
           <span
             className={cn(
-              "pointer-events-none absolute inset-y-0 right-0 flex w-8 items-center justify-center",
+              "pointer-events-none absolute inset-y-0 right-row-end flex w-8 items-center justify-center",
               actionable &&
                 "group-hover/menu-item:opacity-0 group-has-data-popup-open/menu-item:opacity-0 group-has-[:focus-visible]/menu-item:opacity-0 [@media(hover:none)]:opacity-0"
             )}
@@ -211,7 +209,7 @@ const ConversationMenu = memo(function ConversationMenu(
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={t.sidebar.more}
-        className="absolute inset-y-0 right-0 flex w-8 items-center justify-center rounded-md text-muted-foreground outline-none group-hover/menu-item:opacity-100 group-has-[:focus-visible]/menu-item:opacity-100 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground data-popup-open:opacity-100 [@media(hover:hover)]:opacity-0"
+        className="absolute inset-y-0 right-row-end flex w-8 items-center justify-center rounded-md text-muted-foreground outline-none group-hover/menu-item:opacity-100 group-has-[:focus-visible]/menu-item:opacity-100 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground data-popup-open:opacity-100 [@media(hover:hover)]:opacity-0"
       >
         <EllipsisIcon className="size-[18px]" />
       </DropdownMenuTrigger>

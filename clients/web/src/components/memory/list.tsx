@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { cn } from "cn"
 
-import {
-  EllipsisIcon,
-  MemoryIcon,
-  PencilIcon,
-  TrashIcon,
-} from "@/components/icons"
+import { EllipsisIcon, PencilIcon, TrashIcon } from "@/components/icons"
 import { memoryDeleted, memoryFailed } from "@/components/memory/notices"
 import { FOLD } from "@/components/sidebar/motion"
 import { Button } from "@/components/ui/button"
@@ -35,8 +30,8 @@ import {
 import { runHref } from "@/lib/route"
 
 /** The rules, one row each: its rule and, muted under it, when it applies and when it was learned; `item` opened at,
- * from the conversation. Rows only: where they are shown draws the lines between them (a settings card, the project's
- * dialog). Their source conversations named as the sidebar names them, generically
+ * from the conversation. Rows only: where they are shown draws the lines between them (the settings' memory page, the
+ * project's dialog). Their source conversations named as the sidebar names them, generically
  * until known. */
 export function MemoryList({
   memories,
@@ -65,17 +60,6 @@ export function MemoryList({
       onClose={onClose}
     />
   ))
-}
-
-/** No rules yet, where they would be: what it holds, and how a rule comes. */
-export function MemoryEmpty({ title, hint }: { title: string; hint: string }) {
-  return (
-    <div className="flex flex-col items-center gap-1.5 py-7 text-center">
-      <MemoryIcon className="mb-0.5 size-6 text-muted-foreground" />
-      {title}
-      <p className="max-w-80 text-xs text-muted-foreground">{hint}</p>
-    </div>
-  )
 }
 
 /** One rule, with when it applies and when it was learned under it; opened, its whole text, why, and the conversation
@@ -135,7 +119,7 @@ function MemoryRow({
     if (await act(() => forgetMemory(memory.id))) memoryDeleted(t, memory.id)
   }
 
-  // The card's divider is on the outer box, square; the light, rounded, on the inner one, so the line runs straight.
+  // The divider between rules is on the outer box, square; the light, rounded, on the inner one, so the line runs straight.
   return (
     <div ref={row} data-memory={memory.id} className="py-1">
       <div
@@ -235,7 +219,7 @@ function MemoryRow({
                 </dl>
               </CollapsibleContent>
             </Collapsible>
-            {/* Its icon ends where the card's words do. */}
+            {/* Its icon ends where the rows' words do. */}
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={

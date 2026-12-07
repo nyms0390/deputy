@@ -1,9 +1,11 @@
 import asyncio
+import io
 import json
 import os
 import time
 
 import pytest
+from PIL import Image
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from computer_use.agent.history import in_call_order, load_conversation
@@ -14,9 +16,9 @@ from computer_use.tools.common import screenshot_blocks
 from computer_use.agent.trajectory import Trajectory
 from computer_use.agent.usage import usage_of
 from computer_use.storage import MAIN
-from conftest import BIG, SMALL
+from conftest import BIG, SMALL, fixture_png
 from conftest import file_runs, main_messages, new_log, read_events, run_turn, runs_dir, tool_call, use_script
-from computer_use.computers import ComputerError
+from computer_use.computers import ComputerError, Frame
 from computer_use.desktop import executor as executor_module
 from computer_use.desktop.control import (
     Approval,
@@ -83,11 +85,11 @@ def test_one_run_has_the_desktop_at_a_time_and_says_which(tmp_path):
         first.name("20261007-120000")
         with pytest.raises(DesktopBusy) as busy, second:
             pass
-        assert busy.value.run == "20261007-120000"
-        assert second.holder() == {"run": "20261007-120000", "pid": os.getpid()}
+        assert busy.value.run == "20261007-120000" and busy.value.since == first.holder()["since"]
+        assert second.holder() == {"run": "20261007-120000", "pid": os.getpid(), "since": busy.value.since}
     assert second.holder() is None
     with second:
-        assert second.holder() == {"pid": os.getpid()}
+        assert set(second.holder()) == {"pid", "since"} and second.holder()["pid"] == os.getpid()
 
 
 def test_the_lock_file_of_a_run_that_crashed_does_not_keep_the_desktop_busy(tmp_path):
@@ -95,7 +97,7 @@ def test_the_lock_file_of_a_run_that_crashed_does_not_keep_the_desktop_busy(tmp_
     lock.path.write_text(json.dumps({"run": "20261007-120000", "pid": 2**30}))  # no such process
     assert lock.holder() is None
     with lock:
-        assert lock.holder() == {"pid": os.getpid()}
+        assert lock.holder()["pid"] == os.getpid()
 
 
 def test_prune_removes_the_oldest_screenshots_in_batches_so_the_prompt_prefix_rarely_changes():
@@ -212,7 +214,40 @@ async def test_a_batch_stops_once_the_user_takes_control(executor, control, comp
     assert computer.calls == [("press", [["ctrl", "a"]])]
 
 
-DRAG = {"start_coordinate": [10, 10], "coordinate": [200, 200]}
+@pytest.fixture
+def encoded(monkeypatch) -> list:
+    """The screens encoded as PNG from here on."""
+    screens, encode = [], Frame.encode.__func__
+    monkeypatch.setattr(Frame, "encode", classmethod(lambda cls, image: screens.append(image) or encode(cls, image)))
+    return screens
+
+
+async def test_a_batch_encodes_only_the_screen_it_returns(executor, computer, encoded):
+    result = await executor.run_batch([("key", {"text": "ctrl+a"}), ("type", {"text": "x"}), ("key", {"text": "enter"})])
+    assert result.ok and result.frame is not None and len(encoded) == 1
+    assert [line[:3] for line in result.text.splitlines()[:3]] == ["1. ", "2. ", "3. "]
+
+
+async def test_a_step_after_a_batch_step_is_checked_against_the_screen_that_step_left(
+    executor, control, computer, encoded,
+):
+    press = computer.press
+
+    async def press_then_take_over(combos):
+        await press(combos)
+        computer.screen = lambda: fixture_png("Save As: file list")  # drawn by the press, before the next step
+        control.write("user")
+
+    computer.press = press_then_take_over
+    result = await executor.run_batch([("key", {"text": "ctrl+s"}), ("type", {"text": "x"})])
+    assert not result.ok and encoded == []  # refused: the model gets no screen to decide from
+    shown = await executor.shown()
+    assert shown is not None and len(encoded) == 1
+    pixels = lambda png: Image.open(io.BytesIO(png)).convert("RGB").tobytes()
+    assert pixels(shown.png) == pixels(fixture_png("Save As: file list"))
+
+
+DRAG ={"start_coordinate": [10, 10], "coordinate": [200, 200]}
 
 
 async def test_a_takeover_waits_for_the_action_in_flight_then_lets_go_of_what_is_held(executor, control, computer):
@@ -322,7 +357,7 @@ async def test_waiting_for_the_connection_ends_only_once_the_session_has_drawn(e
 async def test_the_screen_seen_is_the_last_full_screenshot_not_a_zoomed_crop(executor):
     observed = await executor.run("screenshot", {})
     zoomed = await executor.run("zoom", {"region": [0, 0, 320, 100]})
-    assert executor.shown == observed.frame != zoomed.frame
+    assert await executor.shown() == observed.frame != zoomed.frame
 
 
 async def test_the_end_event_carries_the_tokens_and_cost_by_kind_in_all_and_by_agent(tmp_path):

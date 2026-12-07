@@ -30,7 +30,7 @@ STOP_REPEATS = 6
 # How long to watch a screen that changed since the model saw it, so that what keeps moving on its own (marching
 # ants, a spinner) is told apart from a change that stays.
 MOVING_WATCH_SECONDS = 0.25
-# Poll for reconnection and stop the task after the limit; rdp-entrypoint.sh reconnects RDP. It usually takes 8-27 s;
+# Poll for reconnection and stop the task after the limit; rdp-session.sh reconnects RDP. It usually takes 8-27 s;
 # the longest seen is 97 s (measured 2026-11-06).
 RECONNECT_POLL_SECONDS = 1.0
 RECONNECT_LIMIT_SECONDS = 120
@@ -74,7 +74,8 @@ class Executor:
         self.computer = computer
         self.control = control
         self.judge = judge
-        self.shown: Frame | None = None
+        # The screen last given to the model, or one a batch step left for the next; its PNG made once asked for.
+        self._shown: Frame | Image.Image | None = None
         self._seen: Image.Image | None = None  # that screen in gray, to compare later screens with
         self.shown_at: float | None = None  # when it was given, on the clock Control's `since` uses
         self.unchanged = 0  # input actions in a row that left that screen as it was
@@ -82,6 +83,7 @@ class Executor:
         self._last_unchanged: str | None = None  # that action, as JSON
         self.approved = False  # the next action was approved on the screen it was decided from (middleware.approvals)
         self.unshown = False  # a call changed the screen without showing it; the next model call gets it first
+        self.passing = False  # a batch step before the last runs: its screen goes to the next step, not the model
         self._actions: dict[str, Callable[..., Awaitable[ActionResult]]] = {
             "screenshot": self._screenshot,
             "zoom": self._zoom,
@@ -107,11 +109,27 @@ class Executor:
         """Start counting afresh: the screen changed some other way, e.g. the user worked on it."""
         self.unchanged, self.repeats, self._last_unchanged = 0, 0, None
 
+    async def shown(self) -> Frame | None:
+        """The screen the next action is checked against: the one last given to the model, or a batch step's."""
+        if isinstance(self._shown, Image.Image):
+            self._shown = await asyncio.to_thread(Frame.encode, self._shown)
+        return self._shown
+
     async def observe(self, note: str, shot: Shot | None = None) -> ActionResult:
         """A note and the screen (fresh unless given), which the model decides its next action from."""
-        frame, self._seen = shot or await capture(self.computer)
-        self.shown, self.shown_at, self.unshown = frame, time.time(), False
+        image, self._seen = shot or await capture(self.computer)
+        frame = await asyncio.to_thread(Frame.encode, image)
+        self._shown, self.shown_at, self.unshown = frame, time.time(), False
         return ActionResult(True, describe(note, frame, await self.computer.status()), frame)
+
+    async def _done(self, note: str, shot: Shot | None = None) -> ActionResult:
+        """What an action did, with the screen it left: observed, or while `passing` only kept, as the next step
+        compares with it and the model sees just the last step's."""
+        if not self.passing:
+            return await self.observe(note, shot)
+        self._shown, self._seen = shot or await capture(self.computer)
+        self.shown_at, self.unshown = time.time(), False
+        return ActionResult(True, note)
 
     async def settled(self, seconds: float) -> Shot:
         """The screen once a change since the one last shown has drawn, waited for at most `seconds`."""
@@ -142,7 +160,7 @@ class Executor:
         try:
             return await self._run(name, args, in_batch=in_batch)
         finally:  # an approval covers the one action it was given for
-            self.approved = False
+            self.approved = self.passing = False
 
     async def held(self) -> ActionResult | None:
         """Why the agent may not act now, as the result of what it tried; None if it may."""
@@ -186,7 +204,8 @@ class Executor:
         if others := [name for name, _ in steps if name not in BATCHABLE]:
             return ActionResult(False, f"Nothing was sent: {', '.join(others)} cannot be part of a batch.")
         done: list[str] = []
-        for name, args in steps:
+        for number, (name, args) in enumerate(steps, 1):
+            self.passing = number < len(steps)
             result = await self.run(name, args, in_batch=True)
             if not result.ok:
                 return _stopped(done, result, len(steps))
@@ -245,13 +264,13 @@ class Executor:
         else:
             shot = await settle(self.computer, now, wait)
         if not expect_change:
-            return await self.observe(note, shot)
+            return await self._done(note, shot)
         after = shot[1]
         if await diff(now, after) < NOISE:
             # Windows panels can take seconds to open; without this the model repeats toggles like "win".
             note += (" The screen has not changed yet. If you expected it to change, it may still be loading: look again "
                      "before you repeat it.")
-        result = replace(await self.observe(note, shot), judged=judged)
+        result = replace(await self._done(note, shot), judged=judged)
         return result if seen is None else replace(result, changed=await diff(seen, after) >= NOISE)
 
     def _control_blocked(self, control: ControlState) -> ActionResult | None:
@@ -285,11 +304,11 @@ class Executor:
         await asyncio.sleep(MOVING_WATCH_SECONDS)
         if await lasting_diff(seen, now, await gray(self.computer), points) < least:
             return False
-        if points or self.judge is None or self.shown is None:
+        if points or self.judge is None or (shown := await self.shown()) is None:
             return True
         # A window animating on its own (a game's title, text printing) moves more than a menu would, yet it is the
         # same screen and the keys still mean what the model meant.
-        return not await self.judge.same_screen(self.shown.png, (await self.computer.screenshot()).png)
+        return not await self.judge.same_screen(shown.png, (await self.computer.screenshot()).png)
 
     async def _target(self, point: Point | None) -> list[Point]:
         return [point if point is not None else await self.computer.cursor_position()]
@@ -297,7 +316,7 @@ class Executor:
     async def _point(self, coordinate: Sequence[int] | None) -> Point | None:
         if coordinate is None:
             return None
-        screen = self.shown or await self.computer.screenshot()
+        screen = self._shown or await self.computer.image()
         x, y = coordinate
         if not (0 <= x < screen.width and 0 <= y < screen.height):
             raise Rejected(f"({x}, {y}) is outside the {screen.width}x{screen.height} screen")
@@ -416,7 +435,7 @@ class Executor:
 
     async def _wait(self, duration: float = 2.0) -> ActionResult:
         await asyncio.sleep(duration)
-        return await self.observe(f"Waited {duration:g} seconds.")
+        return await self._done(f"Waited {duration:g} seconds.")
 
 
 

@@ -7,7 +7,6 @@ function Spinner({ className, ...props }: React.ComponentProps<"span">) {
   return (
     <Loader2Icon
       data-slot="spinner"
-      role="status"
       aria-label={t.common.loading}
       className={cn("size-5", className)}
       {...props}

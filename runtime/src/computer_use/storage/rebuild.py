@@ -8,7 +8,7 @@ from typing import Protocol
 
 from computer_use.config import Settings, get_settings
 from computer_use.adapters import build_stores
-from computer_use.storage import user_id
+from computer_use.users import user_id
 
 
 class Rebuilds(Protocol):
@@ -31,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None, settings: Settings | None = None) -> int:
     args = build_parser().parse_args(argv)
-    store, _, _ = build_stores(settings or get_settings())
+    store, *_ = build_stores(settings or get_settings())
     asyncio.run(rebuild(store, args.user))
     return 0
 

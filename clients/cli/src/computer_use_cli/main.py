@@ -1,4 +1,4 @@
-"""The `computer-use` command: send the desktop a goal, follow its run, and answer it, through the runtime's API."""
+"""The `computer-use` command: send the agent a goal, follow its run, and answer it, through the runtime's API."""
 
 import argparse
 import struct
@@ -8,10 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 from computer_use_cli import render
-from computer_use_cli.client import MAX_FILES, ApiError, Client, Follow
+from computer_use_cli.client import MAX_FILES, ApiError, Client, Follow, desktop_of
 
-# Default model-call budget per desktop task; --max-steps overrides it.
-MAX_STEPS = 60
 # Exit codes: the computer-use agent replied; `status --idle` found the runtime busy; the task ended another way, the
 # desktop was not used, or the command could not run; the run was stopped.
 REPLIED, BUSY, OTHER, STOPPED = 0, 1, 2, 130
@@ -31,10 +29,7 @@ def choices(main: list[str] | None, computer: list[str] | None) -> dict[str, dic
 def refused(error: ApiError, thread: str | None = None) -> int:
     """Say why a message was not taken."""
     reason, holder = error.body.get("reason"), error.body.get("run")
-    if error.status == 409 and reason == "desktop":
-        print(f"Not started: another run has the desktop: {holder or 'one that is starting'}. Stop it on the web page, "
-              "or wait until it ends.", file=sys.stderr)
-    elif error.status == 409 and reason == "conversation":
+    if error.status == 409 and reason == "conversation":
         print(f"Not started: this conversation has a run in progress: {holder or 'one that is starting'}.",
               file=sys.stderr)
     elif error.status == 404 and thread:
@@ -89,7 +84,7 @@ def follow(client: Client, run: str) -> int:
 
 def send(client: Client, goal: str, args: argparse.Namespace, thread: str | None = None, project: str | None = None,
          attach: list[Path] | None = None) -> int:
-    """Send a goal to the desktop, with the files `attach` names, and follow the run it starts."""
+    """Send a goal to the agent, with the files `attach` names, and follow the run it starts."""
     if attach and len(attach) > MAX_FILES:
         print(f"Not started: a message takes at most {MAX_FILES} files", file=sys.stderr)
         return OTHER
@@ -105,7 +100,8 @@ def send(client: Client, goal: str, args: argparse.Namespace, thread: str | None
         return OTHER
     try:
         started = client.start(
-            goal, thread=thread, project=project, max_steps=args.max_steps, computer=True,
+            goal, thread=thread, project=project, max_steps=args.max_steps,
+            computers=[args.desktop] if args.desktop else None,
             agents=choices(args.main, args.computer), commands=not args.no_commands, attachments=attachments,
         )
     except ApiError as error:
@@ -118,7 +114,8 @@ def send(client: Client, goal: str, args: argparse.Namespace, thread: str | None
 
 
 def cmd_run(client: Client, args: argparse.Namespace) -> int:
-    """A goal for the desktop: the main agent always hands it to the computer-use agent, then checks the result."""
+    """A goal for the agent, naming the --desktop computer if given: the main agent judges what it needs, handing desktop
+    work to the computer-use agent and checking the result."""
     return send(client, args.goal, args, thread=args.thread, project=args.project, attach=args.attach)
 
 
@@ -142,8 +139,9 @@ def png_size(png: bytes) -> tuple[int, int]:
 
 
 def cmd_observe(client: Client, args: argparse.Namespace) -> int:
+    desktop = desktop_of(client.status(), args.desktop)
     try:
-        png = client.screen()
+        png = client.screen(desktop["id"])
     except ApiError as error:
         if error.status == 0:
             raise
@@ -153,30 +151,31 @@ def cmd_observe(client: Client, args: argparse.Namespace) -> int:
     out = Path(args.out or f"observations/{datetime.now():%Y%m%d-%H%M%S}.png")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(png)
-    print(f"Screen {width}x{height}. {client.status()['computer']['detail']}.")
+    print(f"Screen {width}x{height}. {desktop['computer']['detail']}.")
     print(f"Screenshot saved to {out}")
     return 0
 
 
 def cmd_takeover(client: Client, args: argparse.Namespace) -> int:
-    client.control("user")
+    client.control(desktop_of(client.status(), args.desktop)["id"], "user")
     print("You have control; the agent sends no actions until you return it.\nUse the desktop in the web page's live "
           "view. Run `computer-use return` when you are done.")
     return 0
 
 
 def cmd_return(client: Client, args: argparse.Namespace) -> int:
-    client.control("agent")
+    client.control(desktop_of(client.status(), args.desktop)["id"], "agent")
     print("Control returned to the agent; it re-observes before acting.")
     return 0
 
 
-def answer(client: Client, decision: str, note: str) -> int:
-    """Answer the step the running run waits for the user to approve, as the web page does."""
-    pending = client.status().get("approval")
+def answer(client: Client, decision: str, note: str, desktop: str | None) -> int:
+    """Answer the step a run waits for the user to approve on the desktop, as the web page does."""
+    on = desktop_of(client.status(), desktop)
+    pending = on.get("approval")
     if pending is not None:
         try:
-            client.answer(pending["id"], decision, note.strip())
+            client.answer(on["id"], pending["id"], decision, note.strip())
         except ApiError as error:
             if error.status != 409:  # 409: answered meanwhile, or no longer waiting
                 raise
@@ -189,25 +188,69 @@ def answer(client: Client, decision: str, note: str) -> int:
 
 
 def cmd_approve(client: Client, args: argparse.Namespace) -> int:
-    return answer(client, "approve", "")
+    return answer(client, "approve", "", args.desktop)
 
 
 def cmd_reject(client: Client, args: argparse.Namespace) -> int:
-    return answer(client, "reject", args.message)
+    return answer(client, "reject", args.message, args.desktop)
 
 
 def cmd_status(client: Client, args: argparse.Namespace) -> int:
     status = client.status()
-    control = status["control"]
-    why = f" ({control['reason']})" if control.get("reason") else ""
-    print(f"Desktop: {status['computer']['detail']}; {control['owner']} has control{why}.")
-    print(f"Using the desktop: {status['active'] or 'no run'}.")
+    if not status["desktops"]:
+        print("No computer is connected.")
+    for desktop in status["desktops"]:
+        control = desktop["control"]
+        why = f" ({control['reason']})" if control.get("reason") else ""
+        print(f"{desktop['id']}: {desktop['computer']['detail']}; {control['owner']} has control{why}; "
+              f"used by {desktop['active'] or 'no run'}.")
+        if approval := desktop.get("approval"):
+            print(f"  Waiting for your approval: {approval['consequence']}")
     for item in status["running"]:
         print(f"Running: {item['run']} in conversation {item['thread']}.")
-    if approval := status.get("approval"):
-        print(f"Waiting for your approval: {approval['consequence']}")
-    busy = status["active"] or status["running"] or control["owner"] != "agent"
+    busy = status["running"] or any(each["active"] or each["control"]["owner"] != "agent" for each in status["desktops"])
     return BUSY if args.idle and busy else 0
+
+
+def cmd_desktops(client: Client, args: argparse.Namespace) -> int:
+    listed = client.desktops()
+    for each in listed["items"]:
+        mark = "*" if each["id"] in listed["connected"] else " "
+        saved = ", password saved" if each["has_password"] else ""
+        print(f"{mark} {each['id']}: {each['name']} ({each['kind']} {each['address']}{saved})")
+    print(f"Connected: {', '.join(listed['connected']) or 'none'}")
+    return 0
+
+
+def cmd_save_desktop(client: Client, args: argparse.Namespace) -> int:
+    """Save a computer. Its secrets are read from stdin, never taken as arguments: with --password, the password on
+    the first line; with --tools-url, the Windows Tools URL on the next."""
+    fields = {key: value for key, value in (
+        ("name", args.name), ("kind", args.kind), ("address", args.address), ("username", args.user),
+        ("domain", args.domain)) if value is not None}
+    if args.password:
+        fields["password"] = sys.stdin.readline().rstrip("\n")
+    if args.tools_url:
+        fields["tools_url"] = sys.stdin.readline().strip()
+    saved = client.save_desktop(args.id, fields)
+    print(f"Saved {saved['id']}: {saved['name']}.")
+    return 0
+
+
+def cmd_connect(client: Client, args: argparse.Namespace) -> int:
+    connected = client.connect(args.id)
+    status = connected["status"]
+    if status["connected"]:
+        print(f"Connected {connected['connected']}.")
+        return 0
+    print(f"{connected['connected']} did not connect: {status['detail']}")
+    return 1
+
+
+def cmd_disconnect(client: Client, args: argparse.Namespace) -> int:
+    client.disconnect(args.id)
+    print(f"Disconnected {args.id}.")
+    return 0
 
 
 def cmd_agents(client: Client, args: argparse.Namespace) -> int:
@@ -256,6 +299,10 @@ COMMANDS = {
     "approve": cmd_approve,
     "reject": cmd_reject,
     "status": cmd_status,
+    "desktops": cmd_desktops,
+    "save-desktop": cmd_save_desktop,
+    "connect": cmd_connect,
+    "disconnect": cmd_disconnect,
     "agents": cmd_agents,
     "stop": cmd_stop,
     "export": cmd_export,
@@ -268,14 +315,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     def runs(command: argparse.ArgumentParser) -> None:
-        command.add_argument("--max-steps", type=int, default=MAX_STEPS, help="model call limit per desktop task")
+        command.add_argument("--max-steps", type=int, help="model call limit per desktop task (default: the runtime's)")
         command.add_argument("--main", nargs="+", metavar="MODEL [EFFORT]", help="the main agent's model and effort")
         command.add_argument("--computer", nargs="+", metavar="MODEL [EFFORT]",
                              help="the computer-use agent's model and effort")
         command.add_argument("--no-commands", action="store_true",
                              help="mouse and keyboard only: no commands run on Windows")
+        command.add_argument("--desktop", metavar="ID",
+                             help="a saved computer the goal names, connected as a task needs it (default: none "
+                                  "named; with several saved, the agent names one)")
 
-    run = sub.add_parser("run", help="Let the agent carry out a goal on the desktop")
+    run = sub.add_parser("run", help="Send the agent a goal, mostly one for the desktop, and follow it")
     run.add_argument("goal")
     run.add_argument("--thread", help="an earlier run's conversation to continue with this goal")
     run.add_argument("--project", help="the project the web page lists the conversation under, e.g. eval")
@@ -285,16 +335,35 @@ def build_parser() -> argparse.ArgumentParser:
     resume = sub.add_parser("resume", help="Send a run's message again, in its conversation")
     resume.add_argument("run", nargs="?", help="the run's id (default: the latest)")
     runs(resume)
-    observe = sub.add_parser("observe", help="Save a screenshot of the desktop")
+    def on(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
+        command.add_argument("--desktop", metavar="ID", help="the connected computer (default: the only one)")
+        return command
+
+    observe = on(sub.add_parser("observe", help="Save a screenshot of the desktop"))
     observe.add_argument("--out", help="where to save it (default: observations/<time>.png)")
-    sub.add_parser("takeover", help="Take control of the desktop; the agent stops acting")
-    sub.add_parser("return", help="Return control to the agent")
-    sub.add_parser("approve", help="Approve the step the agent is waiting for you to approve")
-    reject = sub.add_parser("reject", help="Decline the step the agent is waiting for you to approve")
+    on(sub.add_parser("takeover", help="Take control of the desktop; the agent stops acting"))
+    on(sub.add_parser("return", help="Return control to the agent"))
+    on(sub.add_parser("approve", help="Approve the step the agent is waiting for you to approve"))
+    reject = on(sub.add_parser("reject", help="Decline the step the agent is waiting for you to approve"))
     reject.add_argument("--message", default="", help="why, or what to do instead; the agent reads it")
-    status = sub.add_parser("status", help="Who has the desktop and which runs are going")
+    status = sub.add_parser("status", help="Who has each connected computer and which runs are going")
     status.add_argument("--idle", action="store_true",
                         help="exit 1 unless no run is going and the agent has control: safe to restart the runtime")
+    sub.add_parser("desktops", help="List the saved computers and which are connected")
+    save = sub.add_parser("save-desktop", help="Save a computer the agent can work on")
+    save.add_argument("id", help="lowercase letters, digits and dashes, e.g. office-pc")
+    save.add_argument("--name")
+    save.add_argument("--kind", choices=["rdp", "x11"])
+    save.add_argument("--address", help="rdp: host[:port]; x11: the display, e.g. :99")
+    save.add_argument("--user")
+    save.add_argument("--domain")
+    save.add_argument("--password", action="store_true", help="read the password from stdin")
+    save.add_argument("--tools-url", action="store_true",
+                      help="read the Windows Tools URL from stdin, after the password when both are given")
+    connect = sub.add_parser("connect", help="Connect a saved computer")
+    connect.add_argument("id")
+    disconnect = sub.add_parser("disconnect", help="Disconnect a connected computer")
+    disconnect.add_argument("id")
     sub.add_parser("agents", help="List the agents at work, by the id stop takes")
     stop = sub.add_parser("stop", help="Stop one agent at work; the others and the main agent go on")
     stop.add_argument("run", help="the agent's id, as agents lists it")
@@ -308,7 +377,7 @@ def main(argv: list[str] | None = None, client: Client | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return COMMANDS[args.command](client or Client(args.api), args)
-    except ApiError as error:
+    except (ApiError, ValueError) as error:
         print(f"{error}", file=sys.stderr)
         return OTHER
     except KeyboardInterrupt:

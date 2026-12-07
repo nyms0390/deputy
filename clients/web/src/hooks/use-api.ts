@@ -8,11 +8,28 @@ import {
   useSyncExternalStore,
 } from "react"
 
-import { api, type RunSummary, type Status } from "@/lib/api"
+import {
+  api,
+  type DesktopStatus,
+  type RunSummary,
+  type Status,
+} from "@/lib/api"
 import { merged } from "@/lib/conversations"
 import { ConversationLists, type ListKind } from "@/lib/conversation-lists"
 
 const STATUS_POLL_MS = 1500
+
+/** `next`, keeping each computer's control where `current` has a newer one (a handover confirmed since that poll
+ * left). */
+function keptControls(current: Status, next: Status): Status {
+  const desktops = next.desktops.map((each) => {
+    const known = current.desktops.find((other) => other.id === each.id)
+    return known && known.control.since > each.control.since
+      ? { ...each, control: known.control }
+      : each
+  })
+  return { ...next, desktops }
+}
 
 /** The runtime's status, polled; null until the first answer, and `offline` while the API cannot be reached. */
 export function useStatus() {
@@ -26,8 +43,8 @@ export function useStatus() {
       setStatus((current) =>
         current && JSON.stringify(current) === JSON.stringify(next)
           ? current
-          : current && current.control.since > next.control.since
-            ? { ...next, control: current.control }
+          : current
+            ? keptControls(current, next)
             : next
       )
       setOffline(false)
@@ -50,14 +67,22 @@ export function useStatus() {
     }
   }, [refresh])
 
-  // A confirmed handover is usable immediately, even if an older poll is still in flight.
-  const confirmControl = useCallback((control: Status["control"]) => {
-    setStatus((current) =>
-      current && control.since >= current.control.since
-        ? { ...current, control }
-        : current
-    )
-  }, [])
+  // A confirmed handover of a computer is usable immediately, even if an older poll is still in flight.
+  const confirmControl = useCallback(
+    (desktop: string, control: DesktopStatus["control"]) => {
+      setStatus((current) =>
+        current
+          ? keptControls(current, {
+              ...current,
+              desktops: current.desktops.map((each) =>
+                each.id === desktop ? { ...each, control } : each
+              ),
+            })
+          : current
+      )
+    },
+    []
+  )
 
   return { status, offline, refresh, confirmControl }
 }

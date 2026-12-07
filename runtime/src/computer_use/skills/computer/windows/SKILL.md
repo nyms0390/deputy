@@ -1,6 +1,7 @@
 ---
 name: windows
 description: Using Windows. Read before looking for an app or file on this computer, before opening a file in an app, before changing a document that is open in an app with a command, before reporting that something is not on this computer, and when an animated screen refuses your keys.
+os: windows
 ---
 
 ## Finding what is on this computer

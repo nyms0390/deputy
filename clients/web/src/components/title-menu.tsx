@@ -1,11 +1,12 @@
-import { useState, type RefObject } from "react"
+import { useState, type ReactNode, type RefObject } from "react"
+import { cn } from "cn"
 
 import { ChevronDownIcon } from "@/components/icons"
 import { ConversationMenuItems } from "@/components/sidebar/conversation-item"
 import type { ConversationEdits } from "@/components/sidebar/app-sidebar"
 import { NameField } from "@/components/sidebar/name-field"
 import { useRename } from "@/hooks/use-rename"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,10 +15,56 @@ import {
 import type { Conversation } from "@/lib/api"
 import { nameOf } from "@/lib/conversations"
 import { useT } from "@/lib/i18n"
+import { projectHref } from "@/lib/route"
 
 /** The open conversation's name in the header, which opens its menu: the sidebar row's, renaming it in place here.
- * While it runs it is only its name, as its row then has no menu. */
+ * While it runs it is only its name, as its row then has no menu. After its project's name from `md` up, which goes
+ * back to the project and gives up its room first; a phone shows the conversation's name alone. */
 export function TitleMenu({
+  conversation,
+  project,
+  running,
+  edits,
+  onRename,
+}: {
+  conversation: Conversation
+  project: string | undefined // the name of the project it is in
+  running: boolean
+  edits: RefObject<ConversationEdits | null>
+  onRename: (id: string, title: string) => Promise<{ title: string } | null>
+}) {
+  const title = (
+    <ConversationTitle
+      conversation={conversation}
+      running={running}
+      edits={edits}
+      onRename={onRename}
+    />
+  )
+  if (!conversation.project || !project) return title
+  return (
+    <div className="flex min-w-0 items-center">
+      <a
+        href={projectHref(conversation.project)}
+        className={cn(
+          buttonVariants({ variant: "ghost" }),
+          "hidden min-w-0 shrink-[4] justify-start border-0 px-2 font-normal text-muted-foreground md:inline-flex"
+        )}
+      >
+        <span className="truncate">{project}</span>
+      </a>
+      <span
+        aria-hidden
+        className="hidden px-1 text-sm text-muted-foreground/60 md:inline"
+      >
+        /
+      </span>
+      {title}
+    </div>
+  )
+}
+
+function ConversationTitle({
   conversation,
   running,
   edits,
@@ -27,7 +74,7 @@ export function TitleMenu({
   running: boolean
   edits: RefObject<ConversationEdits | null>
   onRename: (id: string, title: string) => Promise<{ title: string } | null>
-}) {
+}): ReactNode {
   const t = useT()
   const { draft, setDraft, title, start, cancel, commit } = useRename(
     conversation,
@@ -69,7 +116,10 @@ export function TitleMenu({
       <h1 className="flex min-w-0">
         <DropdownMenuTrigger
           render={
-            <Button variant="ghost" className="min-w-0 gap-1.5 border-0 px-2" />
+            <Button
+              variant="ghost"
+              className="min-w-0 shrink gap-1.5 border-0 px-2"
+            />
           }
         >
           <span className="truncate">{name}</span>
