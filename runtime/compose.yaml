@@ -26,6 +26,7 @@ services:
       - CU_COMPUTER_MODEL
       - CU_COMPUTER_EFFORT
       - CU_TITLE_MODEL
+      - CU_MODELS
       - CU_OCR_URL
       - CU_KEEP_AWAKE_SECONDS
       - OPENAI_API_KEY

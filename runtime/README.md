@@ -25,7 +25,7 @@ The API server and the agents reach everything outside the runtime through six i
 - **Keep awake** (optional). With `CU_KEEP_AWAKE_SECONDS` set below Windows' lock timeout, the runtime nudges the pointer one pixel and back that often on each connected Windows computer that no task is using and nobody has taken over, so an idle session does not lock (the agent never types the password back). Check that your IT policy allows it.
 - **Takeover.** The user takes the desktop from the web live view or `computer-use takeover`; the agent asks for it for passwords, CAPTCHAs, administrator prompts and payments.
 - **Approvals.** A step the agent flags waits for the user's approval; **Settings → Permissions** can send it to an auto reviewer first.
-- **Models.** Defaults come from `.env` (`CU_MAIN_MODEL`, `CU_COMPUTER_MODEL`); **Settings → Model** overrides them.
+- **Models.** Defaults come from `.env` (`CU_MAIN_MODEL`, `CU_COMPUTER_MODEL`); **Settings → Model** overrides them. The menus offer the built-in list (`agent/catalog.py`), or, with `CU_MODELS=openai:<a>,openai:<b>`, the deployment's own models in its place, such as Azure OpenAI deployment names; a model is greyed out while its provider has no credentials (its API key, or for `openai:` an Azure OpenAI endpoint signed in without one).
 
 ## Setup
 

@@ -1537,3 +1537,20 @@ async def test_the_live_view_of_a_disconnected_computer_closes_so_the_page_conne
         await asyncio.sleep(0.01)
     await asyncio.gather(share.close(), page.close())
     assert channel.readyState == "closed"
+
+
+async def test_a_deployment_offers_its_own_models_and_azure_sign_in_counts_as_credentials(client, settings, monkeypatch):
+    settings.openai_api_key, settings.anthropic_api_key = None, None
+    monkeypatch.setattr(settings, "models", "openai:gpt-5.6-luna, openai:gpt-5.6-terra")
+    monkeypatch.setattr(settings, "main_model", "openai:gpt-5.6-luna")
+    monkeypatch.setattr(settings, "computer_model", "")
+
+    models = {each["id"]: each for each in (await client.get("/api/status")).json()["models"]}
+    assert list(models) == ["openai:gpt-5.6-luna", "openai:gpt-5.6-terra"]  # in place of the built-in list
+    assert models["openai:gpt-5.6-terra"]["unavailable"] == "no_api_key"
+
+    # A deployment that signs in to Azure OpenAI with Entra ID has an endpoint and no key.
+    object.__setattr__(settings, "azure_openai_endpoint", "https://example.openai.azure.com")
+    models = {each["id"]: each for each in (await client.get("/api/status")).json()["models"]}
+    assert models["openai:gpt-5.6-terra"]["unavailable"] is None
+    assert models["openai:gpt-5.6-terra"]["efforts"] == ["low", "medium", "high"]

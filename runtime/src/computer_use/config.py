@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     computer_effort: str = "medium"
     # Independent title model; empty uses agent.title.MODEL.
     title_model: str = ""
+    # The models users may choose from in settings, as comma-separated "provider:model" specs, in place of the built-in
+    # list (agent.catalog.MODELS), e.g. a deployment's own model names on Azure OpenAI. The models above are offered
+    # either way.
+    models: str = ""
 
     # Provider keys keep their usual names; `.env` is not exported to os.environ.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
