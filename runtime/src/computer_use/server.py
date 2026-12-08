@@ -25,8 +25,7 @@ from starlette.routing import Route
 
 from computer_use.agent.main_agent import SUBAGENTS, run_turn
 from computer_use.auth import Authenticate, build_authenticator
-from computer_use.agent.catalog import model_name
-from computer_use.agent.models import MAIN_AGENT, efforts, offered, starting, unavailable
+from computer_use.agent.models import MAIN_AGENT, efforts, named, offered, starting, unavailable
 from computer_use.agent.title import MAX_CHARS, Titles, title_model
 from computer_use.adapters import (
     build_code_runner, build_desktops, build_screen_judge, build_stores, build_text_reader,
@@ -268,7 +267,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             "defaults": starting(settings, AGENTS),
             "title_model": asdict(title_model(settings)),  # shown read-only in settings
             "models": [
-                {"id": spec, "name": model_name(spec), "efforts": list(efforts(spec)), "unavailable": unavailable(settings, spec)}
+                {"id": spec, "name": named(settings, spec), "efforts": list(efforts(spec)), "unavailable": unavailable(settings, spec)}
                 for spec in offered(settings)
             ],
             "max_steps": max_steps,

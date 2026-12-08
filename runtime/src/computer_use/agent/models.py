@@ -1,12 +1,15 @@
 """Build chat models, and resolve model and effort choices."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import cached_property, lru_cache
 
+from anthropic import AnthropicFoundry, AsyncAnthropicFoundry
 from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
+from pydantic import SecretStr
 
-from computer_use.agent.catalog import MODELS
+from computer_use.agent.catalog import MODELS, model_name
 from computer_use.config import FOLLOW, Choice, Settings
 
 
@@ -50,6 +53,45 @@ class AgentChatAnthropic(ChatAnthropic):
         return payload
 
 
+# Microsoft Entra ID scopes: Azure OpenAI's, and Microsoft Foundry's for Claude.
+OPENAI_SCOPE = "https://cognitiveservices.azure.com/.default"
+FOUNDRY_SCOPE = "https://ai.azure.com/.default"
+
+
+@lru_cache
+def entra_token(scope: str) -> Callable[[], str]:
+    """Entra ID access tokens for a scope, asked for on every request. One credential per scope for the whole runtime:
+    it caches the token and renews it shortly before it expires. Needs the optional azure-identity package."""
+    from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+
+    return get_bearer_token_provider(DefaultAzureCredential(), scope)
+
+
+class FoundryChatAnthropic(AgentChatAnthropic):
+    """AgentChatAnthropic on Azure (Microsoft Foundry): the same requests, sent to an Azure endpoint and signed in with
+    its key, else with Microsoft Entra ID (DefaultAzureCredential, from the optional azure-identity package)."""
+
+    azure_endpoint: str
+    azure_api_key: SecretStr | None = None
+
+    def _foundry_params(self) -> dict:
+        params = {key: value for key, value in self._client_params.items() if key not in ("api_key", "base_url")}
+        # The portal shows the endpoint with the route of a call, ".../anthropic/v1/messages"; the client adds that.
+        params["base_url"] = self.azure_endpoint.rstrip("/").partition("/v1/")[0].removesuffix("/v1") + "/"
+        if self.azure_api_key:
+            return params | {"api_key": self.azure_api_key.get_secret_value()}
+        # A synchronous provider serves the async client too.
+        return params | {"azure_ad_token_provider": entra_token(FOUNDRY_SCOPE)}
+
+    @cached_property
+    def _client(self) -> AnthropicFoundry:
+        return AnthropicFoundry(**self._foundry_params())
+
+    @cached_property
+    def _async_client(self) -> AsyncAnthropicFoundry:
+        return AsyncAnthropicFoundry(**self._foundry_params())
+
+
 # Reasoning effort levels, lowest first, as LangChain names them for every provider.
 LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 # The efforts assumed of a model not in the catalog: those every reasoning model of both providers takes.
@@ -62,15 +104,32 @@ THINKING = {"type": "adaptive", "display": "summarized", "block_binding": {"pref
 BETAS = ["thinking-binding-controls-2026-08-01"]
 
 
+def listed(settings: Settings) -> dict[str, str]:
+    """The deployment's own models (CU_MODELS), each with the name it is shown by: the one after "=", else ""."""
+    entries = (entry.partition("=") for entry in settings.models.split(","))
+    return {spec.strip(): name.strip() for spec, _, name in entries if spec.strip()}
+
+
 def offered(settings: Settings) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(spec for spec in (*MODELS, settings.main_model, settings.computer_model) if spec))
+    """The models users may choose from: the deployment's own list (CU_MODELS), else the built-in one; and the models
+    it starts the agents with."""
+    models = listed(settings) or MODELS
+    return tuple(dict.fromkeys(spec for spec in (*models, settings.main_model, settings.computer_model) if spec))
+
+
+def named(settings: Settings, spec: str) -> str:
+    """What the page calls the model: the name CU_MODELS gives it, else the catalog's."""
+    return listed(settings).get(spec) or model_name(spec)
 
 
 def unavailable(settings: Settings, spec: str) -> str | None:
-    """Why the model cannot be used here, as a code the page words; None when it can."""
-    if not getattr(settings, f"{spec.partition(':')[0]}_api_key", None):
-        return "no_api_key"
-    return None
+    """Why the model cannot be used here, as a code the page words; None when it can: its provider needs an API key,
+    or an Azure endpoint, which signs in with its own key or Entra ID."""
+    signed_in = {
+        "openai": settings.openai_api_key or settings.azure_openai_endpoint,
+        "anthropic": settings.anthropic_api_key or settings.azure_anthropic_endpoint,
+    }
+    return None if signed_in.get(spec.partition(":")[0]) else "no_api_key"
 
 
 def efforts(spec: str) -> tuple[str, ...]:
@@ -134,7 +193,10 @@ def build_chat_model(
             "max_retries": retries,
             "disable_streaming": not stream,
         }
-        if settings.openai_api_key:
+        if settings.azure_openai_endpoint:
+            kwargs["base_url"] = settings.azure_openai_endpoint.rstrip("/").removesuffix("/openai/v1") + "/openai/v1/"
+            kwargs["api_key"] = settings.azure_api_key or entra_token(OPENAI_SCOPE)
+        elif settings.openai_api_key:
             kwargs["api_key"] = settings.openai_api_key
         return FullResolutionChatOpenAI(**kwargs)
 
@@ -153,6 +215,10 @@ def build_chat_model(
             "max_retries": retries,
             "disable_streaming": not stream,
         }
+        if settings.azure_anthropic_endpoint:
+            return FoundryChatAnthropic(
+                **kwargs, azure_endpoint=settings.azure_anthropic_endpoint, azure_api_key=settings.azure_api_key
+            )
         if settings.anthropic_api_key:
             kwargs["api_key"] = settings.anthropic_api_key
         return AgentChatAnthropic(**kwargs)

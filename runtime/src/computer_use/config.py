@@ -20,6 +20,18 @@ class Settings(BaseSettings):
     computer_effort: str = "medium"
     # Independent title model; empty uses agent.title.MODEL.
     title_model: str = ""
+    # The models users may choose from in settings, as comma-separated "provider:model" specs, in place of the built-in
+    # list (agent.catalog.MODELS), e.g. a deployment's own model names on Azure OpenAI; "provider:model=Name" shows it
+    # as Name. The models above are offered either way.
+    models: str = ""
+    # Azure: an Azure OpenAI resource, e.g. "https://<name>.openai.azure.com", where openai: models then go, and
+    # Claude's endpoint, e.g. "https://<resource>.services.ai.azure.com/anthropic/", where anthropic: models then go;
+    # each by its deployment names, signed in with AZURE_OPENAI_API_KEY, else Microsoft Entra ID (DefaultAzureCredential:
+    # AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET, or a managed identity; needs the azure-identity package,
+    # which this image does not install).
+    azure_openai_endpoint: str | None = Field(default=None, validation_alias="AZURE_OPENAI_ENDPOINT")
+    azure_anthropic_endpoint: str | None = Field(default=None, validation_alias="AZURE_ANTHROPIC_ENDPOINT")
+    azure_api_key: SecretStr | None = Field(default=None, validation_alias="AZURE_OPENAI_API_KEY")
 
     # Provider keys keep their usual names; `.env` is not exported to os.environ.
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
