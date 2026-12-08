@@ -27,6 +27,7 @@ from computer_use.prompts.computer import computers_named, desktop_busy
 from computer_use.desktop import webrtc
 from computer_use.desktop.webrtc import ScreenShare, ScreenTrack
 from computer_use.agent.history import has_title
+from computer_use.agent.models import unavailable
 from computer_use.storage.files import FileRuns
 from computer_use.storage.mongo import MongoRuns
 from computer_use.server import create_app
@@ -1539,7 +1540,7 @@ async def test_the_live_view_of_a_disconnected_computer_closes_so_the_page_conne
     assert channel.readyState == "closed"
 
 
-async def test_a_deployment_offers_its_own_models_and_azure_sign_in_counts_as_credentials(client, settings, monkeypatch):
+async def test_a_deployment_offers_its_own_models_and_greys_out_those_it_cannot_call(client, settings, monkeypatch):
     settings.openai_api_key, settings.anthropic_api_key = None, None
     monkeypatch.setattr(settings, "models", "openai:gpt-5.6-luna, openai:gpt-5.6-terra")
     monkeypatch.setattr(settings, "main_model", "openai:gpt-5.6-luna")
@@ -1549,8 +1550,13 @@ async def test_a_deployment_offers_its_own_models_and_azure_sign_in_counts_as_cr
     assert list(models) == ["openai:gpt-5.6-luna", "openai:gpt-5.6-terra"]  # in place of the built-in list
     assert models["openai:gpt-5.6-terra"]["unavailable"] == "no_api_key"
 
-    # A deployment that signs in to Azure OpenAI with Entra ID has an endpoint and no key.
+    assert models["openai:gpt-5.6-terra"]["efforts"] == ["low", "medium", "high"]
+
+    # Without a key the model cannot be built with credentials, whatever else the deployment sets: an Azure endpoint
+    # in the environment is not a setting, and one on the settings object is not a sign-in.
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com")
+    real = Settings(_env_file=None, openai_api_key=None, anthropic_api_key=None, models=settings.models)
+    assert unavailable(real, "openai:gpt-5.6-terra") == "no_api_key"
     object.__setattr__(settings, "azure_openai_endpoint", "https://example.openai.azure.com")
     models = {each["id"]: each for each in (await client.get("/api/status")).json()["models"]}
-    assert models["openai:gpt-5.6-terra"]["unavailable"] is None
-    assert models["openai:gpt-5.6-terra"]["efforts"] == ["low", "medium", "high"]
+    assert models["openai:gpt-5.6-terra"]["unavailable"] == "no_api_key"

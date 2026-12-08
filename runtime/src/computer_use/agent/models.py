@@ -69,17 +69,9 @@ def offered(settings: Settings) -> tuple[str, ...]:
     return tuple(dict.fromkeys(spec for spec in (*listed, settings.main_model, settings.computer_model) if spec))
 
 
-def credentialed(settings: Settings, provider: str) -> bool:
-    """Whether the runtime can call the provider: it has its API key, or, for openai, signs in to an Azure OpenAI
-    endpoint without one (a deployment that adds Microsoft Entra ID sign-in sets azure_openai_endpoint)."""
-    if getattr(settings, f"{provider}_api_key", None):
-        return True
-    return provider == "openai" and bool(getattr(settings, "azure_openai_endpoint", None))
-
-
 def unavailable(settings: Settings, spec: str) -> str | None:
     """Why the model cannot be used here, as a code the page words; None when it can."""
-    if not credentialed(settings, spec.partition(":")[0]):
+    if not getattr(settings, f"{spec.partition(':')[0]}_api_key", None):
         return "no_api_key"
     return None
 
