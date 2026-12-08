@@ -357,6 +357,7 @@ export const zhHant = {
     usage: "用量",
     about: {
       cost: "花費",
+      searches: "網路搜尋",
       took: "用時",
       unknown: "未知", // a model without a known price, or a call a stop cut off (agent/trajectory.py cut)
       details: "用量細節",
@@ -546,6 +547,12 @@ export const zhHant = {
       connect: "連線",
       disconnect: "中斷連線",
       more: (name: string) => `${name} 的選項`,
+    },
+    webSearch: "網路",
+    searchTheWeb: {
+      label: "搜尋網路",
+      description:
+        "讓主 agent 和程式 agent 上網查資料。每次搜尋都會計費，問題會送到搜尋服務",
     },
     windows: "Windows",
     runCommands: {

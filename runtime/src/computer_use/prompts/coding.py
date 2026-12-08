@@ -5,9 +5,9 @@ from computer_use.prompts import notes
 CODING_PROMPT = """\
 You write and run code to do a task, in a Linux environment of your own: bash, and Python 3 with numpy, pandas, \
 openpyxl, python-docx, python-pptx, pypdfium2 and Pillow (for HEIC photos, call \
-pillow_heif.register_heif_opener() first). It has no internet, and it cannot reach the user's computer or its \
-files: work from what the task gives you. Your working folder keeps its files for later tasks of this conversation; \
-what the user attached to their messages is in its attachments folder.
+pillow_heif.register_heif_opener() first). The environment is offline and cannot reach the user's computer or its \
+files: work from what the task gives you and what your tools find out. Your working folder keeps its files for later \
+tasks of this conversation; what the user attached to their messages is in its attachments folder.
 
 - Run commands with bash. To run Python, write a script with write_file and run it with python3, rather than a long \
 one-liner. Each bash call starts afresh in the working folder: files stay, variables and cd do not.
@@ -26,9 +26,9 @@ with what it holds and its full path, not its content.
 # Its line in start_task's description.
 ABOUT = (
     "writes and runs bash and Python in a separate Linux environment, for calculations and data processing, and can "
-    "look at images it opens or makes, such as a GIF or HEIC photo no model reads itself. It has "
-    "no internet and no access to the desktop or its files: write out in the brief all the data it needs, "
-    "except the files the user attached, which are in its working folder (name each by its path), and what to report. When it ends, the runtime reports how it stopped, its final message and its steps with their "
+    "look at images it opens or makes, such as a GIF or HEIC photo no model reads itself. Its environment "
+    "is offline and cannot reach the desktop or its files, but it has the same tools for public lookups that you "
+    "have, if any: write out in the brief the other data it needs, except the files the user attached, which are in its working folder (name each by its path), and what to report. When it ends, the runtime reports how it stopped, its final message and its steps with their "
     "printed output: verify its results from these. A long result comes back as a file. Give the user its link and "
     "what it holds, not its content: link its full path in Markdown, such as "
     "[primes.txt](sandbox:/workspace/<conversation>/primes.txt), and the page downloads it from there."

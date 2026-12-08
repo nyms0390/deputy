@@ -52,6 +52,14 @@ class Settings(BaseSettings):
     # (coding agent), e.g. "http://ocr-host:8080"; not offered when unset.
     ocr_url: str | None = None
 
+    # Offer the main and coding agents a web_search tool: a call to the agent's own model, at its effort, with its
+    # provider's built-in web search (OpenAI's Responses API, Azure OpenAI's v1 endpoint, or Anthropic's). Off unless
+    # set, as each search is billed by the provider and the questions leave the deployment.
+    web_search: bool = False
+    # US dollars per 1,000 searches with openai: models, where OpenAI's list price (agent.catalog.SEARCH_PRICES) is not
+    # what is billed: on Azure OpenAI, whose models go by openai: too.
+    web_search_price: float | None = Field(default=None, ge=0)
+
     # Every this many seconds, nudge the pointer on each idle Windows desktop that is the agent's, so Windows does not
     # lock its session (desktop.keepawake); 0 turns it off. Shorter than the machine's lock timeout, e.g. 240 for 5 minutes.
     keep_awake_seconds: float = Field(default=0, ge=0)
@@ -117,6 +125,7 @@ class RunChoices:
     learn: bool = False  # the main agent may remember rules from the user's corrections
     recall: bool = False  # the run is told what it remembers, and hands rules over
     commands: bool = True  # the desktop agent may run commands on Windows, where a Windows Tools host is set
+    web_search: bool = True  # the main agent may search the web, where the deployment offers it
 
 
 @lru_cache

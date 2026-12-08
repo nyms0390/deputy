@@ -122,6 +122,7 @@ type About = {
   cost: Cost | null
   agents: (AgentUsage & { name: string })[]
   took?: number // seconds, from the user's message to the end of the run
+  searches?: number // web searches run, priced into the cost
   cited: Remembered[] // the rules its tasks were handed over with (citedMemories)
 }
 
@@ -178,6 +179,7 @@ function ReplyMore({ about }: { about: About }) {
   if (about.took !== undefined)
     lines.push([words.took, formatDuration(about.took)])
   lines.push([words.cost, about.cost ? formatCost(about.cost) : words.unknown])
+  if (about.searches) lines.push([words.searches, formatNumber(about.searches)])
   return (
     <>
       <DropdownMenu>
@@ -282,6 +284,7 @@ function UsageDialog({
       [words.cached, usage.cached, spent?.cached],
       [words.cacheWrite, usage.cache_write, spent?.cache_write],
       [words.output, usage.output, spent?.output],
+      [words.searches, each.searches ?? 0, spent?.search],
     ]
     return {
       agent: each.agent,

@@ -28,6 +28,8 @@ export type RunChoices = {
   memory: MemoryChoice
   /** Whether the desktop agent may run commands on Windows, where the runtime has a host for them. */
   commands: boolean
+  /** Whether the main agent may search the web, where the runtime offers it (status.defaults.search). */
+  web_search: boolean
 }
 
 type RunMessage = {
@@ -62,6 +64,8 @@ export type Status = {
   code_runner: { connected: boolean; detail: string } | null
   /** The OCR service the agents' ocr tool reads through; null when none is set. */
   ocr: { connected: boolean; detail: string } | null
+  /** Whether the deployment offers web search (CU_WEB_SEARCH), which the user can turn off in Permissions. */
+  web_search: boolean
   ice_servers: RTCIceServer[] // for the live view; a TURN server when the runtime runs in Docker
   desktops: DesktopStatus[] // the connected computers
 }
@@ -346,6 +350,7 @@ export type RunEvent = { time: number; task?: string } & (
       usage: Tokens // the whole run's, every agent's
       cost: Cost | null // null when a model's price is unknown, or a call a stop cut off left its usage unknown
       agents: AgentUsage[] // the same by agent and model, in the order first used
+      searches?: number // web searches the providers ran, billed per search on top of tokens (cost.search)
       error?: string // why a run that ended in "error" failed: the exception, for the report
       error_code?: ErrorCode // the same, as a code
     }
@@ -366,6 +371,7 @@ export type AgentUsage = {
   model: string
   usage: Tokens
   cost: Cost | null
+  searches?: number // web searches its provider ran
 }
 
 /** US dollars at list prices, by kind of token: `input` is the input neither read from nor written to the cache. */
@@ -374,6 +380,7 @@ export type Cost = {
   cached: number
   cache_write: number
   output: number
+  search?: number // web searches, billed per search
 }
 
 type PlannedStep = {

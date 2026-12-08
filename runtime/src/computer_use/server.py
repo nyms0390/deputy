@@ -220,6 +220,9 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
         commands = data.get("commands", True)
         if not isinstance(commands, bool):
             raise HTTPException(400, "commands must be true or false")
+        web_search = data.get("web_search", True)
+        if not isinstance(web_search, bool):
+            raise HTTPException(400, "web_search must be true or false")
         return RunChoices(
             {
                 agent: {key: value for key, value in chosen.items() if agent != MAIN_AGENT or value != FOLLOW}
@@ -231,6 +234,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             memory.get("learn", False),
             memory.get("use", False),
             commands,
+            web_search,
         )
 
     async def desktop_status(request: Request, desktop: Desktop) -> dict:
@@ -279,6 +283,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             "desktops": list(await asyncio.gather(*(desktop_status(request, each) for each in await desktops.connected_of(me(request))))),
             "code_runner": asdict(await code_runner.status()) if code_runner else None,
             "ocr": asdict(await ocr.status()) if ocr else None,  # None when no OCR service is set
+            "web_search": settings.web_search,  # whether the agents may search the web, which each user can turn off
             "ice_servers": ice_servers,
         })
 

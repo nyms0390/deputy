@@ -25,6 +25,7 @@ it("sends the dispatcher's choices and keeps a queued message in its thread", as
     agents: { main: { effort: "high" } },
     approvals: "auto",
     commands: false,
+    web_search: false,
     memory: { learn: false, use: true },
   } as const
   await api.start({

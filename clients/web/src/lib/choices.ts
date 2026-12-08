@@ -19,13 +19,22 @@ const APPROVALS_KEY = "approvals"
 const LEARN_KEY = "memory-learn"
 const USE_KEY = "memory-use"
 const COMMANDS_KEY = "windows-commands"
-const KEYS = [AGENTS_KEY, APPROVALS_KEY, LEARN_KEY, USE_KEY, COMMANDS_KEY]
+const WEB_SEARCH_KEY = "web-search"
+const KEYS = [
+  AGENTS_KEY,
+  APPROVALS_KEY,
+  LEARN_KEY,
+  USE_KEY,
+  COMMANDS_KEY,
+  WEB_SEARCH_KEY,
+]
 
 function load(): RunChoices {
   let agents: Chosen = {}
   let approvals: Approvals = "ask"
   const memory = { learn: true, use: true }
   let commands = true
+  let webSearch = true
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(AGENTS_KEY) ?? "{}")
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
@@ -34,10 +43,11 @@ function load(): RunChoices {
     memory.learn = localStorage.getItem(LEARN_KEY) !== "off"
     memory.use = localStorage.getItem(USE_KEY) !== "off"
     commands = localStorage.getItem(COMMANDS_KEY) !== "off"
+    webSearch = localStorage.getItem(WEB_SEARCH_KEY) !== "off"
   } catch {
     // Nothing stored, or nothing readable: everything as it starts.
   }
-  return { agents, approvals, memory, commands }
+  return { agents, approvals, memory, commands, web_search: webSearch }
 }
 
 const state = store(load())
@@ -53,6 +63,7 @@ function save(next: RunChoices) {
       [LEARN_KEY, next.memory.learn],
       [USE_KEY, next.memory.use],
       [COMMANDS_KEY, next.commands],
+      [WEB_SEARCH_KEY, next.web_search],
     ] as const)
       if (on) localStorage.removeItem(key)
       else localStorage.setItem(key, "off")
@@ -133,6 +144,10 @@ export function setApprovals(approvals: Approvals) {
 
 export function setCommands(commands: boolean) {
   save({ ...state.get(), commands })
+}
+
+export function setWebSearch(web_search: boolean) {
+  save({ ...state.get(), web_search })
 }
 
 export function setMemory(change: Partial<MemoryChoice>) {

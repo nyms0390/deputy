@@ -114,6 +114,47 @@ describe("a session's logs", () => {
     ])
   })
 
+  it("add up every log's web searches, the run's and each agent's", () => {
+    const cost = {
+      input: 0,
+      cached: 0,
+      cache_write: 0,
+      output: 0,
+      search: 0.01,
+    }
+    const usage = {
+      input: 1,
+      cached: 0,
+      cache_write: 0,
+      output: 1,
+      reasoning: 0,
+    }
+    const searched = (events: RunEvent[], searches: number) =>
+      events.map((event) =>
+        event.type === "end"
+          ? {
+              ...event,
+              cost,
+              usage,
+              searches,
+              agents: [{ agent: "main", model: "m", usage, cost, searches }],
+            }
+          : event
+      )
+    const { events } = mergeSession(
+      logs.map((log, at) => ({
+        ...log,
+        events: searched(log.events as RunEvent[], at + 1),
+      })),
+      true
+    )
+    const end = events.at(-1)
+    if (end?.type !== "end") throw new Error("no end")
+    expect(end.searches).toBe(6)
+    expect(end.agents[0].searches).toBe(6)
+    expect(end.cost?.search).toBeCloseTo(0.03)
+  })
+
   it("a task's log read alone says what the task is", () => {
     const { events } = mergeSession(
       [{ id: "task-1", events: task.slice(0, -1) }],

@@ -12,6 +12,7 @@ from computer_use.desktop.ocr import TextReader
 from computer_use.sandbox import CodeRunner, CodeRunnerError
 from computer_use.tools.coding import Attached, coding_tools
 from computer_use.tools.ocr import file_ocr_tools
+from computer_use.tools.web_search import web_search_tool
 from computer_use.prompts.coding import ABOUT, CODING_PROMPT, working_folder, runner_unusable, stopped
 
 
@@ -42,6 +43,10 @@ class CodingAgent(Subagent):
             tools = coding_tools(self.runner, self.context.thread, self.log.run)
             if self.ocr is not None:  # the runner has no network: the runtime reads its files for it
                 tools += file_ocr_tools(self.runner, self.context.thread, self.ocr)
+            settings, choices = self.context.settings, self.context.choices
+            if settings.web_search and choices.web_search:  # the runner has no network: the runtime searches for it
+                searching = web_search_tool(settings, choice, lambda: self.log)
+                tools += [searching] if searching is not None else []
             reply = await self.invoke(
                 build_chat_model(choice, self.context.settings),
                 tools,

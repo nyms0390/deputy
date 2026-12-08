@@ -112,7 +112,7 @@ class Session:
         resources: dict[str, Pick], named: Named | None,
         inbox: Inbox, draft: Draft, choices: RunChoices, models: tuple[str, str], memory: SessionMemory | None,
         project: str | None, watch: str, background: Background, blackboard: Blackboard,
-        computers: Callable[[], Awaitable[str | None]] | None = None,
+        computers: Callable[[], Awaitable[str | None]] | None = None, extra_tools: Sequence = (),
     ):
         self.main_agent, self.thread, self.agents, self.watch = main_agent, thread, agents, watch
         self.resources, self.named, self.inbox, self.draft = resources, named, inbox, draft
@@ -132,6 +132,7 @@ class Session:
         self.calls: set[asyncio.Future] = set()  # task tools' calls under way, which a stopped turn lets finish
         self.computers = computers
         self.told_computers: str | None = None  # the list the main agent last heard, in this conversation
+        self.extra_tools = list(extra_tools)  # tools the deployment offers, such as web_search
 
     def current(self) -> Trajectory:
         """The log of the turn under way; tasks are handed over only from one."""
@@ -202,7 +203,7 @@ class Session:
         self.naming = naming
         self.tools = [*handover_tools(tasks, self.background, self.inbox, with_rules=self.rules, with_computers=naming),
                       plan_tool(self.blackboard.plan, self.plan_written), ask_user,
-                      *conversation_tools(self.first.store, self.thread)]
+                      *conversation_tools(self.first.store, self.thread), *self.extra_tools]
 
     async def open_turn(self) -> Trajectory:
         log = await Trajectory.open(self.first.store, self.first.listeners)
