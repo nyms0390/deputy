@@ -2,7 +2,9 @@
 model is told."""
 
 import asyncio
+import base64
 import hashlib
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +21,7 @@ from computer_use.native import lease as leases
 from computer_use.native.lease import Lease
 from computer_use.native.mcp import Connection, McpChannel, check_certificate
 from computer_use.prompts.computer import BROWSER
-from computer_use.tools.native import browser_tools, command_tools
+from computer_use.tools.native import MAX_COPY_BYTES, READ_BYTES, WRITE_BYTES, browser_tools, command_tools, file_tools
 
 from conftest import approval_file
 from conftest import run_turn, use_script
@@ -436,3 +438,140 @@ async def test_opening_a_page_brings_its_snapshot(executor, control):
                                        needs_confirmation=False)
     assert [call[0] for call in host.calls[-2:]] == ["browser_new_page", "browser_take_snapshot"]
     assert host.calls[-1][2] == {"pageId": 2} and "RootWebArea" in message.content
+
+
+class Disk(Host):
+    """A host whose commands are the file copies' own (tools.native.file_tools), carried out on `files`, by full path,
+    as PowerShell would: a path that is not absolute is in the user's profile folder."""
+
+    HOME = "C:\\Users\\me"
+
+    def __init__(self, **files: bytes):
+        super().__init__()
+        self.files = {f"{self.HOME}\\{name}": data for name, data in files.items()}
+        self.folders = {self.HOME}
+
+    def full(self, path: str) -> str:
+        return path if re.match(r"[A-Za-z]:\\", path) else f"{self.HOME}\\{path}"
+
+    async def call(self, method, target=None, args=None, *, timeout=5):
+        if method != "exec.run" or self.fail:
+            return await super().call(method, target, args, timeout=timeout)
+        self.calls.append((method, target, args))
+        try:
+            return RAN | {"output": self.run(args["command"]) + "\r\n"}
+        except OSError as error:
+            return RAN | {"state": "failed", "exitCode": 1, "output": f"{error}\r\n"}
+
+    def run(self, command: str) -> str:
+        unquoted = lambda text: text.replace("''", "'")
+        if named := re.match(r"\$p = \S+GetUnresolvedProviderPathFromPSPath\('((?:[^']|'')*)'\); (.*)", command):
+            path, rest = self.full(unquoted(named[1])), named[2]
+            if rest.startswith("$i = Get-Item"):
+                if path in self.folders:
+                    raise OSError("It is a folder, not a file.")
+                if path not in self.files:
+                    raise OSError(f"Cannot find path '{path}' because it does not exist.")
+                return f"{len(self.files[path])}|{path}"
+            if path in self.folders:
+                raise OSError("It is a folder: give the file name too.")
+            self.files[path] = b""
+            return path
+        if read := re.match(r"\$f = \[IO.File\]::OpenRead\('((?:[^']|'')*)'\); try \{ \$f.Position = (\d+); \$b = New-Object byte\[\] (\d+);", command):
+            data, start, count = self.files[unquoted(read[1])], int(read[2]), int(read[3])
+            return base64.b64encode(data[start:start + count]).decode()
+        if written := re.match(r"\$b = \[Convert\]::FromBase64String\('([^']*)'\); \$f = \[IO.File\]::Open\('((?:[^']|'')*)', \[IO.FileMode\]::Append\);", command):
+            assert len(command) <= 32_000  # the most the host takes
+            self.files[unquoted(written[2])] += base64.b64decode(written[1])
+            return ""
+        if sized := re.match(r"\(Get-Item -LiteralPath '((?:[^']|'')*)'\).Length$", command):
+            return str(len(self.files[unquoted(sized[1])]))
+        raise AssertionError(f"not a copy's command: {command[:80]}")
+
+
+async def copies(host, control, executor, code_runner) -> dict:
+    run, lease = commands(host, control, executor)
+    await lease.step()
+    tools = {each.name: each for each in file_tools(run, code_runner, "t1", "r1")}
+
+    async def call(name: str, **args):
+        return await tools[name].ainvoke({"type": "tool_call", "id": "c1", "name": name,
+                                          "args": {"needs_confirmation": False, **args}})
+    return {name: (lambda name=name, **args: call(name, **args)) for name in tools}
+
+
+async def test_a_file_is_copied_whole_from_the_computer_to_the_working_folder_and_back(executor, control, code_runner):
+    report = bytes(range(256)) * 400  # 102,400 bytes: several pieces each way
+    host = Disk(**{"Downloads\\it's 2025.pdf": report})
+    copy = await copies(host, control, executor, code_runner)
+
+    there = await copy["copy_to_folder"](path="Downloads\\it's 2025.pdf")
+
+    assert there.status == "success", there.content
+    assert there.content == ("Copied C:\\Users\\me\\Downloads\\it's 2025.pdf (0.1 MB) to /workspace/t1/it's 2025.pdf "
+                             "in the working folder.")
+    assert code_runner.files == {"it's 2025.pdf": report} and code_runner.puts == [("it's 2025.pdf", "r1")]
+    assert host.sent().count("exec.run") == 1 + -(-len(report) // READ_BYTES)  # its size, then its pieces
+    host.calls.clear()
+
+    back = await copy["copy_from_folder"](path="it's 2025.pdf", to="C:\\Reports\\copy.pdf")
+
+    assert back.status == "success", back.content
+    assert back.content == "Copied it's 2025.pdf (0.1 MB) to C:\\Reports\\copy.pdf on this computer."
+    assert host.files["C:\\Reports\\copy.pdf"] == report
+    assert host.sent().count("exec.run") == 2 + -(-len(report) // WRITE_BYTES)  # made empty, its pieces, its size
+    assert not executor.approved and executor.unshown  # the screen follows before the next model call
+
+
+async def test_a_copy_that_cannot_be_made_says_why_and_leaves_nothing(executor, control, code_runner, monkeypatch):
+    host = Disk(**{"big.bin": b"x" * 2000, "notes.txt": b"notes"})
+    host.folders.add("C:\\Users\\me\\Desktop")
+    copy = await copies(host, control, executor, code_runner)
+    monkeypatch.setattr("computer_use.tools.native.MAX_COPY_BYTES", 1000)
+    code_runner.files.update({"big.csv": b"y" * 2000, "small.csv": b"1,2"})
+
+    missing = await copy["copy_to_folder"](path="gone.txt")
+    folder = await copy["copy_to_folder"](path="Desktop")
+    large = await copy["copy_to_folder"](path="big.bin")
+    absent = await copy["copy_from_folder"](path="none.csv", to="none.csv")
+    heavy = await copy["copy_from_folder"](path="big.csv", to="big.csv")
+    onto = await copy["copy_from_folder"](path="small.csv", to="Desktop")
+
+    assert [each.status for each in (missing, folder, large, absent, heavy, onto)] == ["error"] * 6
+    assert "does not exist" in missing.content and "It is a folder, not a file." in folder.content
+    assert large.content.startswith("Not copied: C:\\Users\\me\\big.bin is 0.0 MB; a copy takes up to")
+    assert absent.content == "Not copied: there is no none.csv in the working folder."
+    assert heavy.content.startswith("Not copied: big.csv is 0.0 MB")
+    assert "It is a folder: give the file name too." in onto.content
+    assert set(code_runner.files) == {"big.csv", "small.csv"} and set(host.files) == {"C:\\Users\\me\\big.bin", "C:\\Users\\me\\notes.txt"}
+
+
+async def test_no_copy_is_made_while_the_user_has_the_desktop_and_an_approval_covers_one(executor, control, code_runner):
+    host = Disk(**{"notes.txt": b"notes"})
+    copy = await copies(host, control, executor, code_runner)
+    executor.approve_next()
+    assert (await copy["copy_to_folder"](path="notes.txt")).status == "success"
+    assert not executor.approved
+    control.write("user", "took over")
+    host.calls.clear()
+
+    held = await copy["copy_to_folder"](path="notes.txt", to="again.txt")
+
+    assert held.status == "error" and "the user has control" in held.content
+    assert "exec.run" not in host.sent() and "again.txt" not in code_runner.files
+
+
+async def test_a_task_copies_files_only_with_commands_and_a_working_folder(settings, computer, control, code_runner, monkeypatch):
+    windows = Lease(Host(), control)
+
+    async def offered(**more) -> set[str]:
+        model, _ = use_script(monkeypatch, [AIMessage(content="Done.")])
+        await run_turn(settings, "fetch the report", max_steps=5, computer=computer, **more)
+        return {tool.name for tool in model.bindings[0]["tools"]}
+
+    both = {"copy_to_folder", "copy_from_folder"}
+    assert both <= await offered(windows=windows, code_runner=code_runner)
+    assert not both & await offered(windows=windows)
+    assert not both & await offered(code_runner=code_runner)
+    assert not both & await offered(windows=windows, code_runner=code_runner, choices=RunChoices(commands=False))
+    assert MAX_COPY_BYTES == 20 * 2**20

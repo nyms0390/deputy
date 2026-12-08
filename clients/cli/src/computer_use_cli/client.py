@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 DEFAULT_URL = "http://127.0.0.1:8000"
-# A file whose type its name does not say goes as any file: only the coding agent opens it.
+# A file whose type its name does not say goes as any file: only code opens it.
 ANY = "application/octet-stream"
 # The runtime's limits on what a message attaches. It answers a larger file before taking it, which a sender still
 # writing it sees as a broken pipe, so the size is checked here first.

@@ -20,7 +20,9 @@ from computer_use.agent.inbox import Inbox
 from computer_use.agent.subagent import MakeAgent, Result, Subagent
 from computer_use.agent.trajectory import MAIN, Trajectory
 from computer_use.config import RunChoices
-from computer_use.middleware.chat import COMPUTERS_NAMED, ChatMiddleware, Named, RestartingDraft, named_note
+from computer_use.middleware.chat import (
+    COMPUTERS_NAMED, ChatMiddleware, Named, ReplyAtLimit, RestartingDraft, named_note,
+)
 from computer_use.middleware.common import raise_if_stopped, retrying_failed_streams
 from computer_use.prompts import notes
 from computer_use.streaming import Draft
@@ -29,9 +31,6 @@ from computer_use.tools.common import for_model
 from computer_use.tools.conversations import conversation_tools
 from computer_use.tools.plan import plan_tool
 from computer_use.tools.tasks import handover_tools
-
-# Only a backstop: a turn replies, or hands work over and replies.
-MAIN_CALLS = 8
 
 
 COMPUTERS = "computers"  # the runtime's list of the user's computers, in the conversation
@@ -105,14 +104,16 @@ class Opening:
 class Session:
     """A conversation's main agent and the tasks it hands to `agents` while it has work. `first` is its first turn's
     log, begun by the caller; `resources` pick what an agent's tasks hold while they run, by the agent's name.
-    `computers` lists the user's computers while there are several to name, which each turn tells when it changed."""
+    `computers` lists the user's computers while there are several to name, which each turn tells when it changed.
+    `max_calls`: the model calls one turn may make; the main agent is told the number, and a turn that uses them ends
+    with a reply in words (middleware.chat.ReplyAtLimit)."""
 
     def __init__(
         self, main_agent: MainAgent, *, first: Trajectory, thread: str, agents: dict[type[Subagent], MakeAgent],
         resources: dict[str, Pick], named: Named | None,
         inbox: Inbox, draft: Draft, choices: RunChoices, models: tuple[str, str], memory: SessionMemory | None,
         project: str | None, watch: str, background: Background, blackboard: Blackboard,
-        computers: Callable[[], Awaitable[str | None]] | None = None, extra_tools: Sequence = (),
+        computers: Callable[[], Awaitable[str | None]] | None = None, extra_tools: Sequence = (), max_calls: int,
     ):
         self.main_agent, self.thread, self.agents, self.watch = main_agent, thread, agents, watch
         self.resources, self.named, self.inbox, self.draft = resources, named, inbox, draft
@@ -122,7 +123,9 @@ class Session:
         self.turns = [first.run]
         self.background, self.blackboard = background, blackboard
         background.on_task = self.task_changed
-        self.date = notes.today(choices.timezone)  # fixed while the session works, appended after the rules
+        self.max_calls = max_calls
+        # Fixed while the session works, appended after the rules: the date and the turn's limit.
+        self.date = f"{notes.today(choices.timezone)}\n\n{notes.turn_limit(max_calls)}"
         self.idle: set[str] = set()  # replies the main agent wrote while no task ran, whose hand-overs count
         self.messages: list[BaseMessage] = []
         self.tools: list = []
@@ -132,7 +135,7 @@ class Session:
         self.calls: set[asyncio.Future] = set()  # task tools' calls under way, which a stopped turn lets finish
         self.computers = computers
         self.told_computers: str | None = None  # the list the main agent last heard, in this conversation
-        self.extra_tools = list(extra_tools)  # tools the deployment offers, such as web_search
+        self.extra_tools = list(extra_tools)  # its own tools where the deployment has them: code, OCR, web_search
 
     def current(self) -> Trajectory:
         """The log of the turn under way; tasks are handed over only from one."""
@@ -230,10 +233,12 @@ class Session:
                               self.calls)
         remembering = self.memory.middleware(log.run) if self.memory is not None else []
         agent = self.main_agent(
-            self.tools, [*remembering, chat, retrying_failed_streams(), RestartingDraft(self.draft)]
+            self.tools,
+            [*remembering, chat, ReplyAtLimit(self.max_calls, log), retrying_failed_streams(), RestartingDraft(self.draft)],
         )
         config = {
-            "recursion_limit": MAIN_CALLS * len(agent.get_graph().nodes) + 10,
+            # Each model call passes through every graph node once; only a backstop: the limit's reply ends the turn.
+            "recursion_limit": (self.max_calls + 1) * len(agent.get_graph().nodes) + 10,
             # A LangSmith trace carries the thread (its conversation) and this turn's id as metadata.
             "configurable": {"thread_id": self.thread},
             "metadata": {"run": log.run},

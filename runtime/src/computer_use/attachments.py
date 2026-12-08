@@ -1,7 +1,7 @@
 """What the user attaches to a message: each file is uploaded first and waits in the file store until a message names
 it, which turns it into content blocks. An image or a PDF goes to the model as it is; any other file, and a PDF too large
-for a model, only code opens, so the model is told of it instead, a short text one shown whole. With a coding agent,
-every file is also in its working folder (tools.coding). The page sends each image already shrunk to MAX_IMAGE_SIDE, so only
+for a model, only code opens, so the model is told of it instead, a short text one shown whole. With a code runner,
+every file is also in the conversation's working folder (tools.coding). The page sends each image already shrunk to MAX_IMAGE_SIDE, so only
 headers are read here, and a PDF's count of pages: nothing is decoded."""
 
 import base64
@@ -69,7 +69,7 @@ class Uploads:
 
     async def put(self, user: str, name: str, mime_type: str, data: bytes, today: date | None = None) -> str:
         """Keeps a checked file and returns its id; ValueError if it cannot go. The day's first upload erases stale ones."""
-        # A PDF too large for the model is a file like any: the coding agent reads the pages it needs.
+        # A PDF too large for the model is a file like any: code reads the pages it needs.
         mime_type = BINARY if not mime_type or (mime_type == PDF and not model_reads(data)) else mime_type
         name = checked(name, mime_type, data)
         today = today or date.today()
@@ -83,7 +83,7 @@ class Uploads:
     async def blocks(self, user: str, ids, coding: bool) -> list[dict]:
         """The content blocks of the uploads a message names, each file named by its `filename`, unique in the
         message, and by a text ahead of it for the model, which reads no block's file name; ValueError if one is not
-        there or cannot go. With a `coding` agent each file is also in its folder, under ATTACHMENTS_DIR, and the model is
+        there or cannot go. With `coding` (a code runner) each file is also in the working folder, under ATTACHMENTS_DIR, and the model is
         told so; without one, a file only code opens cannot go."""
         if not isinstance(ids, list) or len(ids) > MAX_FILES or not all(isinstance(each, str) for each in ids):
             raise ValueError(f"attachments must be a list of at most {MAX_FILES} upload ids")
@@ -100,7 +100,7 @@ class Uploads:
             name = unique(meta["name"], names)  # checked when it was kept
             readable = mime_type in MEDIA_TYPES
             if not readable and not coding:
-                raise ValueError(f"{name} can be opened only by the coding agent, which this runtime does not have")
+                raise ValueError(f"{name} can be opened only with code, and this runtime has no code runner")
             # Ahead of it: a name after a file reads as the next one's.
             blocks.append({"type": "text", "text": told_of(name, data, readable, coding)})
             blocks.append({
@@ -109,7 +109,7 @@ class Uploads:
             })
         if coding and blocks:
             # Once for them all: a label ahead of a picture that also says where it is reads less as its name.
-            folder = f"The attached files are also in the coding agent's working folder, under {ATTACHMENTS_DIR}/."
+            folder = f"The attached files are also in your working folder, under {ATTACHMENTS_DIR}/."
             blocks.append({"type": "text", "text": folder})
         return blocks
 
@@ -175,10 +175,10 @@ def unique(name: str, taken: set[str]) -> str:
 
 def told_of(name: str, data: bytes, readable: bool, coding: bool) -> str:
     """What the model is told of a file ahead of its block: its name, and for one it cannot read itself, that it was
-    attached, where the coding agent finds it, and its text when that is short."""
+    attached, where the working folder has it, and its text when that is short."""
     if readable:
         return f"{name}:"
-    where = f"It is in the coding agent's working folder as {ATTACHMENTS_DIR}/{name}." if coding else ""
+    where = f"It is in your working folder as {ATTACHMENTS_DIR}/{name}." if coding else ""
     told = f"The user attached {name} ({size(len(data))}). {where}"
     if len(data) <= MAX_SHOWN and (text := as_text(data)) is not None:
         told += f" It reads:\n<file name=\"{name}\">\n{text}\n</file>"

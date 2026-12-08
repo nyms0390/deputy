@@ -1,5 +1,5 @@
 """Model-facing OCR through a text reader, as one tool for each agent: exact text lines or layout, read off the
-desktop for the computer agent, and off PDFs, images and Office files' pictures in the working folder for the coding
+desktop for the computer agent, and off PDFs, images and Office files' pictures in the working folder for the main
 agent."""
 
 import asyncio
@@ -7,6 +7,7 @@ import io
 import json
 import re
 import zipfile
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
 
 import pypdfium2
@@ -18,7 +19,7 @@ from pydantic import Field
 from computer_use.computers import ComputerError, Frame
 from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.desktop.ocr import Block, Box, Line, OcrError, TextReader
-from computer_use.sandbox import CodeRunner
+from computer_use.sandbox import CodeRunner, CodeRunnerError
 from computer_use.tools.common import CallId
 from computer_use.tools.desktop import RegionArg, reply
 
@@ -113,8 +114,11 @@ PagesArg = Annotated[list[int] | None, Field(description=(
 ))]
 
 
-def file_ocr_tools(runner: CodeRunner, thread: str, reader: TextReader) -> list[BaseTool]:
-    """ocr of files in the conversation's folder on the code runner, which has no network: the runtime reads them."""
+def file_ocr_tools(
+    runner: CodeRunner, thread: str, reader: TextReader, ready: Callable[[], Awaitable[None]] | None = None,
+) -> list[BaseTool]:
+    """ocr of files in the conversation's folder on the code runner, which has no network: the runtime reads them.
+    `ready` is awaited before each call: it puts what the user attached in the folder."""
 
     @tool
     async def ocr(
@@ -131,11 +135,15 @@ def file_ocr_tools(runner: CodeRunner, thread: str, reader: TextReader) -> list[
         such as with view_image, before relying on their characters.
         """
         try:
+            if ready is not None:
+                await ready()
             data = await runner.read(thread, path)
         except FileNotFoundError:
             raise ToolException(f"Not executed: there is no {path} in your working folder.")
         except ValueError as refused:
             raise ToolException(f"Not executed: {refused}.")
+        except CodeRunnerError as error:
+            raise ToolException(f"Not executed: the code runner could not be used: {error}")
         parts = []
         for name, png in await asyncio.to_thread(file_images, path, data, pages):
             if isinstance(png, str):  # why this picture is not read

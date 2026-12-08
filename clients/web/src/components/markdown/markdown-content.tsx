@@ -98,7 +98,7 @@ function Table({ children }: ComponentProps<"table"> & ExtraProps) {
   )
 }
 
-/** A file in a conversation's workspace, where the coding agent reports what it made: its address through the
+/** A file in a conversation's workspace, where the main agent's code tools make files: its address through the
  * authenticated API, and its name. */
 function workspaceFile(href: string | undefined) {
   const file = /^\/workspace\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/.exec(
@@ -114,7 +114,7 @@ function workspaceFile(href: string | undefined) {
 // A picture the page shows where it is linked; any other file only downloads.
 const PICTURE = /\.(png|jpe?g|webp)$/i
 
-/** A picture the coding agent made, where the reply links it: up to 320 tall, full size in the viewer on a click, the
+/** A picture made in the workspace, where the reply links it: up to 320 tall, full size in the viewer on a click, the
  * link to download it under it. */
 function Picture({
   url,
@@ -155,7 +155,7 @@ function Picture({
 }
 
 /** An image is shown as its alt text: loading it would send its address, which text the agent read on a page could
- * have filled with what it saw, to any site. One the coding agent made, in its workspace, is shown. */
+ * have filled with what it saw, to any site. One made in the conversation's workspace is shown. */
 function Image({ src, alt }: ComponentProps<"img"> & ExtraProps) {
   const file = workspaceFile(typeof src === "string" ? src : undefined)
   if (file && PICTURE.test(file.name))
@@ -167,7 +167,7 @@ function Image({ src, alt }: ComponentProps<"img"> & ExtraProps) {
   return alt ?? null
 }
 
-/** The coding agent reports paths in its conversation's workspace. Downloads go through the authenticated API; a
+/** The main agent links files by their paths in its conversation's workspace. Downloads go through the authenticated API; a
  * picture shows where it is linked. */
 function Link({ href, children, ...props }: ComponentProps<"a"> & ExtraProps) {
   const file = workspaceFile(href)

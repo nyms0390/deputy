@@ -35,7 +35,8 @@ from computer_use.storage import MAIN
 from computer_use.storage.desktops import SealError
 from computer_use.tools.common import image_block
 from computer_use.tools.desktop import content, desktop_tools, takeover_tool
-from computer_use.tools.native import BROWSER_PREFIX, browser_tools, command_tools
+from computer_use.sandbox import CodeRunner
+from computer_use.tools.native import BROWSER_PREFIX, browser_tools, command_tools, file_tools
 from computer_use.tools.ocr import ocr_tools
 
 
@@ -92,8 +93,10 @@ class ComputerAgent(Subagent):
         approvals: Callable[[], Approvals],
         judge: ScreenJudge | None = None,
         ocr: TextReader | None = None,
+        runner: CodeRunner | None = None,  # where the conversation's working folder is, for copies to and from it
     ):
         super().__init__(context, log, taught)
+        self.runner = runner
         self.desktop = desktop
         self.computer = desktop.computer
         self.os = desktop.os
@@ -192,6 +195,8 @@ class ComputerAgent(Subagent):
                                 lambda: self.approvals() == "auto")
         commands = Commands(self.windows, executor) if self.windows else None
         native = [*command_tools(commands), *browser_tools(listed, commands)] if commands else []
+        if commands and self.runner is not None:
+            native += file_tools(commands, self.runner, self.context.thread, self.log.run)
         reading = ocr_tools(executor, self.ocr) if self.ocr else []
 
         def announce(reason: str) -> None:

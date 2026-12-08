@@ -12,7 +12,8 @@ import pytest
 from computer_use import prompts
 from computer_use.middleware.desktop import Stop
 from computer_use.memory import Memory, Source
-from computer_use.prompts import coding, computer, main, memory, notes, review, skills
+from computer_use.prompts import computer, main, memory, notes, review, skills
+from computer_use.tools.coding import coding_tools
 
 STEPS = ["clicked Start", "typed hello"]
 EARLIER = [{"agent": "computer", "task": "open Notepad", "stop_reason": "replied", "reply": "", "actions": STEPS}]
@@ -22,16 +23,15 @@ RULES = [
 ]
 
 RENDERS = [
-    (main.start_task, (6, 2, [("computer", computer.ABOUT), ("coding", coding.ABOUT)])),
+    (main.start_task, (6, 2, [("computer", computer.ABOUT)])),
     *[(computer.stopped, (reason, 40, 3)) for reason in ("replied", "step_limit", "error", *get_args(Stop))],
     (computer.typed_on, (4,)),
     (computer.user_had_control, (12.6,)),
     (computer.disconnected_for, ("Office PC", 3.2)),
     (computer.declined, (None,)),
     (computer.declined, ("not now",)),
-    *[(coding.stopped, (reason, 40)) for reason in ("replied", "step_limit", "error")],
-    (coding.runner_unusable, (RuntimeError("no runner"),)),
-    (coding.working_folder, ("/workspace/conversation",)),
+    (notes.turn_limit, (60,)),
+    (notes.turn_limit_reached, (60,)),
     (review.review_context, ("Goal: open Notepad", ["stop after"], STEPS)),
     (review.review_request, ("Goal: open Notepad", "press Delete")),
     (notes.started, ("t1",)),
@@ -102,9 +102,9 @@ def test_every_function_in_prompts_is_rendered():
     assert functions == {build for build, _ in RENDERS}
 
 
-def test_the_coding_agent_is_not_told_it_cannot_look_things_up():
-    """Its code runs offline, but its tools may look things up for it: neither its prompt nor the main agent's line
-    about it may say it has no internet, or that the brief must hold all the data it needs."""
-    for text in (coding.CODING_PROMPT, coding.ABOUT):
-        assert "offline" in text and "no internet" not in text
-    assert "all the data it needs" not in coding.ABOUT
+def test_the_code_tools_say_they_are_offline_not_that_nothing_can_be_looked_up():
+    """The code runs offline, but the main agent's other tools may look things up: bash says where it runs and what
+    it cannot reach, and nothing says there is no internet."""
+    bash = next(each for each in coding_tools(None, "conversation", lambda: "run") if each.name == "bash")
+    assert "offline" in bash.description and "no internet" not in bash.description
+    assert "/workspace/conversation/attachments" in bash.description

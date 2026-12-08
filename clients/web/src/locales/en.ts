@@ -527,7 +527,7 @@ export const en: Messages = {
     searchTheWeb: {
       label: "Search the web",
       description:
-        "Lets the main and coding agents look things up online. Each search is billed, and your questions go to the search provider",
+        "Lets the main agent look things up online. Each search is billed, and your questions go to the search provider",
     },
     windows: "Windows",
     runCommands: {
@@ -542,7 +542,7 @@ export const en: Messages = {
     codingAgent: "Coding agent",
     agents: "Agents",
     agentsFollow:
-      "The computer and coding agents follow the main agent unless you change them.",
+      "The computer agent follows the main agent unless you change it.",
     other: "Other",
     titleGeneration: "Conversation titles",
     effort: "Reasoning effort",

@@ -22,7 +22,7 @@ def is_media(block) -> bool:
 
 
 def is_kept(block) -> bool:
-    """A file no model reads, only code: kept for the coding agent and the page, never sent to a model."""
+    """A file no model reads, only code: kept for the main agent's code tools and the page, never sent to a model."""
     return is_media(block) and block.get("mime_type") not in MEDIA_TYPES
 
 

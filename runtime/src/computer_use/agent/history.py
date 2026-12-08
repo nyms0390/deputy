@@ -25,7 +25,7 @@ async def can_continue(store: Runs, thread: Thread) -> bool:
 
 async def with_media(store: Runs, run: RunId, message: BaseMessage) -> BaseMessage:
     """The message as a model takes it, each image or file it names read back from the run's files; a file only code
-    opens is left out (the coding agent's folder has it)."""
+    opens is left out (the working folder has it)."""
     message = for_model(message)
     if not isinstance(message.content, list):
         return message

@@ -1,11 +1,11 @@
-"""The coding agent's tools: bash, write_file and view_image in the conversation's folder on the code runner; and what
+"""The main agent's code tools: bash, write_file and view_image in the conversation's folder on the code runner; and what
 the user attached, put in that folder for it."""
 
 import asyncio
 import base64
 import io
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from typing import Annotated
 
@@ -15,7 +15,7 @@ from PIL import Image
 from pydantic import Field
 
 from computer_use.files.media import IMAGE_MIME, MAX_IMAGE_SIDE, MAX_MEDIA_BYTES
-from computer_use.sandbox import ATTACHMENTS_DIR, CodeRunner
+from computer_use.sandbox import ATTACHMENTS_DIR, CodeRunner, CodeRunnerError
 from computer_use.tools.common import CallId
 
 logger = logging.getLogger(__name__)
@@ -28,11 +28,11 @@ class Attached:
     """What the user attached, put in the conversation's folder under ATTACHMENTS_DIR. The session's own message's files
     (`media`) replace any of their names, as soon as the message is stored (`put_new`). Each earlier one (in `logs`,
     read from the run's `files`) is put where the folder lacks that revision, as after the folder expired on the
-    runner, once a coding task starts (`place`): a session with neither never asks the runner. Of files with one
+    runner, before the first call of a code tool (`place`): a session with neither never asks the runner. Of files with one
     name, the latest.
 
     A file is put once: it waits in `new` or `earlier` until it is there. One the folder or the store turns away is
-    left out: the coding agent finds it missing and says so. CodeRunnerError leaves it, and those after it, to be
+    left out: the main agent finds it missing and says so. CodeRunnerError leaves it, and those after it, to be
     tried again."""
 
     def __init__(self, runner: CodeRunner, files, thread: str, logs: Sequence, media: Sequence[dict], run: str):
@@ -75,20 +75,46 @@ class Attached:
             await self.runner.put(self.thread, path, await self.files.get_file(log, each["file"]), log)
 
 
-def coding_tools(runner: CodeRunner, thread: str, task: str) -> list[BaseTool]:
-    """bash, write_file and view_image for a task (its log's id), in the conversation's folder on the code runner."""
+def folder_of(thread: str) -> str:
+    """A conversation's working folder, as its commands see it."""
+    return f"/workspace/{thread}"
 
-    @tool
+
+def coding_tools(
+    runner: CodeRunner, thread: str, task: Callable[[], str], ready: Callable[[], Awaitable[None]] | None = None,
+) -> list[BaseTool]:
+    """bash, write_file and view_image in the conversation's folder on the code runner. `task` names the log a command
+    runs under, by which it is stopped: the turn under way. `ready` is awaited before each call: it puts what the user
+    attached in the folder. A runner that cannot be used fails the call, saying so."""
+    folder = folder_of(thread)
+
+    async def use(do: Callable[[], Awaitable]):
+        try:
+            if ready is not None:
+                await ready()
+            return await do()
+        except ValueError as refused:
+            raise ToolException(f"Not executed: {refused}.")
+        except CodeRunnerError as error:
+            raise ToolException(f"Not executed: the code runner could not be used: {error}")
+
+    @tool(description=(
+        f"Run commands with bash in your working folder, {folder}, in a Linux environment of your own. It has Python 3 "
+        "with numpy, pandas, openpyxl, python-docx, python-pptx, pypdfium2, Pillow and pillow_heif (HEIC opens after "
+        "pillow_heif.register_heif_opener()), and no font with Chinese characters. It is offline, and cannot reach the "
+        "user's computers or their files. The folder's files stay for later turns of the conversation; what the user attached "
+        f"is in {folder}/{ATTACHMENTS_DIR}. Each call starts afresh in the folder: files stay, variables and cd do not. "
+        "Returns the exit code and what the commands printed, stdout and stderr together, cut in the middle when long. "
+        "Commands still running when the timeout ends are stopped. A file in the folder that your reply links in "
+        f"Markdown by its full path, such as [primes.txt](sandbox:{folder}/primes.txt), is one the user downloads from "
+        "there; a picture linked so is shown. On a Windows computer that has its command tools, the computer agent "
+        "can copy a file between that computer and this folder."
+    ))
     async def bash(
         script: Annotated[str, Field(description="The commands, run with bash in your working folder.")],
         timeout: Annotated[int, Field(ge=1, le=MAX_RUN_SECONDS, description="seconds to let them run")] = RUN_SECONDS,
     ) -> str:
-        """Run commands with bash in your working folder; returns the exit code and what they printed, stdout and
-        stderr together, cut in the middle when long. Commands still running when the timeout ends are stopped."""
-        try:
-            output = await runner.run(thread, task, script, timeout)
-        except ValueError as refused:
-            raise ToolException(f"Not executed: {refused}.")
+        output = await use(lambda: runner.run(thread, task(), script, timeout))
         if output.code is None:
             raise ToolException(f"Stopped: it ran for more than {timeout} seconds. What it printed:\n{output.text}")
         return f"Exit code {output.code}.\n{output.text}"
@@ -99,24 +125,21 @@ def coding_tools(runner: CodeRunner, thread: str, task: str) -> list[BaseTool]:
         content: Annotated[str, Field(description="The file's whole text.")],
     ) -> str:
         """Write a text file in your working folder, replacing any there."""
-        try:
-            return await runner.write(thread, path, content)
-        except ValueError as refused:
-            raise ToolException(f"Not executed: {refused}.")
+        return await use(lambda: runner.write(thread, path, content))
 
-    @tool
+    @tool(description=(
+        f"Look at an image in your working folder, at most {MAX_IMAGE_SIDE} pixels on its long side and "
+        f"{MAX_MEDIA_BYTES // 2**20} MB. Save any other picture as one first, such as with Pillow: another format, a "
+        "frame, a page, a chart you drew."
+    ))
     async def view_image(
         path: Annotated[str, Field(description="An image's path in your working folder: PNG, JPEG or WebP.")],
         call_id: CallId,
     ) -> ToolMessage:
-        """Look at an image in your working folder, at most 2048 pixels on its long side and 5 MB. Save any other
-        picture as one first, such as with Pillow: another format, a frame, a page, a chart you drew."""
         try:
-            data = await runner.read(thread, path)
+            data = await use(lambda: runner.read(thread, path))
         except FileNotFoundError:
             raise ToolException(f"Not executed: there is no {path} in your working folder.")
-        except ValueError as refused:
-            raise ToolException(f"Not executed: {refused}.")
         mime_type = viewable(path, data)
         image = {"type": "image", "base64": base64.b64encode(data).decode(), "mime_type": mime_type}
         return ToolMessage(content=[{"type": "text", "text": path}, image], tool_call_id=call_id, name="view_image")

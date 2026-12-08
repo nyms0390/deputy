@@ -126,7 +126,7 @@ export function describeAction(
         .split("\n")[0]
       return { icon: TerminalIcon, label: clip(first) || tool }
     }
-    // The coding agent's (tools/coding.py): a command, by its first line, and a file it writes.
+    // The code tools' (tools/coding.py): a command, by its first line, and a file it writes.
     case "bash": {
       const first = String(args.script ?? "")
         .trim()

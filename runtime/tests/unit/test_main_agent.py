@@ -1065,3 +1065,31 @@ async def test_a_message_logs_when_it_was_sent(settings, computer, monkeypatch):
     assert events[0]["sent"] == 12.5
     (message,) = [event for event in events if event["type"] == "message"]
     assert message["sent"] == before
+
+
+async def test_a_turn_is_told_its_limit_and_ends_in_words_once_it_is_used(settings, computer, code_runner, monkeypatch):
+    again = lambda n: AIMessage(content="", tool_calls=[tool_call(f"b{n}", "bash", script=f"echo {n}")])
+    _, main_model = use_script(monkeypatch, [], main=[
+        again(1), again(2), again(3),
+        AIMessage(content="Three ran; the fourth did not.", tool_calls=[tool_call("b4", "bash", script="echo 4")]),
+    ])
+
+    result = await run_turn(settings, "count", max_steps=3, computer=computer, code_runner=code_runner)
+
+    assert result.reply == "Three ran; the fourth did not."
+    assert [script for _, script in code_runner.commands] == ["echo 1", "echo 2", "echo 3"]  # none past the limit
+    system = main_model.received[0][0].text
+    assert system.endswith(notes.turn_limit(3)) and notes.today(None).split(" (")[0] in system
+    heard = main_model.received[3][-1]
+    assert heard.text == f"{notes.FROM_RUNTIME} {notes.turn_limit_reached(3)}"
+    assert all(notes.turn_limit_reached(3) not in message.text for message in main_model.received[2])
+
+
+async def test_the_main_agent_hands_work_over_without_a_plan(settings, computer, monkeypatch):
+    _, main_model = use_script(monkeypatch, [AIMessage("Opened.")])
+
+    result = await run_turn(settings, "open notepad", max_steps=5, computer=computer)
+
+    assert result.reply == "Done." and "write_plan" not in main_model.received[0][0].text
+    write_plan = next(each for each in main_model.bindings[0]["tools"] if each.name == "write_plan")
+    assert "MUST" not in write_plan.description and "Every request" not in write_plan.description

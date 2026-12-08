@@ -20,7 +20,7 @@ import { Group, Note, Row, Rows, Section } from "@/components/settings/layout"
 
 // The agents whose models are chosen here, in this order: the main agent's are every other's default. One the runtime
 // adds is shown after them, by its own name.
-const AGENTS = ["main", "computer", "coding"]
+const AGENTS = ["main", "computer"]
 
 /** Store model choices in this browser and send them per message (lib/choices.ts).
  * Subagents follow the main agent until overridden; Reset restores runtime defaults. */

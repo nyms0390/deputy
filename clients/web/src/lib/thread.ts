@@ -47,10 +47,10 @@ export type TaskEntry =
   // A rule the user taught that the task was handed over with (the runtime's memoryUsed note): one line each.
   | { kind: "memory"; key: string; id: string; text: string }
 
-/** Work handed over to an agent: to the computer agent, or to the coding agent. */
+/** Work handed over to an agent: the computer agent, or in older conversations the coding agent. */
 export type Task = {
   key: string
-  agent: string // the agent it was handed to: computer or coding
+  agent: string // the agent it was handed to: computer (coding in older conversations)
   brief: string // what the main agent asked
   title: string // a few words for the user, the main agent's name for it
   record: string | null // its own log, which names it on the computer it uses; null until it starts
@@ -92,6 +92,8 @@ export type Item =
     }
   // The runtime's notes outside any task.
   | { kind: "note"; key: string; text: string }
+  // A step the main agent took with a tool of its own (OWN_TOOLS), where it took it.
+  | { kind: "step"; key: string; step: Step }
   // A message the user sent while the run worked, where an agent first read it.
   | {
       kind: "message"
@@ -172,6 +174,15 @@ const START_TASK = "start_task"
 const TELL_TASK = "tell_task"
 const ASK_USER = "ask_user"
 const FINISH_STEP = "finish_step"
+// The main agent's own tools whose calls are steps of the work, shown as a task's are: its code tools
+// (runtime tools/coding.py), its file OCR and its web search. Its other calls show another way, or not at all.
+const OWN_TOOLS = new Set([
+  "bash",
+  "write_file",
+  "view_image",
+  "ocr",
+  "web_search",
+])
 const ASK = "ask"
 const REMEMBER = "remember"
 // What remember says it saved (runtime memory/tools.py): the id is the last word of a result that saved one.
@@ -585,6 +596,15 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
               add(remembered, index)
             }
           }
+          if (OWN_TOOLS.has(event.tool))
+            add(
+              {
+                kind: "step",
+                key: `step-${key}`,
+                step: { key, thought: "", action: event },
+              },
+              index
+            )
           if (event.tool !== START_TASK) break
           if (event.reason) {
             // Turned away before it started (e.g. another task had the computer): never ran.

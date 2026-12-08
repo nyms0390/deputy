@@ -1,4 +1,5 @@
-"""The main agent, which talks with the user and hands work to agents, and a run of it.
+"""The main agent, which talks with the user, works with its own tools and hands work on a computer over, and a run
+of it.
 
 A run is a session of the conversation (agent.session): it ends when the main agent has replied, no task runs and no
 message waits."""
@@ -14,7 +15,6 @@ from langchain_core.language_models import BaseChatModel
 from computer_use.agent import title
 from computer_use.agent.background import Background
 from computer_use.agent.blackboard import Blackboard
-from computer_use.agent.coding_agent import CodingAgent
 from computer_use.agent.computer_agent import ComputerAgent, DesktopPicker
 from computer_use.agent.history import Earlier, take_up
 from computer_use.agent.inbox import Inbox
@@ -34,13 +34,14 @@ from computer_use.middleware.skills import SkillsMiddleware
 from computer_use.prompts.computer import computers_named, listed_computers
 from computer_use.prompts.main import MAIN_PROMPT
 from computer_use.sandbox import CodeRunner, CodeRunnerError
-from computer_use.tools.coding import Attached
+from computer_use.tools.coding import Attached, coding_tools
+from computer_use.tools.ocr import file_ocr_tools
 from computer_use.tools.web_search import web_search_tool
 from computer_use.storage import Runs
 from computer_use.streaming import Draft
 
 # The agents the main agent may hand work to with start_task.
-SUBAGENTS: tuple[type[Subagent], ...] = (ComputerAgent, CodingAgent)
+SUBAGENTS: tuple[type[Subagent], ...] = (ComputerAgent,)
 
 
 def main_agent(model: BaseChatModel, tools: Sequence, middleware: Sequence):
@@ -91,7 +92,7 @@ async def run_turn(
     the main agent is told of; whether the work needs a computer, and which, is its call. Failure or cancellation stops the tasks and closes the log with usage, then
     raises.
 
-    `max_steps` limits each task. `choices` fixes the models for the session; `approvals` is read for each step."""
+    `max_steps` limits the model calls of each task, and of each turn of the main agent. `choices` fixes the models for the session; `approvals` is read for each step."""
     configure_tracing()
     earlier = await take_up(store, thread) if thread is not None else Earlier()
     main = chosen(settings, MAIN_AGENT, choices.agents)  # the main agent's, for the whole session
@@ -117,7 +118,7 @@ async def run_turn(
     picker = DesktopPicker(desktops, store.user)
     agents: dict[type[Subagent], MakeAgent] = {
         ComputerAgent: lambda task, taught, held: ComputerAgent(
-            context, task, taught, held.desktop, approvals, judge, ocr,
+            context, task, taught, held.desktop, approvals, judge, ocr, code_runner,
         ),
     }
 
@@ -134,12 +135,15 @@ async def run_turn(
         found = [(saved[id], id) for id in dict.fromkeys(ids) if id in saved]
         return computers_named(found) if found else None
 
-    # Offered while the runner is down too: a task then fails at once, saying so, rather than going to the desktop.
-    attached = None
+    # The main agent's code tools, in the conversation's folder on the code runner. Offered while the runner is down
+    # too: a call then fails at once, saying so.
+    attached, own = None, []
     if code_runner is not None:
         attached = Attached(code_runner, store, thread, earlier.logs,
                             [each for each in media if "filename" in each], log.run)
-        agents[CodingAgent] = lambda task, taught, _: CodingAgent(context, task, taught, code_runner, attached, ocr)
+        own = coding_tools(code_runner, thread, lambda: session.current().run, attached.place)
+        if ocr is not None:  # the runner has no network: the runtime reads its files for it
+            own += file_ocr_tools(code_runner, thread, ocr, attached.place)
     # A message that continues a conversation is in the conversation's project, as its first turn says.
     if earlier.logs:
         project = earlier.project
@@ -153,7 +157,7 @@ async def run_turn(
         if kept is not None:
             await kept()
         if attached is not None:
-            with contextlib.suppress(CodeRunnerError):  # left for a coding task, which says the runner is down
+            with contextlib.suppress(CodeRunnerError):  # left for a code tool's call, which says the runner is down
                 await attached.put_new()
 
     # Web search, where the deployment offers it and the user has not turned it off, with the main agent's model.
@@ -169,7 +173,7 @@ async def run_turn(
         inbox=inbox, draft=draft, choices=choices,
         models=(computer_model, main.model), memory=remembering, project=project,
         watch=settings.web_url, background=background, blackboard=blackboard,
-        extra_tools=searching,
+        extra_tools=[*own, *searching], max_calls=max_steps,
     )
     if opened is not None:  # the caller's hold on it, to stop its turn or a task on its own
         opened(session)

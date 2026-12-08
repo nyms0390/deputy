@@ -409,7 +409,7 @@ async def test_a_file_only_code_opens_cannot_go_without_a_code_runner_and_waits(
     refused = await client.post("/api/runs", json={"goal": "sum it", "attachments": [sheet]})
     kept = await client.get(f"/api/uploads/{sheet}")
 
-    assert refused.status_code == 400 and "only by the coding agent" in refused.json()["error"]
+    assert refused.status_code == 400 and "only with code" in refused.json()["error"]
     # Kept for the page as bytes to download, never shown in place.
     assert (kept.status_code, kept.headers["content-type"]) == (200, "application/octet-stream")
     assert kept.headers["content-disposition"] == "attachment"
@@ -1223,7 +1223,6 @@ async def test_the_status_keeps_no_users_choices_and_says_how_the_settings_start
     assert status["defaults"] == {
         "main": {"model": "openai:gpt-6.1-terra", "effort": "medium"},
         "computer": {"model": "openai:gpt-6.1-terra", "effort": "medium"},
-        "coding": {"model": "follow", "effort": "follow"},
     }
     models = {each["id"]: each for each in status["models"]}
     assert (models[BIG]["name"], models[BIG]["efforts"]) == ("Big", ["low", "medium", "high", "xhigh", "max"])

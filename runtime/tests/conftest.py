@@ -18,10 +18,13 @@ from langchain_core.runnables import RunnableLambda
 from PIL import Image, ImageDraw, ImageFont
 from pymongo import MongoClient
 
-import computer_use.agent.coding_agent as coding_agent
 import computer_use.agent.main_agent as main_agent
 import computer_use.agent.computer_agent as computer_agent
 import computer_use.agent.subagent as subagent
+from computer_use.agent.subagent import Subagent, TaskContext
+from computer_use.middleware.subagent import SubagentMiddleware
+from computer_use.prompts import notes
+from computer_use.tools.coding import coding_tools
 import computer_use.agent.title as title
 import computer_use.desktop.control
 import computer_use.desktop.executor
@@ -479,9 +482,34 @@ def use_script(monkeypatch, replies, main=None) -> tuple[ScriptedModel, Scripted
     return computer_model, main_model
 
 
-def coding_script(monkeypatch, replies) -> ScriptedModel:
-    model = ScriptedModel(messages=iter(replies), received=[], bindings=[])
-    monkeypatch.setattr(coding_agent, "build_chat_model", lambda _spec, _settings: model)
+def helper_script(monkeypatch, settings, replies, code_runner=None, max_steps: int = 10, model=None) -> ScriptedModel:
+    """Sessions get a second agent to hand tasks to, "helper", which holds no computer: its model sends these replies
+    in turn, and with a `code_runner` it has bash. The runtime has one agent, so the tests of several tasks at once,
+    and of a task apart from the desktop, hand work to this one. Returns its model."""
+    model = model or ScriptedModel(messages=iter(replies), received=[], bindings=[])
+
+    class Helper(Subagent):
+        agent, name, about = "helper", "helper agent", "runs commands, for tests"
+
+        async def run(self, task, told):
+            start = HumanMessage(content=self.opening(task, await self.context.blackboard.read(self.task_id)))
+            await self.log.input(start, "task")
+            tools = coding_tools(code_runner, self.context.thread, lambda: self.log.run) if code_runner else []
+            reply = await self.invoke(model, tools, "You help.", SubagentMiddleware(self.log, told), start)
+            return await self.result(reply)
+
+        def how(self) -> str:
+            return notes.stopped(self.stop_reason, self.context.max_steps)
+
+    real = getattr(main_agent.Session, "real", main_agent.Session)  # a later script replaces an earlier one
+
+    def session(*args, agents, **kwargs):
+        context = TaskContext(settings=settings, thread=kwargs["thread"], request="", max_steps=max_steps,
+                              user=kwargs["inbox"], choices=kwargs["choices"], blackboard=kwargs["blackboard"])
+        return real(*args, agents={**agents, Helper: lambda task, taught, _: Helper(context, task, taught)}, **kwargs)
+
+    session.real = real
+    monkeypatch.setattr(main_agent, "Session", session)
     return model
 
 
