@@ -41,6 +41,17 @@ from the diff since the merge base with `main`, including untracked files. Use a
   a named idea into a long function, merge two things that change for different reasons, or shorten code into
   cleverness. The next case extends through an existing entry point by adding an entry, not a branch: a port's adapter
   in `adapters.py`, a tool module in `tools/`, a command in the CLI's `COMMANDS`, a settings page in `PAGES`.
+- **Leave the decisions to the model.** The harness gives the agents capabilities, facts and limits; the model
+  decides how to approach the task, which tool to use, how long to wait and what to keep in context. A prompt
+  describes the runtime (what the agent can reach, what each tool does, what a call costs) and does not prescribe a
+  procedure. Prefer a general tool the model composes over a new special-purpose one, and a per-call argument (a
+  timeout, a wait) over a fixed value. Do not add a mechanism that decides for the model, such as a forced plan, a
+  fixed compaction threshold, a retry loop or a reminder injected every turn, unless an eval A/B shows it helps the
+  models we ship, and note that evidence where the mechanism is defined. When you touch an existing preset, ask
+  whether it can go. Safety and the user's control are not the model's to decide: confinement, the computer's
+  `RunLock` and takeover stay in the harness, and the web page and CLI stay complete for the person. Where this rule
+  and the next disagree about what the model sees, this one wins: cite the major products, but do not copy a preset
+  only because they have it.
 - **Follow the major products.** Before changing the agent loop, the prompts or runtime behaviour, check how OpenAI,
   Anthropic and LangChain do it and cite them. When they agree, follow them; when we differ, say why. Do not build a
   general mechanism for a case only we have.
