@@ -230,6 +230,11 @@ def opening(task: str, requests: list[str], board: str = "", taught: str = "") -
     return "\n\n".join(part for part in (goal, taught, board) if part)
 
 
+def task_limit(max_steps: int) -> str:
+    """What a task's opening says of its limit, which the runtime otherwise tells only once it is used up."""
+    return f"This task may make {max_steps} model calls."
+
+
 def told(said: Sequence[str]) -> str:
     """What the main agent told the agent while it worked, as it reads it before its next model call. What the user
     said meanwhile comes with it, word for word (tools.tasks' tell_task)."""

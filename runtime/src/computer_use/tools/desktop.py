@@ -184,7 +184,7 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         needs_confirmation: NeedsConfirmationArg,
         consequence: ConsequenceArg = None,
     ) -> ToolMessage:
-        """Press a key or combo, e.g. "Return", "ctrl+s", "win+s", "alt+f4"; several can be separated by spaces.
+        """Press a key or combo, e.g. "Return", "ctrl+s", "alt+f4"; several can be separated by spaces.
 
         Several combos run in order without intermediate observations. Separate them when a later combo needs
         new screen information or approval. Returns the screen after the keys.

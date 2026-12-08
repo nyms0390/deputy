@@ -20,7 +20,8 @@ from computer_use.tools.common import CallId
 
 logger = logging.getLogger(__name__)
 
-RUN_SECONDS = 120
+RUN_SECONDS = 120  # unless the call says
+MAX_RUN_SECONDS = 600
 
 
 class Attached:
@@ -77,20 +78,19 @@ class Attached:
 def coding_tools(runner: CodeRunner, thread: str, task: str) -> list[BaseTool]:
     """bash, write_file and view_image for a task (its log's id), in the conversation's folder on the code runner."""
 
-    # Not a docstring: the limit is told from RUN_SECONDS, so the two cannot differ.
-    @tool(description=(
-        "Run commands with bash in your working folder; returns the exit code and what they printed, stdout and "
-        f"stderr together, cut in the middle when long. A command still running after {RUN_SECONDS} seconds is stopped."
-    ))
+    @tool
     async def bash(
         script: Annotated[str, Field(description="The commands, run with bash in your working folder.")],
+        timeout: Annotated[int, Field(ge=1, le=MAX_RUN_SECONDS, description="seconds to let them run")] = RUN_SECONDS,
     ) -> str:
+        """Run commands with bash in your working folder; returns the exit code and what they printed, stdout and
+        stderr together, cut in the middle when long. Commands still running when the timeout ends are stopped."""
         try:
-            output = await runner.run(thread, task, script, RUN_SECONDS)
+            output = await runner.run(thread, task, script, timeout)
         except ValueError as refused:
             raise ToolException(f"Not executed: {refused}.")
         if output.code is None:
-            raise ToolException(f"Stopped: it ran for more than {RUN_SECONDS} seconds. What it printed:\n{output.text}")
+            raise ToolException(f"Stopped: it ran for more than {timeout} seconds. What it printed:\n{output.text}")
         return f"Exit code {output.code}.\n{output.text}"
 
     @tool
