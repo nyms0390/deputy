@@ -51,7 +51,7 @@ overwrites nothing, leave target empty.
 Rate the risk (low: narrow and easy to undo; medium: bounded or reversible; high: hard to undo or affecting others) \
 and the user's authorization (high: their words ask for this very effect; medium: it is a necessary part of what \
 they asked; low or unknown: it only loosely follows, or not at all). Give the reason in one short sentence in the \
-user's language, in the same script as their messages (Traditional Chinese if they write it).
+user's language, in the same script as their messages.
 """
 
 

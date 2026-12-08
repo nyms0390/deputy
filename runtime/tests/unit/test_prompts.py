@@ -22,7 +22,7 @@ RULES = [
 ]
 
 RENDERS = [
-    (main.start_task, (6, [("computer", computer.ABOUT), ("coding", coding.ABOUT)])),
+    (main.start_task, (6, 2, [("computer", computer.ABOUT), ("coding", coding.ABOUT)])),
     *[(computer.stopped, (reason, 40, 3)) for reason in ("replied", "step_limit", "error", *get_args(Stop))],
     (computer.typed_on, (4,)),
     (computer.user_had_control, (12.6,)),
@@ -69,6 +69,7 @@ RENDERS = [
     (notes.opening, ("open Notepad", ["open notepad please"], "Earlier in this conversation")),
     (notes.opening, ("open Notepad", ["open notepad please"], "", "Rules the user taught")),
     (notes.told, (["and save it"],)),
+    (notes.task_limit, (50,)),
     (notes.today, ("Asia/Taipei",)),
     (notes.today, (None,)),
     *[(notes.following, (count,)) for count in (1, 2)],

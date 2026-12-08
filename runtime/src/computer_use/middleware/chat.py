@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from computer_use.agent.background import Background, from_user, runtime_message
+from computer_use.agent.background import ROUNDS_PER_STEP, Background, from_user, runtime_message
 from computer_use.streaming import Draft
 from computer_use.agent.inbox import Inbox
 from computer_use.agent.plan import MAX_STEPS
@@ -20,12 +20,6 @@ from computer_use.tools.ask_user import ASK_USER
 from computer_use.tools.common import not_executed
 from computer_use.tools.plan import WRITE_PLAN
 from computer_use.tools.tasks import START_TASK, STOP_TASK, TELL_TASK
-
-# Allow a round of hand-overs plus one retry for each step of the plan, or for a message without one. Only the rounds
-# handed over while none of the run's tasks runs count: work handed over while some run spreads past the most tasks at
-# once.
-ROUNDS_PER_STEP = 2
-
 
 # The runtime's note after a message that names computers, as logged.
 COMPUTERS_NAMED = "computers_named"

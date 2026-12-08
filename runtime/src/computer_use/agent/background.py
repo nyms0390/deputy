@@ -19,6 +19,9 @@ from computer_use.events import ActionReason
 from computer_use.prompts import notes
 
 MAX_TASKS = 6
+# Rounds of hand-overs a user's message gets for each step of its plan, or in all without one: a round and one retry.
+# Only the rounds handed over while none of the run's tasks runs count (middleware.chat.over_limit).
+ROUNDS_PER_STEP = 2
 # How much of a failure the main agent reads.
 FAILURE_CHARS = 1000
 # Who stopped a task the user stopped on its own, as its log's end says.

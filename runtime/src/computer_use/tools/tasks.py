@@ -8,7 +8,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, InjectedToolArg, tool
 from pydantic import Field, WithJsonSchema
 
-from computer_use.agent.background import MAX_TASKS, Background
+from computer_use.agent.background import MAX_TASKS, ROUNDS_PER_STEP, Background
 from computer_use.agent.inbox import Inbox
 from computer_use.prompts import notes
 from computer_use.prompts.main import AGENT, BRIEF, COMPUTER, STEPS, TITLE, start_task
@@ -49,8 +49,7 @@ def handover_tools(
         call_id: CallId,
     ) -> str | ToolMessage:
         """Tell a running background task something, such as what the user changed. It reads it before its next
-        step, along with what the user said since it last heard from them, word for word. The call ends your turn, as
-        start_task does, so say what you need to say with it."""
+        step, along with what the user said since it last heard from them, word for word. The call ends your turn."""
         job = background.jobs.get(task_id)
         if job is None:
             return not_executed({"id": call_id, "name": TELL_TASK}, notes.no_task(task_id), "noTask")
@@ -101,5 +100,5 @@ def handover_tool(tasks: Sequence[TaskTool], *, with_rules: bool, with_computers
     ) -> str | ToolMessage:
         return await starts[agent](title, task, rules or [], steps or [], call_id, computer)
 
-    description = start_task(MAX_TASKS, [(each.agent, each.about) for each in tasks])
+    description = start_task(MAX_TASKS, ROUNDS_PER_STEP, [(each.agent, each.about) for each in tasks])
     return tool(START_TASK, description=description)(hand_task)

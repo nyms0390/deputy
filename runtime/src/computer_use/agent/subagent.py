@@ -72,7 +72,8 @@ class Subagent:
         return [self.context.request, *(message.text for message in self.context.user.read(MAIN))]
 
     def opening(self, task: str, board: Board) -> str:
-        return notes.opening(task, self.words(), board.text, self.taught)
+        opening = notes.opening(task, self.words(), board.text, self.taught)
+        return f"{opening}\n\n{notes.task_limit(self.context.max_steps)}"
 
     async def invoke(
         self, model, tools: list, prompt: str, guard: SubagentMiddleware, start: HumanMessage,

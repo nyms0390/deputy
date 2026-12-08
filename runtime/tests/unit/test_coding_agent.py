@@ -176,9 +176,11 @@ async def test_a_command_that_is_refused_or_too_slow_is_the_agents_to_hear(code_
     outside = await tools["write_file"].ainvoke(tool_call("w", "write_file", path="../x.py", content="nope"))
     code_runner.answer = lambda script: RunOutput(None, "started\n", 0)
     slow = await tools["bash"].ainvoke(tool_call("b", "bash", script="sleep 999"))
+    brief = await tools["bash"].ainvoke(tool_call("c", "bash", script="sleep 999", timeout=5))
 
     assert outside.status == "error" and "Not executed: ../x.py is outside the working folder" in outside.text
     assert slow.status == "error" and "more than 120 seconds" in slow.text and "started" in slow.text
+    assert brief.status == "error" and "more than 5 seconds" in brief.text  # the call's own timeout
     assert code_runner.files == {}
 
 
