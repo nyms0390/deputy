@@ -65,7 +65,7 @@ def system_prompt(browser: bool, os: OS = "windows") -> str:
 
 
 ABOUT = (
-    "operates the desktop you and the user share, with screenshots, mouse and keyboard: to inspect the screen "
+    "operates a desktop you and the user share, with screenshots, mouse and keyboard: to inspect the screen "
     "or work in its apps, files or browser. Do not work out answers it "
     "should read off the screen. Brief it with outcomes, not clicks, and name an app only if the user did. When it "
     "ends, the runtime reports how it stopped, its final message, its actions and a screenshot taken after it "

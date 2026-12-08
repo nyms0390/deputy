@@ -331,7 +331,13 @@ export function formatDollars(dollars: number): string {
 
 /** What a run cost, every kind of token together. */
 export const formatCost = (cost: Cost) =>
-  formatDollars(cost.input + cost.cached + cost.cache_write + cost.output)
+  formatDollars(
+    cost.input +
+      cost.cached +
+      cost.cache_write +
+      cost.output +
+      (cost.search ?? 0)
+  )
 
 /** Whether a computer is reached, and that in a few words. */
 export type Connection = { connected: boolean; label: string }

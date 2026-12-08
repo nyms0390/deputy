@@ -1,7 +1,7 @@
 # Prompt or model change
 
 Prompts live in `runtime/src/computer_use/prompts/`. The eval versions them apart from the code and shows their diff
-when only prompts differ between two versions.
+when only prompts differ between two versions. Every change meets the [prompt rules](prompt-rules.md).
 
 1. Write down the general computer-use behaviour you want to change. A rule that only fixes one eval task does not
    ship; record the finding instead.

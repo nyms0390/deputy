@@ -12,6 +12,8 @@ from computer_use.desktop.ocr import TextReader
 from computer_use.sandbox import CodeRunner, CodeRunnerError
 from computer_use.tools.coding import Attached, coding_tools
 from computer_use.tools.ocr import file_ocr_tools
+from computer_use.tools.web_search import web_search_tool
+from computer_use.prompts import notes
 from computer_use.prompts.coding import ABOUT, CODING_PROMPT, working_folder, runner_unusable, stopped
 
 
@@ -35,13 +37,18 @@ class CodingAgent(Subagent):
             await self.attached.place()
             opening = self.opening(task, await self.context.blackboard.read(self.task_id))
             folder = f"/workspace/{self.context.thread}"
-            start = HumanMessage(content=f"{opening}\n\n{working_folder(folder)}")
+            today = notes.today(self.context.choices.timezone)
+            start = HumanMessage(content=f"{opening}\n\n{today}\n\n{working_folder(folder)}")
             await self.log.input(start, "task")
             choice = chosen(self.context.settings, self.agent, self.context.choices.agents)
             self.log.uses(choice.model, name=self.agent)
             tools = coding_tools(self.runner, self.context.thread, self.log.run)
             if self.ocr is not None:  # the runner has no network: the runtime reads its files for it
                 tools += file_ocr_tools(self.runner, self.context.thread, self.ocr)
+            settings, choices = self.context.settings, self.context.choices
+            if settings.web_search and choices.web_search:  # the runner has no network: the runtime searches for it
+                searching = web_search_tool(settings, choice, lambda: self.log)
+                tools += [searching] if searching is not None else []
             reply = await self.invoke(
                 build_chat_model(choice, self.context.settings),
                 tools,

@@ -4,7 +4,12 @@ import { RadioGroup } from "@base-ui/react/radio-group"
 
 import { api, type Approvals, type Status } from "@/lib/api"
 import { Switch } from "@/components/ui/switch"
-import { setApprovals, setCommands, useChoices } from "@/lib/choices"
+import {
+  setApprovals,
+  setCommands,
+  setWebSearch,
+  useChoices,
+} from "@/lib/choices"
 import { useT } from "@/lib/i18n"
 import { Group, Rows, Section } from "@/components/settings/layout"
 
@@ -21,7 +26,7 @@ export function Permissions({
 }) {
   const t = useT()
   const id = useId()
-  const { approvals, commands } = useChoices()
+  const { approvals, commands, web_search } = useChoices()
   function choose(next: Approvals) {
     setApprovals(next)
     // A run that ended meanwhile turns it away: the next message brings it.
@@ -74,6 +79,32 @@ export function Permissions({
           </Rows>
         </RadioGroup>
       </Group>
+      {status?.web_search && !offline && (
+        <Group title={t.settings.webSearch}>
+          <Rows>
+            {/* Named, then what it does in a muted line under it, as the approval modes are. */}
+            <label className="flex min-h-14 cursor-pointer items-center gap-6 py-2">
+              <span className="flex-1">
+                <span id={`${id}-web-search`} className="block">
+                  {t.settings.searchTheWeb.label}
+                </span>
+                <span
+                  id={`${id}-web-search-description`}
+                  className="mt-0.5 block text-xs text-muted-foreground"
+                >
+                  {t.settings.searchTheWeb.description}
+                </span>
+              </span>
+              <Switch
+                checked={web_search}
+                onCheckedChange={setWebSearch}
+                aria-labelledby={`${id}-web-search`}
+                aria-describedby={`${id}-web-search-description`}
+              />
+            </label>
+          </Rows>
+        </Group>
+      )}
       {status?.desktops.some((each) => each.windows_tools) && !offline && (
         <Group title={t.settings.windows}>
           <Rows>

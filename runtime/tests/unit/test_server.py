@@ -1253,7 +1253,7 @@ async def test_a_run_works_with_the_choices_sent_with_its_message_and_the_runtim
 
     for bad in ({"approvals": "always"}, {"agents": ["main"]}, {"agents": {"main": {"temperature": "1"}}},
                 {"agents": {"main": {"model": 4}}}, {"timezone": "Mars/Base"}, {"memory": {"learn": "yes"}},
-                {"memory": {"forget": True}}, {"commands": "no"}):
+                {"memory": {"forget": True}}, {"commands": "no"}, {"web_search": "no"}):
         assert (await client.post("/api/runs", json={"goal": "hi", **bad})).status_code == 400
 
 
@@ -1537,3 +1537,10 @@ async def test_the_live_view_of_a_disconnected_computer_closes_so_the_page_conne
         await asyncio.sleep(0.01)
     await asyncio.gather(share.close(), page.close())
     assert channel.readyState == "closed"
+
+
+
+async def test_the_status_says_whether_the_deployment_offers_web_search(client, settings, monkeypatch):
+    assert (await client.get("/api/status")).json()["web_search"] is False
+    monkeypatch.setattr(settings, "web_search", True)
+    assert (await client.get("/api/status")).json()["web_search"] is True

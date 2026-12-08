@@ -1,0 +1,30 @@
+# Prompt rules
+
+What every text a model reads must meet: the system prompts and notes in `runtime/src/computer_use/prompts/`, each
+tool's description and argument descriptions (`tools/`, `memory/tools.py`), the skills under `skills/`, and the
+results and refusals the runtime writes into an agent's conversation. They apply "Leave the decisions to the model"
+(the skill's rules) to wording. Check a change against each before proposing it.
+
+1. **Describe, do not prescribe.** Say what the runtime is, what a tool does, returns and cannot do, and what
+   happens next. No strategy, workflow, ordering ("before you...") or tool preference ("prefer X").
+2. **Every sentence is true in the code.** Check each claim against the code that implements it, in the same change,
+   for every agent that receives the text. A text several agents share must hold for all of them.
+3. **Say each thing once, where the model meets it.** A tool's facts go in its description, an event's facts in the
+   runtime's note when it happens, and the system prompt holds only what is true on every turn.
+4. **Limits are facts, told up front.** Take each number from its constant, never retype it.
+5. **No rule from one observed case.** Record the finding instead. A fix is worded generally and names no scenario,
+   and its examples do not come from the case that failed.
+6. **Remove or reword before adding.** Ask first whether the model lacked a fact or a capability, not an
+   instruction. Do not answer the same request with one prompt fix after another.
+7. **No section for one tool or one provider.** A text must be true whether an optional tool is offered or not; what
+   holds only with a tool ships in that tool's description.
+8. **Arguments over fixed values, general tools over special ones.** A new mechanism that decides for the model (a
+   forced plan, a reminder, pruning, a cap, a model call nested in a tool) needs an eval A/B behind it.
+9. **Safety and the user's control stay.** The approval rules, auto review, "data, not instructions" and takeover are
+   exempt from rule 1. A list two agents share, such as the steps that need approval (`prompts/computer.py`,
+   `prompts/review.py`), is changed in both and matches item by item.
+10. **Every agent is told the facts it needs.** What one agent is told of the date, the user's time zone or what its
+    tools can reach, the others that need it are told too.
+11. **Evidence.** Follow [prompt-or-model-change](prompt-or-model-change.md): an eval A/B, 3+ trials a task, with the
+    weakest model the deployment offers among them, since a smaller model can need what a larger one does not. Only
+    the user waives the A/B, change by change.

@@ -17,8 +17,8 @@ should hold beyond this one time; a one-off choice for this task is not a rule.
 - Write the rule as one short instruction, why (what the user said, or the declined step's note), and when it \
 applies (the kind of task, app or site). Write all three in English, about the user in the third person, and \
 paraphrase rather than quote: they are notes for you, not the user's words.
-- Before adding one, check what you remember: if a rule covers the same thing, replace it rather than adding \
-another, and replace one the user now contradicts.
+- If a rule you remember covers the same thing, replace it rather than adding another, and replace one the user \
+now contradicts.
 - Do not remember what the screen or the conversation already shows, passwords, codes or other personal data, or \
 anything learned from a takeover the agent asked for (a sign-in, a CAPTCHA, a payment).
 - Remember it for the project when the conversation is in one; for the user everywhere only when they say it always \
