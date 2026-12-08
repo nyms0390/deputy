@@ -27,11 +27,12 @@ from computer_use.prompts.computer import computers_named, desktop_busy
 from computer_use.desktop import webrtc
 from computer_use.desktop.webrtc import ScreenShare, ScreenTrack
 from computer_use.agent.history import has_title
+from computer_use.agent.models import build_chat_model, unavailable
 from computer_use.storage.files import FileRuns
 from computer_use.storage.mongo import MongoRuns
 from computer_use.server import create_app
 from computer_use.computers import ComputerClosed, ComputerError
-from computer_use.config import Settings
+from computer_use.config import Choice, Settings
 from computer_use.adapters import build_stores
 from computer_use.runner import Runner
 from computer_use.sandbox import CodeRunnerError
@@ -1539,8 +1540,46 @@ async def test_the_live_view_of_a_disconnected_computer_closes_so_the_page_conne
     assert channel.readyState == "closed"
 
 
-
 async def test_the_status_says_whether_the_deployment_offers_web_search(client, settings, monkeypatch):
     assert (await client.get("/api/status")).json()["web_search"] is False
     monkeypatch.setattr(settings, "web_search", True)
     assert (await client.get("/api/status")).json()["web_search"] is True
+
+
+async def test_a_deployment_offers_its_own_models_and_greys_out_those_it_cannot_call(client, settings, monkeypatch):
+    settings.openai_api_key, settings.anthropic_api_key = None, None
+    monkeypatch.setattr(settings, "models", "openai:gpt-5.6-luna=GPT-5.6 Luna, openai:gpt-5.6-terra")
+    monkeypatch.setattr(settings, "main_model", "openai:gpt-5.6-luna")
+    monkeypatch.setattr(settings, "computer_model", "")
+
+    models = {each["id"]: each for each in (await client.get("/api/status")).json()["models"]}
+    assert list(models) == ["openai:gpt-5.6-luna", "openai:gpt-5.6-terra"]  # in place of the built-in list
+    assert models["openai:gpt-5.6-terra"]["unavailable"] == "no_api_key"
+    assert [each["name"] for each in models.values()] == ["GPT-5.6 Luna", "gpt-5.6-terra"]  # named, else by its id
+    assert models["openai:gpt-5.6-terra"]["efforts"] == ["low", "medium", "high"]
+
+    # An Azure endpoint signs its own provider in, and only that one.
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.openai.azure.com")
+    azure = Settings(_env_file=None, openai_api_key=None, anthropic_api_key=None)
+    assert unavailable(azure, "openai:gpt-5.6-terra") is None
+    assert unavailable(azure, "anthropic:claude-opus-5-5") == "no_api_key"
+
+
+def test_claude_on_the_azure_resource_is_offered_and_sent_there_without_an_anthropic_key():
+    settings = Settings(_env_file=None, anthropic_api_key=None,
+                        azure_anthropic_endpoint="https://example.services.ai.azure.com/anthropic/v1/messages",  # as the portal
+                        azure_api_key="azure-key")
+    assert unavailable(settings, "anthropic:claude-opus-5-5") is None
+
+    model = build_chat_model(Choice("anthropic:claude-opus-5-5", "high"), settings)
+    for client in (model._client, model._async_client):
+        assert str(client.base_url) == "https://example.services.ai.azure.com/anthropic/"
+        assert client.api_key == "azure-key"
+
+
+def test_openai_models_on_the_azure_resource_go_there_with_its_key():
+    settings = Settings(_env_file=None, openai_api_key=None, azure_openai_endpoint="https://example.openai.azure.com/",
+                        azure_api_key="azure-key")
+    model = build_chat_model(Choice("openai:gpt-5.6-terra", "medium"), settings)
+    assert str(model.root_client.base_url) == "https://example.openai.azure.com/openai/v1/"
+    assert model.root_client.api_key == "azure-key"
