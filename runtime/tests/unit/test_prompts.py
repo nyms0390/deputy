@@ -99,3 +99,11 @@ def test_every_function_in_prompts_is_rendered():
         if inspect.isfunction(function) and function.__module__ == module.__name__
     }
     assert functions == {build for build, _ in RENDERS}
+
+
+def test_the_coding_agent_is_not_told_it_cannot_look_things_up():
+    """Its code runs offline, but its tools may look things up for it: neither its prompt nor the main agent's line
+    about it may say it has no internet, or that the brief must hold all the data it needs."""
+    for text in (coding.CODING_PROMPT, coding.ABOUT):
+        assert "offline" in text and "no internet" not in text
+    assert "all the data it needs" not in coding.ABOUT

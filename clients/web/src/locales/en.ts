@@ -330,6 +330,7 @@ export const en: Messages = {
     usage: "Usage",
     about: {
       cost: "Cost",
+      searches: "Web searches",
       took: "Time",
       unknown: "Unknown",
       details: "Usage details",
@@ -521,6 +522,12 @@ export const en: Messages = {
       connect: "Connect",
       disconnect: "Disconnect",
       more: (name: string) => `Options for ${name}`,
+    },
+    webSearch: "Web",
+    searchTheWeb: {
+      label: "Search the web",
+      description:
+        "Lets the main and coding agents look things up online. Each search is billed, and your questions go to the search provider",
     },
     windows: "Windows",
     runCommands: {

@@ -39,6 +39,10 @@ class Trajectory:
         # The task agent's actions, then the main agent's.
         self.actions, self.main_actions = 0, 0
         self.cut_calls = 0  # model calls a stop cut off, whose usage never came
+        # Web searches the providers ran, by (agent name, model) as tokens are, billed per search on top of tokens; and
+        # the US dollars per 1,000 searches each was priced at (None: unknown).
+        self.searches: dict[tuple[str, str], int] = {}
+        self.search_prices: dict[tuple[str, str], float | None] = {}
         # Tokens by (agent name, model), in the order first used; and the model and name each agent works with now.
         self.agent_tokens: dict[tuple[str, str], dict[str, int]] = {}
         self.models: dict[str | None, str] = {}
@@ -147,11 +151,20 @@ class Trajectory:
     def by_agent(self) -> list[dict]:
         """Each agent's tokens with each model, in the order first used, and what they cost (None without a known
         price)."""
-        return [
-            {"agent": name, "model": model, "usage": tokens,
-             "cost": cost_breakdown(tokens, MODELS[model].price) if model in MODELS else None}
-            for (name, model), tokens in self.agent_tokens.items() if any(tokens.values())
-        ]
+        agents = []
+        for key, tokens in self.agent_tokens.items():
+            searches = self.searches.get(key, 0)
+            if not any(tokens.values()) and not searches:
+                continue
+            name, model = key
+            cost = cost_breakdown(tokens, MODELS[model].price) if model in MODELS else None
+            entry = {"agent": name, "model": model, "usage": tokens, "cost": cost}
+            if searches:
+                entry["searches"] = searches
+                price = self.search_prices.get(key)
+                entry["cost"] = None if cost is None or price is None else cost | {"search": searches * price / 1000}
+            agents.append(entry)
+        return agents
 
     def end(self, stop_reason: str, summary: str, error: Exception | None = None, *, by: str | None = None,
             agent_stop_reason: str | None = None) -> None:
@@ -160,13 +173,16 @@ class Trajectory:
         agent ended (`agent_stop_reason`), once it has."""
         agents = self.by_agent()
         costs = [each["cost"] for each in agents]
+        kinds = ("input", "cached", "cache_write", "output", *(("search",) if self.searches else ()))
         cost = None if self.cut_calls or None in costs else {
-            kind: sum(each[kind] for each in costs) for kind in ("input", "cached", "cache_write", "output")
+            kind: sum(each.get(kind, 0) for each in costs) for kind in kinds
         }
         event = {
             "type": "end", "stop_reason": stop_reason, "summary": summary,
             "usage": self.usage(), "cost": cost, "agents": agents,
         }
+        if self.searches:
+            event["searches"] = sum(self.searches.values())
         if error is not None:
             event |= {"error": f"{type(error).__name__}: {error}", "error_code": error_code(error)}
         if by is not None:
@@ -220,6 +236,14 @@ class Trajectory:
         agent's."""
         self._count(review.get("usage") or {}, MAIN)
         self._event("review", None, id=id, allow=allow, **review)
+
+    def searched(self, usage: dict[str, int], searches: int, price: float | None, agent: str | None = None) -> None:
+        """A web_search call of `agent`, with its model: its tokens count as the agent's, and its searches too, which
+        the provider bills apart from tokens, at `price` US dollars per 1,000 (None: unknown)."""
+        self._count(usage, agent)
+        key = (self.names.get(agent, ""), self.models.get(agent, ""))
+        self.searches[key] = self.searches.get(key, 0) + searches
+        self.search_prices[key] = price
 
     def decision(self, id: str, outcome: str, note: str = "", by: str = "") -> None:
         """How the step `id` was answered: approved, declined (with what the user said), or took_control; `by` is "web",

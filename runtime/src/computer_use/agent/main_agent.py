@@ -35,6 +35,7 @@ from computer_use.prompts.computer import computers_named, listed_computers
 from computer_use.prompts.main import MAIN_PROMPT
 from computer_use.sandbox import CodeRunner, CodeRunnerError
 from computer_use.tools.coding import Attached
+from computer_use.tools.web_search import web_search_tool
 from computer_use.storage import Runs
 from computer_use.streaming import Draft
 
@@ -155,6 +156,12 @@ async def run_turn(
             with contextlib.suppress(CodeRunnerError):  # left for a coding task, which says the runner is down
                 await attached.put_new()
 
+    # Web search, where the deployment offers it and the user has not turned it off, with the main agent's model.
+    searching = []
+    if settings.web_search and choices.web_search:
+        found = web_search_tool(settings, main, lambda: session.current(), MAIN)
+        searching = [found] if found is not None else []
+
     session = Session(
         partial(main_agent, build_chat_model(main, settings, stream=True)), first=log, thread=thread,
         agents=agents, resources={ComputerAgent.agent: picker.pick},
@@ -162,6 +169,7 @@ async def run_turn(
         inbox=inbox, draft=draft, choices=choices,
         models=(computer_model, main.model), memory=remembering, project=project,
         watch=settings.web_url, background=background, blackboard=blackboard,
+        extra_tools=searching,
     )
     if opened is not None:  # the caller's hold on it, to stop its turn or a task on its own
         opened(session)

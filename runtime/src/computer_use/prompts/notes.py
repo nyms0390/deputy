@@ -89,8 +89,7 @@ def bad_plan(max_steps: int) -> str:
 
 
 UNKNOWN_RESULT = (
-    "The runtime stopped while this action was running, so whether it happened is unknown. "
-    "Check the current screen before doing it again."
+    "The runtime stopped while this call was running, so whether it happened is unknown."
 )
 
 
@@ -240,11 +239,11 @@ def told(said: Sequence[str]) -> str:
 
 # The extra model call a task gets once it has used its limit (middleware.subagent.HandOverAtLimit).
 HAND_OVER = """\
-You have used the model calls this task may make, so it ends after this reply, before the work is done. Another task \
-will continue it from a fresh start: it sees the screen and its goal, not this conversation. Write the hand-over for it \
-now, in words; a tool you call now is not run.
+You have used the model calls this task may make, so it ends after this reply, before the work is done. A task that \
+continues it starts afresh: it gets its goal and this reply, not this conversation. Write the hand-over for it now, \
+in words; a tool you call now is not run.
 - What is done, and what you decided and why.
-- What later work needs that the screen will not show: names and options chosen, what changed and where, what you \
+- What later work needs and would not find by looking: names and options chosen, what changed and where, what you \
 found works or fails.
 - What remains, and the next step."""
 

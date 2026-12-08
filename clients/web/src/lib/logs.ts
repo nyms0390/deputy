@@ -15,10 +15,16 @@ type Start = Extract<RunEvent, { type: "start" }>
 /** The cost of all of these, or null when one is not known. */
 function costOf(costs: (Cost | null)[]): Cost | null {
   if (costs.some((cost) => cost == null)) return null
-  const total: Cost = { input: 0, cached: 0, cache_write: 0, output: 0 }
+  const total: Required<Cost> = {
+    input: 0,
+    cached: 0,
+    cache_write: 0,
+    output: 0,
+    search: 0,
+  }
   for (const cost of costs as Cost[])
     for (const kind of Object.keys(total) as (keyof Cost)[])
-      total[kind] += cost[kind]
+      total[kind] += cost[kind] ?? 0
   return total
 }
 
@@ -44,12 +50,21 @@ function agentsOf(ends: EndEvent[]): AgentUsage[] {
       const key = `${each.agent} ${each.model}`
       by.set(key, [...(by.get(key) ?? []), each])
     }
-  return [...by.values()].map((same) => ({
-    agent: same[0].agent,
-    model: same[0].model,
-    usage: usageOf(same.map((each) => each.usage)),
-    cost: costOf(same.map((each) => each.cost)),
-  }))
+  return [...by.values()].map((same) => {
+    const searches = sumOf(same.map((each) => each.searches))
+    return {
+      agent: same[0].agent,
+      model: same[0].model,
+      usage: usageOf(same.map((each) => each.usage)),
+      cost: costOf(same.map((each) => each.cost)),
+      ...(searches && { searches }),
+    }
+  })
+}
+
+/** The total of these counts, where any is given. */
+function sumOf(counts: (number | undefined)[]): number {
+  return counts.reduce<number>((total, count) => total + (count ?? 0), 0)
 }
 
 /** `last` while `now` is the same logs with the same events: what is merged from it need not be merged again. */
@@ -177,6 +192,7 @@ export function mergeSession(
       usage: usageOf(ends.map((end) => end.usage).filter(Boolean)),
       cost: costOf(ends.map((end) => end.cost)),
       agents: agentsOf(ends),
+      searches: sumOf(ends.map((end) => end.searches)) || undefined,
     })
   return { events, streamed }
 }

@@ -437,6 +437,7 @@ export function RunThread({
               end && item === lastReply
                 ? {
                     cost: end.cost,
+                    searches: end.searches,
                     agents: end.agents.map((each) => ({
                       ...each,
                       name: modelName(each.model, models),

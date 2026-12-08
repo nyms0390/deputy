@@ -114,9 +114,13 @@ def chosen(settings: Settings, agent: str, choices: dict[str, dict[str, str]] | 
     return Choice(model, clamp(effort, efforts(model)))
 
 
-def build_chat_model(choice: Choice, settings: Settings, stream: bool = False) -> BaseChatModel:
+def build_chat_model(
+    choice: Choice, settings: Settings, stream: bool = False, *, timeout: float = MODEL_TIMEOUT,
+    retries: int = MODEL_RETRIES,
+) -> BaseChatModel:
     """The model of a choice. Only the main agent's streams: streaming it would otherwise stream every model call
-    under it, the subagents' in the background included."""
+    under it, the subagents' in the background included. `timeout` seconds a call may take, and `retries` after it
+    fails."""
     provider, _, name = choice.model.partition(":")
     if not name:
         raise ValueError(f"Model spec must look like 'provider:model', got {choice.model!r}")
@@ -126,8 +130,8 @@ def build_chat_model(choice: Choice, settings: Settings, stream: bool = False) -
             "model": name,
             "use_responses_api": True,
             "reasoning_effort": choice.effort,
-            "timeout": MODEL_TIMEOUT,
-            "max_retries": MODEL_RETRIES,
+            "timeout": timeout,
+            "max_retries": retries,
             "disable_streaming": not stream,
         }
         if settings.openai_api_key:
@@ -145,8 +149,8 @@ def build_chat_model(choice: Choice, settings: Settings, stream: bool = False) -
             # unasked. Pruned screenshots change the prompt before the newest messages; the system prompt's own mark
             # (AgentChatAnthropic) outlasts them.
             "model_kwargs": {"cache_control": {"type": "ephemeral"}},
-            "timeout": MODEL_TIMEOUT,
-            "max_retries": MODEL_RETRIES,
+            "timeout": timeout,
+            "max_retries": retries,
             "disable_streaming": not stream,
         }
         if settings.anthropic_api_key:
