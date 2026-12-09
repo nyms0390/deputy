@@ -14,10 +14,9 @@ from computer_use.computers import Status
 from computer_use.desktop import paddleocr
 from computer_use.desktop.paddleocr import CALLER, LAYOUT_PATH, PROBE_PATH, TEXT_PATH, PaddleOcrReader
 from computer_use import server
-from computer_use.agent import coding_agent
 from computer_use.tools.ocr import MAX_PAGES, file_ocr_tools, ocr_tools
 
-from conftest import ScriptedModel, desktops_of, run_turn, tool_call, use_script
+from conftest import desktops_of, run_turn, tool_call, use_script
 
 TEXT_PAGE = {"res": {
     "rec_texts": ["Invoice 1042", "Total 1,234.50"],
@@ -327,15 +326,11 @@ async def test_an_ocr_failure_on_a_page_is_the_agents_to_hear(code_runner):
     assert result.status == "error" and result.content.startswith("OCR failed on Page 1: the OCR service is busy")
 
 
-async def test_a_coding_task_has_the_ocr_tools_only_with_a_reader(settings, computer, code_runner, monkeypatch):
+async def test_the_main_agent_has_the_file_ocr_tool_only_with_a_reader(settings, computer, code_runner, monkeypatch):
     async def offered(**reader) -> set[str]:
-        handing = AIMessage(content="", tool_calls=[
-            tool_call("m1", "start_task", agent="coding", title="Task", task="Read the scan.")])
-        use_script(monkeypatch, [], main=[handing, AIMessage("Done.")])
-        model = ScriptedModel(messages=iter([AIMessage("Read.")]), received=[], bindings=[])
-        monkeypatch.setattr(coding_agent, "build_chat_model", lambda _spec, _settings: model)
+        _, main_model = use_script(monkeypatch, [], main=[AIMessage("Read.")])
         await run_turn(settings, "read my scan", max_steps=5, computer=computer, code_runner=code_runner, **reader)
-        return {tool.name for tool in model.bindings[0]["tools"]}
+        return {tool["name"] if isinstance(tool, dict) else tool.name for tool in main_model.bindings[0]["tools"]}
 
     assert {"bash", "ocr"} <= await offered(ocr=FakeReader())
     assert "ocr" not in await offered()

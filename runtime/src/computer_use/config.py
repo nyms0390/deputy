@@ -50,7 +50,8 @@ class Settings(BaseSettings):
     # Runs, projects, memories and saved computers: empty for files under data_dir, else a database URL whose scheme
     # picks the store.
     database_url: str = ""
-    # Shared-volume Unix socket; no coding agent when unset. While it is unreachable, coding tasks fail at once.
+    # Shared-volume Unix socket; the main agent has no code tools when unset. While it is unreachable, their calls fail
+    # at once.
     code_runner_url: str | None = "unix:///run/code-runner/runner.sock"
 
     # Seals the passwords and Windows Tools URLs of saved desktops: 32 bytes in URL-safe base64. Without it, desktops
@@ -61,10 +62,10 @@ class Settings(BaseSettings):
     sessions_dir: Path = Path("/tmp/desktops")
 
     # A PaddleOCR inference server for the ocr tool, of the screen (computer agent) and of scanned files and pictures
-    # (coding agent), e.g. "http://ocr-host:8080"; not offered when unset.
+    # (main agent), e.g. "http://ocr-host:8080"; not offered when unset.
     ocr_url: str | None = None
 
-    # Offer the main and coding agents a web_search tool: a call to the agent's own model, at its effort, with its
+    # Offer the main agent a web_search tool: a call to its own model, at its effort, with its
     # provider's built-in web search (OpenAI's Responses API, Azure OpenAI's v1 endpoint, or Anthropic's). Off unless
     # set, as each search is billed by the provider and the questions leave the deployment.
     web_search: bool = False

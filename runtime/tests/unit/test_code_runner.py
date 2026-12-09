@@ -1,5 +1,5 @@
-"""The coding agent and the code runner: offered whenever there is a runner, even one that is down, its commands run
-there in the conversation's folder, and nothing it does needs the computer or the user's approval. The runner's own
+"""The main agent's code tools and the code runner: offered whenever there is a runner, even one that is down, their
+commands run there in the conversation's folder, and nothing they do needs the computer or the user's approval. The runner's own
 server (code-runner/server.py) keeps each conversation in its folder, gives a command nothing of its environment, and
 stops a command and everything it started after its time."""
 
@@ -20,9 +20,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
 
-import computer_use.agent.coding_agent as coding_agent
 import computer_use.agent.main_agent as main_agent
 from computer_use.tools.coding import Attached, coding_tools
 from computer_use.storage import MAIN
@@ -32,17 +31,27 @@ from computer_use.agent.history import tasks
 from conftest import run_lock
 from conftest import run_turn
 from conftest import events_of, read_events, task_folder, task_states
-from conftest import ScriptedModel, coding_script, image, logged, tool_call, use_script
+from conftest import ScriptedModel, helper_script, image, logged, tool_call, use_script
 
 pytestmark = pytest.mark.usefixtures("the_log_is_the_whole_record")
 
 
-def handing_code(task="Add 2 and 2.", call_id="m1") -> AIMessage:
-    return AIMessage(content="", tool_calls=[tool_call(call_id, "start_task", agent="coding", title="Task", task=task)])
+def handing(task="Add 2 and 2.", call_id="m1") -> AIMessage:
+    """A hand-over to the tests' second agent (conftest.helper_script)."""
+    return AIMessage(content="", tool_calls=[tool_call(call_id, "start_task", agent="helper", title="Task", task=task)])
+
+
+def running(script="echo 4", call_id="b1") -> AIMessage:
+    """The main agent runs a command itself."""
+    return AIMessage(content="", tool_calls=[tool_call(call_id, "bash", script=script)])
+
+
+def names(binding) -> set[str]:
+    return {each["name"] if isinstance(each, dict) else each.name for each in binding["tools"]}
 
 
 async def test_file_tools_accept_the_conversations_absolute_path_only(code_runner):
-    write = next(tool for tool in coding_tools(code_runner, "t1", "k1") if tool.name == "write_file")
+    write = next(tool for tool in coding_tools(code_runner, "t1", lambda: "k1") if tool.name == "write_file")
     call = lambda path: write.ainvoke({"type": "tool_call", "id": "w1", "name": "write_file",
                                       "args": {"path": path, "content": "saved"}})
     assert (await call("/workspace/t1/result.txt")).status == "success"
@@ -50,7 +59,7 @@ async def test_file_tools_accept_the_conversations_absolute_path_only(code_runne
     assert code_runner.files == {"result.txt": "saved"}
 
 
-async def test_the_coding_agent_is_offered_whenever_there_is_a_code_runner_even_one_that_is_down(
+async def test_the_code_tools_are_offered_whenever_there_is_a_code_runner_even_one_that_is_down(
     settings, computer, code_runner, monkeypatch
 ):
     _, main_model = use_script(monkeypatch, [], main=[AIMessage("Hi."), AIMessage("Hi."), AIMessage("Hi.")])
@@ -61,32 +70,27 @@ async def test_the_coding_agent_is_offered_whenever_there_is_a_code_runner_even_
     code_runner.connected = True
     await run_turn(settings, "hi", max_steps=10, computer=computer, code_runner=code_runner)
 
-    agents = [next(each for each in binding["tools"] if each.name == "start_task").description
-              for binding in main_model.bindings]
-    assert ["- coding:" in each for each in agents] == [False, True, True]
+    offered = [{"bash", "write_file", "view_image"} <= names(binding) for binding in main_model.bindings]
+    assert offered == [False, True, True]
     assert not code_runner.closed  # the server's runner outlives a run
 
 
-async def test_a_run_with_a_code_runner_offers_every_agent_the_settings_list(
-    settings, computer, code_runner, monkeypatch
-):
+async def test_work_is_handed_to_the_computer_agent_alone(settings, computer, code_runner, monkeypatch):
     _, main_model = use_script(monkeypatch, [], main=[AIMessage("Hi.")])
 
     await run_turn(settings, "hi", max_steps=10, computer=computer, code_runner=code_runner)
 
     start_task = next(each for each in main_model.bindings[0]["tools"] if each.name == "start_task")
-    assert start_task.args["agent"]["enum"] == ["computer", "coding"]
+    assert start_task.args["agent"]["enum"] == ["computer"]
 
 
-async def test_a_coding_task_runs_in_the_conversations_folder_without_the_computer(
+async def test_the_main_agent_runs_code_in_the_conversations_folder_without_the_computer(
     settings, computer, code_runner, monkeypatch
 ):
-    code_runner.answer = lambda script: RunOutput(0, "4\n", 0)
-    use_script(monkeypatch, [], main=[handing_code("Add 2 and 2 with Python."), AIMessage("It is 4.")])
-    coding = coding_script(monkeypatch, [
+    _, main_model = use_script(monkeypatch, [], main=[
         AIMessage(content="", tool_calls=[tool_call("k1", "write_file", path="add.py", content="print(2 + 2)")]),
-        AIMessage(content="", tool_calls=[tool_call("k2", "bash", script="python3 add.py")]),
-        AIMessage("It printed 4."),
+        running("python3 add.py", "k2"),
+        AIMessage("It is 4."),
     ])
     lock = run_lock(settings)
 
@@ -103,76 +107,79 @@ async def test_a_coding_task_runs_in_the_conversations_folder_without_the_comput
     assert result.reply == "It is 4." and computer.calls == []
     assert code_runner.files == {"add.py": "print(2 + 2)"}
     assert code_runner.commands == [(result.run, "python3 add.py")]
-    # Under the task's own log, which stops only its command.
-    assert code_runner.tasks == [task_folder(settings, result.run, "t1").name]
-    task = coding.received[0][1].text
-    assert task.startswith("Goal: Add 2 and 2 with Python.") and "word for word: what is 2 + 2" in task
-    ended = tasks(events_of(settings, result.run))
-    assert [(each["agent"], each["stop_reason"], each["reply"]) for each in ended] == [
-        ("coding", "replied", "It printed 4.")
+    # Under the turn's own log, which stops only its command.
+    assert code_runner.tasks == [result.run]
+    assert tasks(events_of(settings, result.run)) == []  # no task: the turn did the work
+    assert [(e["tool"], e["status"]) for e in logged(result, "action", MAIN)] == [
+        ("write_file", "success"), ("bash", "success"),
     ]
-    assert ended[0]["actions"][-1] == 'bash {"script": "python3 add.py"} -> success: Exit code 0.'
-    report = next(e for e in logged(result, "input", MAIN)
-                  if e["message"]["data"].get("additional_kwargs", {}).get("runtime", {}).get("event") == "task_ended")
-    text = "\n".join(b["text"] for b in report["message"]["data"]["content"] if b.get("type") == "text")
-    assert "The coding agent stopped: it replied." in text and "screenshot" not in text
+    printed = main_model.received[2][-1]
+    assert printed.text == "Exit code 0.\n4\n"
 
 
 async def test_a_path_in_the_working_folders_name_is_a_file_in_the_conversations_folder(
     settings, computer, code_runner, monkeypatch
 ):
-    use_script(monkeypatch, [], main=[AIMessage("Ready."), handing_code("Make out.xlsx."), AIMessage("Done.")])
+    use_script(monkeypatch, [], main=[AIMessage("Ready.")])
     first = await run_turn(settings, "Hello", max_steps=10, computer=computer, code_runner=code_runner)
     path = f"/workspace/{first.run}"
-    coding = coding_script(monkeypatch, [
+    _, main_model = use_script(monkeypatch, [], main=[
         AIMessage(content="", tool_calls=[tool_call("k1", "write_file", path=f"{path}/make.py", content="...")]),
-        AIMessage(content="", tool_calls=[tool_call("k2", "bash", script=f"python3 {path}/make.py")]),
+        running(f"python3 {path}/make.py", "k2"),
         AIMessage(f"Made [out.xlsx](sandbox:{path}/out.xlsx)."),
     ])
     result = await run_turn(settings, "make out.xlsx", max_steps=10, computer=computer, code_runner=code_runner,
                            thread=first.run)
 
     assert code_runner.files == {"make.py": "..."}
-    (ended,) = tasks(events_of(settings, result.run))
-    assert ended["reply"] == f"Made [out.xlsx](sandbox:{path}/out.xlsx)."
-    opening = next(message for message in coding.received[0] if isinstance(message, HumanMessage))
-    assert f"Your working folder is {path}:" in opening.content
+    assert result.reply == f"Made [out.xlsx](sandbox:{path}/out.xlsx)."
+    bash = next(each for each in main_model.bindings[0]["tools"] if each.name == "bash")
+    # So a file it made comes with its full path, as the page's download link needs.
+    assert f"your working folder, {path}," in bash.description and f"sandbox:{path}/" in bash.description
 
 
-async def test_a_later_desktop_task_sees_the_coding_task_on_its_blackboard(
+async def test_a_later_desktop_task_sees_an_earlier_task_on_its_blackboard(
     settings, computer, code_runner, monkeypatch
 ):
     computer_model, _ = use_script(monkeypatch, [AIMessage("Looked.")], main=[
-        handing_code("Sum the numbers.", "m1"),
+        handing("Sum the numbers.", "m1"),
         AIMessage(content="", tool_calls=[tool_call("m2", "start_task", agent="computer", title="Task", task="Type the sum.")]),
         AIMessage("Done."),
     ])
-    coding_script(monkeypatch, [AIMessage("The sum is 10.")])
+    helper_script(monkeypatch, settings, [AIMessage("The sum is 10.")])
 
     await run_turn(settings, "sum and type", max_steps=10, computer=computer, code_runner=code_runner)
 
     board = computer_model.received[0][1].content[0]["text"]
-    assert "An earlier task, handed to the coding agent: Sum the numbers." in board
+    assert "An earlier task, handed to the helper agent: Sum the numbers." in board
     assert "Its final message: The sum is 10." in board
 
 
-async def test_a_coding_task_handed_over_while_the_runner_is_down_fails_at_once_saying_so(
-    settings, computer, code_runner, monkeypatch
+@pytest.mark.parametrize("down", ["as it starts", "while it runs"])
+async def test_a_code_runner_that_cannot_be_used_fails_the_call_and_the_main_agent_hears_why(
+    settings, computer, code_runner, monkeypatch, down
 ):
-    _, main_model = use_script(monkeypatch, [], main=[handing_code(), AIMessage("The code runner is down.")])
-    coder = coding_script(monkeypatch, [AIMessage("Never asked.")])
-    code_runner.connected = False
+    _, main_model = use_script(monkeypatch, [], main=[running(), AIMessage("The code runner is down.")])
+
+    async def gone(script):
+        raise CodeRunnerError("ConnectError: gone")
+
+    if down == "as it starts":
+        code_runner.connected = False
+    else:
+        code_runner.answer = gone
 
     result = await run_turn(settings, "add", max_steps=10, computer=computer, code_runner=code_runner)
 
-    assert coder.received == []
-    ended = main_model.received[1][-1]
-    assert "the code runner could not be used" in ended.text and "not reachable" in ended.text
-    assert tasks(events_of(settings, result.run))[0]["stop_reason"] == "error"
+    assert result.reply == "The code runner is down."  # the turn goes on: the call failed, not the run
+    failed = main_model.received[1][-1]
+    assert failed.status == "error"
+    assert failed.text == "Not executed: the code runner could not be used: ConnectError: gone"
+    assert [(e["tool"], e["status"]) for e in logged(result, "action", MAIN)] == [("bash", "error")]
 
 
 async def test_a_command_that_is_refused_or_too_slow_is_the_agents_to_hear(code_runner):
-    tools = {each.name: each for each in coding_tools(code_runner, "thread", "task")}
+    tools = {each.name: each for each in coding_tools(code_runner, "thread", lambda: "task")}
     outside = await tools["write_file"].ainvoke(tool_call("w", "write_file", path="../x.py", content="nope"))
     code_runner.answer = lambda script: RunOutput(None, "started\n", 0)
     slow = await tools["bash"].ainvoke(tool_call("b", "bash", script="sleep 999"))
@@ -184,27 +191,6 @@ async def test_a_command_that_is_refused_or_too_slow_is_the_agents_to_hear(code_
     assert code_runner.files == {}
 
 
-async def test_a_code_runner_that_cannot_be_used_ends_the_task_and_the_main_agent_hears_why(
-    settings, computer, code_runner, monkeypatch
-):
-    _, main_model = use_script(monkeypatch, [], main=[handing_code(), AIMessage("The code runner is down.")])
-    coding_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="echo 4")])])
-
-    async def gone(script):
-        raise CodeRunnerError("ConnectError: gone")
-
-    code_runner.answer = gone
-
-    result = await run_turn(settings, "add", max_steps=10, computer=computer, code_runner=code_runner)
-
-    assert result.reply == "The code runner is down."
-    ended = main_model.received[1][-1]
-    assert isinstance(ended, HumanMessage)
-    assert "the code runner could not be used" in ended.text and "ConnectError: gone" in ended.text
-    assert [e["code"] for e in logged(result, "note") if e["code"] == "runnerUnusable"] == ["runnerUnusable"]
-    assert tasks(events_of(settings, result.run))[0]["stop_reason"] == "error"
-
-
 async def test_what_the_user_attached_is_in_the_folder_and_only_what_a_model_reads_reaches_one(
     settings, computer, code_runner, monkeypatch
 ):
@@ -212,24 +198,24 @@ async def test_what_the_user_attached_is_in_the_folder_and_only_what_a_model_rea
         return [
             {"type": "file", "base64": base64.b64encode(data).decode(), "mime_type": "application/octet-stream",
              "filename": name},
-            {"type": "text", "text": f"The user attached {name}. It is in the coding agent's working folder."},
+            {"type": "text", "text": f"The user attached {name}. It is in your working folder."},
         ]
     _, main_model = use_script(monkeypatch, [], main=[
-        AIMessage("Got it."), handing_code("Sum it."), AIMessage("Summed."), AIMessage("A new one."),
-        handing_code("Again."), handing_code("And once more.", "m2"), AIMessage("Summed."),
+        AIMessage("Got it."), running("python3 sum.py"), AIMessage("Summed."), AIMessage("A new one."),
+        AIMessage(content="", tool_calls=[tool_call("b2", "bash", script="ls"), tool_call("b3", "bash", script="ls")]),
+        AIMessage("Summed."),
     ])
-    coding_script(monkeypatch, [AIMessage("Done.") for _ in range(3)])
     turn = lambda message, **more: run_turn(settings, message, max_steps=10, computer=computer, code_runner=code_runner, **more)
 
     first = await turn("Keep this", media=sheet(b"PK old"))
-    # What a message brings is there at once, and replaces a file of its name, with or without a coding task.
+    # What a message brings is there at once, and replaces a file of its name, with or without a code tool's call.
     assert code_runner.files == {"attachments/報表.xlsx": b"PK old"}
     code_runner.files["attachments/報表.xlsx"] = b"edited by the agent"
     await turn("Sum it", thread=first.run)
     assert code_runner.files["attachments/報表.xlsx"] == b"edited by the agent"
     await turn("I fixed it", thread=first.run, media=sheet(b"PK new") + sheet(b"notes", "notes.txt"))
     assert code_runner.files == {"attachments/報表.xlsx": b"PK new", "attachments/notes.txt": b"notes"}
-    assert code_runner.asked == ["attachments/報表.xlsx"]  # an earlier file is looked for only as a coding task starts
+    assert code_runner.asked == ["attachments/報表.xlsx"]  # an earlier file is looked for only as a code tool is called
     code_runner.files.clear()  # the folder expired on the runner
     code_runner.asked.clear()
     await turn("Again", thread=first.run)
@@ -259,8 +245,7 @@ async def test_a_file_the_folder_turns_away_leaves_the_others_there(code_runner,
 
 
 async def test_a_failed_replacement_is_recovered_by_the_next_session(settings, computer, code_runner, monkeypatch):
-    use_script(monkeypatch, [], main=[AIMessage("Kept."), AIMessage("Kept."), handing_code(), AIMessage("Done.")])
-    coding_script(monkeypatch, [AIMessage("Done.")])
+    use_script(monkeypatch, [], main=[AIMessage("Kept."), AIMessage("Kept."), running("cat report.csv"), AIMessage("Done.")])
     turn = lambda text, **more: run_turn(settings, text, max_steps=10, computer=computer, code_runner=code_runner, **more)
     first = await turn("Keep this", media=[attached_file("report.csv", b"old")])
     put = code_runner.put
@@ -320,7 +305,7 @@ async def test_a_file_the_runner_could_not_take_is_put_by_the_next_try_and_one_i
                                 ("attachments/earlier.txt", "r1")]
 
 
-async def test_coding_tasks_that_start_together_put_each_file_once(code_runner):
+async def test_calls_that_start_together_put_each_file_once(code_runner):
     kept = Kept(earlier_txt=b"earlier")
     attached = Attached(code_runner, kept, "t1", kept.logs, [attached_file("notes.txt", b"notes")], "r2")
 
@@ -345,11 +330,11 @@ async def test_an_earlier_file_never_replaces_one_put_in_the_folder_meanwhile(co
     assert reading.is_set() and code_runner.files == {"attachments/report.csv": b"new"}
 
 
-async def test_the_coding_agent_looks_at_an_image_once_it_is_one_a_model_takes(code_runner):
+async def test_the_main_agent_looks_at_an_image_once_it_is_one_a_model_takes(code_runner):
     code_runner.files.update({
         "chart.png": image("PNG"), "frame.gif": image("GIF"), "huge.png": image("PNG", (3000, 10)),
     })
-    view = next(each for each in coding_tools(code_runner, "t1", "k1") if each.name == "view_image")
+    view = next(each for each in coding_tools(code_runner, "t1", lambda: "k1") if each.name == "view_image")
     call = lambda path: view.ainvoke({"type": "tool_call", "id": "v1", "name": "view_image", "args": {"path": path}})
 
     seen = await call("chart.png")
@@ -362,19 +347,16 @@ async def test_the_coding_agent_looks_at_an_image_once_it_is_one_a_model_takes(c
         assert refused.status == "error" and why in refused.content
 
 
-async def test_the_coding_agent_keeps_only_its_latest_images(settings, computer, code_runner, monkeypatch):
+async def test_the_main_agent_keeps_only_its_latest_images(settings, computer, code_runner, monkeypatch):
     code_runner.files["chart.png"] = image("PNG")
     looks = [AIMessage(content="", tool_calls=[tool_call(f"v{n}", "view_image", path="chart.png")]) for n in range(8)]
-    coder = coding_script(monkeypatch, [*looks, AIMessage("It is a teal square.")])
-    use_script(monkeypatch, [], main=[handing_code("Look at chart.png."), AIMessage("A teal square.")])
+    _, main_model = use_script(monkeypatch, [], main=[*looks, AIMessage("A teal square.")])
 
-    result = await run_turn(settings, "What is in chart.png?", max_steps=20, computer=computer, code_runner=code_runner)
+    await run_turn(settings, "What is in chart.png?", max_steps=20, computer=computer, code_runner=code_runner)
 
-    images = [block for message in coder.received[-1] if isinstance(message.content, list)
+    images = [block for message in main_model.received[-1] if isinstance(message.content, list)
               for block in message.content if block.get("type") == "image"]
     assert len(images) == 3  # as with screenshots: the oldest go five at a time, three at least stay
-    opening = next(message for message in coder.received[0] if isinstance(message, HumanMessage))
-    assert f"Your working folder is /workspace/{result.run}:" in opening.content  # so a file it made comes with its full path
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the runner is Linux")
@@ -808,7 +790,7 @@ def test_downloads_refuse_symlinks_folders_special_files_and_large_files(server,
         server.read("t1", "a.csv")
 
 
-async def test_a_coding_task_runs_while_a_computer_task_does_each_logged_under_its_id(
+async def test_a_task_runs_while_a_computer_task_does_each_logged_under_its_id(
     settings, computer, code_runner, monkeypatch
 ):
     use_script(monkeypatch, [
@@ -816,14 +798,14 @@ async def test_a_coding_task_runs_while_a_computer_task_does_each_logged_under_i
     ], main=[
         AIMessage(content="", tool_calls=[
             tool_call("m1", "start_task", agent="computer", title="Task", task="Open Start."),
-            tool_call("m2", "start_task", agent="coding", title="Task", task="Add 2 and 2."),
+            tool_call("m2", "start_task", agent="helper", title="Task", task="Add 2 and 2."),
         ]),
         AIMessage("Done."),
         AIMessage("Done."),
     ])
-    coding_script(monkeypatch, [
+    helper_script(monkeypatch, settings, [
         AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="echo 4")]), AIMessage("It printed 4."),
-    ])
+    ], code_runner)
     # Each waits for the other's action: done one after the other, neither would finish.
     pressed, ran = asyncio.Event(), asyncio.Event()
     press = computer.press
@@ -833,12 +815,12 @@ async def test_a_coding_task_runs_while_a_computer_task_does_each_logged_under_i
         await asyncio.wait_for(ran.wait(), 5)
         await press(combos)
 
-    async def running(script):
+    async def run(script):
         ran.set()
         await asyncio.wait_for(pressed.wait(), 5)
         return RunOutput(0, "4\n", 0)
 
-    computer.press, code_runner.answer = pressing, running
+    computer.press, code_runner.answer = pressing, run
 
     result = await run_turn(
         settings, "open start and add 2 and 2", max_steps=10, computer=computer, code_runner=code_runner
@@ -851,7 +833,7 @@ async def test_a_coding_task_runs_while_a_computer_task_does_each_logged_under_i
     # Each task's action is in its own log.
     tools = {agent: [e["tool"] for e in read_events(task_folder(settings, result.run, id)) if e["type"] == "action"]
              for agent, id in started.items()}
-    assert tools == {"computer": ["key"], "coding": ["bash"]}
+    assert tools == {"computer": ["key"], "helper": ["bash"]}
 
 
 async def test_work_handed_over_while_tasks_run_spreads_it_and_is_not_a_retry(
@@ -875,17 +857,16 @@ async def test_work_handed_over_while_tasks_run_spreads_it_and_is_not_a_retry(
 
     main = Main(messages=iter([
         AIMessage(content="", tool_calls=[
-            tool_call("m1", "start_task", agent="coding", title="Long", task="Sum the long file."),
-            tool_call("m2", "start_task", agent="coding", title="Two", task="Sum file 2."),
+            tool_call("m1", "start_task", agent="helper", title="Long", task="Sum the long file."),
+            tool_call("m2", "start_task", agent="helper", title="Two", task="Sum file 2."),
         ]),
-        handing_code("Sum file 3.", "m3"),
-        handing_code("Sum file 4.", "m4"),
+        handing("Sum file 3.", "m3"),
+        handing("Sum file 4.", "m4"),
         AIMessage("Three are summed; the long one is still going."),
         AIMessage("Done."),
     ]), received=[], bindings=[])
     monkeypatch.setattr(main_agent, "build_chat_model", lambda _spec, _settings, **_: main)
-    monkeypatch.setattr(coding_agent, "build_chat_model",
-                        lambda _spec, _settings: Coder(messages=iter([]), received=[], bindings=[]))
+    helper_script(monkeypatch, settings, [], model=Coder(messages=iter([]), received=[], bindings=[]))
 
     result = await run_turn(
         settings, "sum each file", max_steps=10, computer=computer, code_runner=code_runner

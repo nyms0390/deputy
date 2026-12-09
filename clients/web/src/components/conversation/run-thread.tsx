@@ -45,7 +45,11 @@ import {
 import { TaskGroup } from "@/components/conversation/task-group"
 import { AgentsGroup } from "@/components/conversation/agents-group"
 import { QuestionCard } from "@/components/conversation/question-card"
-import { PlainLine, skippedReason } from "@/components/conversation/steps"
+import {
+  PlainLine,
+  skippedReason,
+  StepLine,
+} from "@/components/conversation/steps"
 
 /** Show a readable failure; keep the code and exception in the copyable report. */
 function Failure({ problem, at }: { problem: Problem; at: number | null }) {
@@ -103,6 +107,7 @@ const WORK: ReadonlySet<Item["kind"]> = new Set([
   "agents",
   "held",
   "commentary",
+  "step",
 ])
 
 // How wide each line of a reply still loading is drawn: in paragraphs, as a reply's are, each one's last short. A turn
@@ -477,6 +482,19 @@ export function RunThread({
           >
             {skippedReason(item.reason, item.result, t)}
           </PlainLine>
+        )
+      case "step":
+        return (
+          <StepLine
+            key={item.key}
+            step={item.step}
+            run={run}
+            running={false}
+            waiting={null}
+            full={false}
+            ended
+            onOpenShot={onOpenShot}
+          />
         )
       case "memory":
         return (

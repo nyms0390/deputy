@@ -1,4 +1,4 @@
-"""The web_search tool of the main and coding agents: offered where the deployment turns it on and the user has not
+"""The web_search tool of the main agent: offered where the deployment turns it on and the user has not
 turned it off; one call to the agent's own model with its provider's built-in web search, and its answer with sources."""
 
 import json
@@ -14,7 +14,7 @@ from computer_use.config import Choice, RunChoices
 from computer_use.tools import web_search as web_search_module
 from computer_use.tools.web_search import report, searches_of, web_search_tool
 
-from conftest import SMALL, ScriptedModel, coding_script, events_of, run_turn, tool_call, use_script
+from conftest import SMALL, ScriptedModel, events_of, run_turn, tool_call, use_script
 
 ON = {"web_search": True}
 
@@ -183,26 +183,6 @@ async def test_no_web_search_unless_offered_and_wanted(settings, monkeypatch, co
 
     assert "web_search" not in main_tools(main_model)
 
-
-
-async def test_the_coding_agent_searches_too_and_its_task_counts_it(settings, monkeypatch, provider, computer, code_runner):
-    hand = AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="coding", title="Docs", task="Check.")])
-    use_script(monkeypatch, [], main=[hand, AIMessage("Done.")])
-    coding = coding_script(monkeypatch, [
-        AIMessage(content="", tool_calls=[tool_call("k1", "web_search", question="Latest deputy?")]),
-        AIMessage("It is 0.1.8."),
-    ])
-
-    result = await run_turn(settings.model_copy(update=ON), "check", max_steps=10, computer=computer,
-                            code_runner=code_runner)
-
-    assert "web_search" in main_tools(coding)
-    # The main agent's tool and then the coding agent's, each with that agent's model and effort (here the same).
-    assert provider["choices"] == [Choice("openai:gpt-6.1-terra", "medium")] * 2
-    answer = next(m for m in coding.received[1] if isinstance(m, ToolMessage))
-    assert "https://example.com/release" in answer.content
-    task_end = next(e for e in events_of(settings, result.run) if e["type"] == "end" and e.get("searches"))
-    assert task_end["searches"] == 1
 
 
 async def test_the_desktop_agent_has_no_web_search(settings, monkeypatch, provider, computer):

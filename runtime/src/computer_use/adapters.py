@@ -41,7 +41,7 @@ def build_computer(spec: DesktopSpec, folder: Path) -> Computer:
 
 
 def build_code_runner(settings: Settings) -> CodeRunner | None:
-    """The code runner the settings name, or None: the coding agent is then not offered."""
+    """The code runner the settings name, or None: the main agent then has no code tools."""
     return HttpCodeRunner(settings.code_runner_url) if settings.code_runner_url else None
 
 

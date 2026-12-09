@@ -230,6 +230,20 @@ def opening(task: str, requests: list[str], board: str = "", taught: str = "") -
     return "\n\n".join(part for part in (goal, taught, board) if part)
 
 
+def turn_limit(max_calls: int) -> str:
+    """What the main agent's instructions say of a turn's limit, which the runtime otherwise tells only once it is
+    used up."""
+    return f"A turn of yours may make {max_calls} model calls."
+
+
+def turn_limit_reached(max_calls: int) -> str:
+    """What the main agent hears before the one model call past its turn's limit."""
+    return (
+        f"This turn has made the {max_calls} model calls it may. It ends with your next reply: a tool called in that "
+        "reply is not run. A later message from the user or a task's report starts a new turn."
+    )
+
+
 def task_limit(max_steps: int) -> str:
     """What a task's opening says of its limit, which the runtime otherwise tells only once it is used up."""
     return f"This task may make {max_steps} model calls."
@@ -264,7 +278,7 @@ def stopped(reason: str, max_steps: int) -> str:
 
 def report(name: str, how: str, reply: str, actions: Sequence[str], after: str = "") -> str:
     """A task's result as the main agent reads it: how it ended, the agent's claim, and its latest actions; then
-    `after`, what the agent's own kind adds (the coding agent: why the code runner could not be used)."""
+    `after`, what the agent's own kind adds."""
     shown = actions[-RECENT_ACTIONS:]
     first = len(actions) - len(shown) + 1
     listed = "\n".join(f"{n}. {line}" for n, line in enumerate(shown, first)) or "(none)"

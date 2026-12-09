@@ -61,6 +61,30 @@ class Commands:
 
         return await self._call(send, report, "the command may have run", opens=opens)
 
+    async def quiet(self, command: str, timeout: int) -> dict | ActionResult:
+        """A command the runtime runs for a tool of its own (tools.native's file copies): its result as the host
+        returned it, with no screen after it; or why it was not sent or its outcome is unknown. The caller ends its
+        tool call with `done`."""
+        if held := await self.executor.held():
+            return held
+        target = self.lease.target
+        if target is None:
+            return ActionResult(False, f"Not executed: Windows tools are unavailable right now ({self.lease.problem}).")
+        args = {"command": command, "timeoutMs": timeout * 1000}
+        try:
+            return await self.lease.channel.call("exec.run", target, args, timeout=timeout + REPLY_MARGIN_SECONDS)
+        except HostError as error:
+            if not error.sent:
+                return ActionResult(False, f"Not executed: {error}")
+            return ActionResult(False, f"Outcome unknown: the command may have run ({error}).")
+
+    def done(self) -> None:
+        """A tool call made of quiet commands has ended: its approval is spent, and the screen is shown before the
+        next model call, as after a browser call."""
+        self.executor.clear_unchanged()
+        self.executor.unshown = True
+        self.executor.approved = False
+
     async def browse(self, name: str, args: dict) -> ActionResult:
         """A browser call's text alone: the screen comes once before the next model call (middleware.desktop), not after
         each of several calls in one reply. A failed call, or one whose outcome is unknown, is a failure."""

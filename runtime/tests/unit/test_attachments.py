@@ -134,7 +134,7 @@ async def test_any_file_goes_with_a_coding_agent_and_the_model_is_told_where_it_
     assert "attachments/data.csv" in blocks[0]["text"] and "a,b\n1,2" in blocks[0]["text"]
     assert "attachments/報表.xlsx" in blocks[2]["text"] and "PK" not in blocks[2]["text"]
     assert blocks[6]["text"] == "a.pdf:"
-    assert blocks[8]["text"] == "The attached files are also in the coding agent's working folder, under attachments/."
+    assert blocks[8]["text"] == "The attached files are also in your working folder, under attachments/."
     # The model gets the text, the PDF and the note of each file, never a file only code opens.
     model = for_model(HumanMessage(content=blocks)).content
     assert [block.get("filename") for block in model if block["type"] == "file"] == ["a.pdf"]
@@ -150,7 +150,7 @@ async def test_a_pdf_too_large_for_the_model_goes_to_the_coding_agent_only(tmp_p
     assert "attachments/年報.pdf" in blocks[0]["text"]
     assert blocks[1]["mime_type"] == "application/octet-stream" and extension_of(blocks[1]) == "pdf"
     assert [block["type"] for block in for_model(HumanMessage(content=blocks)).content] == ["text", "text"]
-    with pytest.raises(ValueError, match="only by the coding agent"):
+    with pytest.raises(ValueError, match="only with code"):
         await uploads.blocks("me", [long], coding=False)
 
 
@@ -173,7 +173,7 @@ async def test_a_long_text_file_is_only_said_to_be_there_and_without_a_coding_ag
     long = await uploads.put("me", "app.log", "text/plain", b"x" * (MAX_SHOWN + 1), TODAY)
     told = (await uploads.blocks("me", [long], coding=True))[0]["text"]
     assert "attachments/app.log" in told and "xxx" not in told
-    with pytest.raises(ValueError, match="only by the coding agent"):
+    with pytest.raises(ValueError, match="only with code"):
         await uploads.blocks("me", [long], coding=False)
 
 

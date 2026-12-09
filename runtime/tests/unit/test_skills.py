@@ -3,10 +3,10 @@
 import pytest
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
-from computer_use.agent import coding_agent, computer_agent, main_agent
+from computer_use.agent import computer_agent, main_agent
 from computer_use.middleware.skills import SkillsMiddleware, catalog, read_skill_tool
 from computer_use.storage import MAIN
-from conftest import ScriptedModel, logged, run_turn, tool_call, use_script
+from conftest import logged, run_turn, use_script
 
 
 def write_skill(folder, name, text):
@@ -120,30 +120,9 @@ async def test_the_main_agent_is_told_its_skills_and_reads_one(settings, compute
     assert [(action["tool"], action["status"]) for action in logged(result, "action", MAIN)] == [("read_skill", "success")]
 
 
-@pytest.mark.usefixtures("the_log_is_the_whole_record")
-async def test_the_coding_agent_is_told_its_skills_and_reads_one(settings, computer, code_runner, monkeypatch, tmp_path):
-    write_skill(tmp_path / "coding", "python", skill_text("python"))
-    monkeypatch.setattr(coding_agent, "SkillsMiddleware", lambda agent: SkillsMiddleware(agent, tmp_path))
-    coding_model = ScriptedModel(messages=iter([
-        reading("python"),
-        AIMessage("Read it."),
-    ]), received=[], bindings=[])
-    monkeypatch.setattr(coding_agent, "build_chat_model", lambda _spec, _settings: coding_model)
-    use_script(monkeypatch, [], main=[
-        AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="coding", title="Task", task="Use Python.")]),
-        AIMessage("Done."),
-    ])
-
-    await run_turn(settings, "use python", max_steps=5, computer=computer, code_runner=code_runner)
-
-    assert "- python: About python." in coding_model.received[0][0].text
-    skill = coding_model.received[1][-1]
-    assert isinstance(skill, ToolMessage) and skill.status == "success" and "How to python." in skill.text
-
-
 def test_the_desktop_skills_ship_with_the_computer_agent_alone():
     assert "windows" in SkillsMiddleware("computer").section and "pokemon-red" in SkillsMiddleware("computer").section
-    assert not SkillsMiddleware("main").section and not SkillsMiddleware("coding").section
+    assert not SkillsMiddleware("main").section
 
 
 def test_a_skill_for_another_system_is_left_out(tmp_path):

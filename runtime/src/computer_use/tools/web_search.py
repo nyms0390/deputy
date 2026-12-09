@@ -1,7 +1,7 @@
 """Web search for an agent: one call to a model with its provider's built-in web search tool, which searches and
 answers with cited sources. OpenAI's (Responses API; Azure OpenAI's v1 endpoint serves it too) or Anthropic's.
 
-Offered to the main and coding agents where the deployment turns it on (CU_WEB_SEARCH) and the user has not turned it
+Offered to the main agent where the deployment turns it on (CU_WEB_SEARCH) and the user has not turned it
 off. The call goes to the calling agent's own model, at its effort, through the same model builder, so it reaches the
 provider, with the credentials, that the agent does."""
 

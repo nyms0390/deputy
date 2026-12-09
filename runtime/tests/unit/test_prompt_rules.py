@@ -25,7 +25,6 @@ SYSTEM_PROMPTS = {
     "prompts/main.py MAIN_PROMPT": 310,
     "prompts/computer.py RULES": 598,
     "prompts/computer.py BROWSER": 106,
-    "prompts/coding.py CODING_PROMPT": 280,
     "prompts/memory.py REMEMBER": 241,
     "prompts/memory.py RECALLED": 42,
     "prompts/review.py REVIEW_PROMPT": 705,
@@ -35,7 +34,7 @@ SYSTEM_PROMPTS = {
 
 # Rule 4: numbers a text may spell out, as they are no limit kept in a constant; any other comes from its constant.
 SPELLED = {
-    "prompts/coding.py CODING_PROMPT": {"3", "20"},  # Python 3; a reply's length to aim for, which nothing enforces
+    "tools/coding.py bash": {"3"},  # Python 3
     "prompts/main.py STEP_ID": {"1", "2"},  # example ids
     "prompts/main.py STEP_TITLE": {"7"},  # lengths to aim for, which nothing enforces
     "prompts/main.py TITLE": {"5"},
@@ -73,17 +72,10 @@ REPEAT_WORDS = 8
 
 # Findings recorded and not yet fixed, by rule: where the rule is broken.
 KNOWN = {
-    # Rule 4: MAX_IMAGE_SIDE (files/media.py) and MAX_MEDIA_BYTES retyped as numbers.
-    "limits": {
-        "prompts/coding.py CODING_PROMPT: 2048",
-        "tools/coding.py view_image: 2048",
-        "tools/coding.py view_image: 5",
-    },
     # Rule 3: the same words in a system prompt and in a tool's description, a note or another prompt.
     "repeated": {
         "prompts/computer.py RULES + tools/desktop.py ConsequenceArg",  # how to word consequence
         "prompts/computer.py RULES + prompts/computer.py BATCHED",  # an approval step goes in a call of its own
-        "prompts/main.py MAIN_PROMPT + prompts/main.py WRITE_PLAN_TOOL",  # the first plan goes with start_task
         "prompts/memory.py REMEMBER + memory/tools.py remember",  # what a rule's why says
     },
     # Rule 9: an item in one list only. Passwords: the computer-use agent hears of them in request_takeover.

@@ -1,4 +1,4 @@
-"""Code runner contract: a sandbox where the coding agent's commands and files go, apart from the runtime.
+"""Code runner contract: a sandbox where the main agent's commands and files go, apart from the runtime.
 
 HttpCodeRunner (sandbox.http) talks to the code-runner container over its Unix socket; another sandbox plugs in here."""
 

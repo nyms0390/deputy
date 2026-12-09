@@ -552,7 +552,7 @@ export const zhHant = {
     searchTheWeb: {
       label: "搜尋網路",
       description:
-        "讓主 agent 和程式 agent 上網查資料。每次搜尋都會計費，問題會送到搜尋服務",
+        "讓主 agent 上網查資料。每次搜尋都會計費，問題會送到搜尋服務",
     },
     windows: "Windows",
     runCommands: {
@@ -565,7 +565,7 @@ export const zhHant = {
     computerAgent: "電腦 agent",
     codingAgent: "程式 agent",
     agents: "Agent",
-    agentsFollow: "電腦和程式 agent 沒有另外設定時，跟主 agent 一樣。",
+    agentsFollow: "電腦 agent 沒有另外設定時，跟主 agent 一樣。",
     other: "其他",
     titleGeneration: "對話標題",
     effort: "推理強度",

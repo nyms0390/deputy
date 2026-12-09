@@ -60,7 +60,7 @@ export type Status = {
   titles_revision: number // changes as a conversation is named, during a run or after it (agent/title.py)
   running: Running[] // every session in progress, one per conversation at most
   error: { run: string; message: string } | null
-  // Where the coding agent's commands run; null when the runtime has none, and then no coding agent either.
+  // Where the main agent's code tools run; null when the runtime has none, and then it has no code tools either.
   code_runner: { connected: boolean; detail: string } | null
   /** The OCR service the agents' ocr tool reads through; null when none is set. */
   ocr: { connected: boolean; detail: string } | null
@@ -296,7 +296,7 @@ export type RunEvent = { time: number; task?: string } & (
       type: "task"
       state: "started" | "ended" | "stopped" | "failed"
       id: string // the task's id, which the events of its work carry (`task`)
-      agent: string // the agent it was handed to: computer or coding
+      agent: string // the agent it was handed to: computer (coding in older conversations)
       brief: string
       title: string // what the user sees for it: a few words, beside the brief the agent reads
       record?: string // the task's own log, where its work is
@@ -367,7 +367,7 @@ export type Tokens = {
 
 /** The tokens one agent used with one model, and what they cost (null when its price is unknown). */
 export type AgentUsage = {
-  agent: string // "main", or a subagent's name in the settings: "computer", "coding"
+  agent: string // "main", or a subagent's name in the settings: "computer"
   model: string
   usage: Tokens
   cost: Cost | null

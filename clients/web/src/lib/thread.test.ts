@@ -413,6 +413,37 @@ describe("v4 event projection", () => {
       expect(thread.tasks.size).toBe(0)
     })
 
+    it("shows a step the main agent took with a tool of its own, and none for its other calls", () => {
+      const ran = (
+        n: number,
+        tool: string,
+        args: Record<string, unknown>
+      ): RunEvent => ({
+        type: "action",
+        agent: "main",
+        n,
+        id: `call-${n}`,
+        tool,
+        args,
+        status: "success",
+        result: "Exit code 0.\n4\n",
+        screenshot: null,
+        time: 101 + n,
+      })
+      const thread = buildThread([
+        fixture[0],
+        said("", 101, true),
+        ran(1, "bash", { script: "python3 add.py" }),
+        ran(2, "read_conversation", { id: "r1" }),
+        said("It is 4.", 105),
+      ])
+      expect(thread.items.map((item) => item.kind)).toEqual(["step", "reply"])
+      expect(thread.items[0]).toMatchObject({
+        step: { action: { tool: "bash", args: { script: "python3 add.py" } } },
+      })
+      expect(thread.tasks.size).toBe(0)
+    })
+
     it("shows each rule a task was given as a line in it", () => {
       const thread = buildThread([
         fixture[0],

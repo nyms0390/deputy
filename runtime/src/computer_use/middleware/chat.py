@@ -1,10 +1,10 @@
-"""The main agent's turns: what the user sends and tasks report while it works, the computers a message names, the limit
-on hand-overs, and every message logged as it arrives."""
+"""The main agent's turns: what the user sends and tasks report while it works, the computers a message names, the limits
+on hand-overs and on a turn's model calls, and every message logged as it arrives."""
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 
-from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain.agents.middleware import AgentMiddleware, ModelResponse, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -15,6 +15,7 @@ from computer_use.agent.inbox import Inbox
 from computer_use.agent.plan import MAX_STEPS
 from computer_use.agent.trajectory import MAIN, Trajectory
 from computer_use.middleware.common import prune_screenshots, with_section
+from computer_use.middleware.subagent import in_words
 from computer_use.prompts import notes
 from computer_use.tools.ask_user import ASK_USER
 from computer_use.tools.common import not_executed
@@ -81,6 +82,35 @@ class RestartingDraft(AgentMiddleware):
             self.draft.restart()
             response = await handler(request)
         return response
+
+
+class ReplyAtLimit(AgentMiddleware):
+    """Once a turn has used its `limit` of model calls, one more asks the main agent for its reply, telling it the turn
+    ends there. That call's reply is words only, so no tool runs past the limit and the turn ends with it."""
+
+    def __init__(self, limit: int, log: Trajectory):
+        super().__init__()
+        self.limit = limit
+        self.log = log
+        self.calls = 0
+        self.asked = False
+
+    async def abefore_model(self, state, runtime) -> dict | None:
+        if self.calls < self.limit or self.asked:
+            return None
+        self.asked = True
+        note = runtime_message(notes.turn_limit_reached(self.limit), "turn_limit")
+        await self.log.input(note, "turn-limit", MAIN)
+        return {"messages": [note]}
+
+    async def awrap_model_call(self, request, handler):
+        self.calls += 1
+        response = await handler(request)
+        if not self.asked:
+            return response
+        if isinstance(response, ModelResponse):
+            return ModelResponse([in_words(each) for each in response.result], response.structured_response)
+        return in_words(response)
 
 
 class ChatMiddleware(AgentMiddleware):

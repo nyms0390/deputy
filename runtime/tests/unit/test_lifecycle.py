@@ -15,7 +15,7 @@ from computer_use.sandbox import RunOutput
 from computer_use.storage import MAIN
 from conftest import (
     ScriptedModel,
-    coding_script,
+    helper_script,
     delegate,
     logged,
     crash_point,
@@ -92,15 +92,15 @@ async def test_a_task_past_the_most_at_once_is_refused(settings, computer, code_
 
     use_script(monkeypatch, [])
     main_model = Releasing(messages=iter([
-        AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="coding", title="Sum", task="Add 2 and 2.")]),
-        AIMessage(content="", tool_calls=[tool_call("m2", "start_task", agent="coding", title="Sum", task="Add 3 and 3.")]),
+        AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="helper", title="Sum", task="Add 2 and 2.")]),
+        AIMessage(content="", tool_calls=[tool_call("m2", "start_task", agent="helper", title="Sum", task="Add 3 and 3.")]),
         AIMessage("One at a time."),
         AIMessage("2 and 2 is 4."),
     ]), received=[], bindings=[])
     monkeypatch.setattr("computer_use.agent.main_agent.build_chat_model", lambda _spec, _settings, **_: main_model)
-    coding_script(monkeypatch, [
+    helper_script(monkeypatch, settings, [
         AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="echo 4")]), AIMessage("It printed 4."),
-    ])
+    ], code_runner)
 
     async def answer(script):  # the user asks for more while it runs
         message = inbox.put("add 3 and 3 too")
@@ -124,7 +124,7 @@ async def test_stopping_one_task_leaves_the_other_at_work(settings, computer, co
     class Stopping(ScriptedModel):  # stops the coding task, by the id it started under
         async def ainvoke(self, input, config=None, **kwargs):
             if len(self.received) == 1:
-                coding = task_of(settings, "coding")
+                coding = task_of(settings, "helper")
                 self.messages = iter([
                     AIMessage(content="", tool_calls=[tool_call("m3", "stop_task", task_id=coding)]), *self.messages,
                 ])
@@ -136,13 +136,13 @@ async def test_stopping_one_task_leaves_the_other_at_work(settings, computer, co
     main_model = Stopping(messages=iter([
         AIMessage(content="", tool_calls=[
             tool_call("m1", "start_task", agent="computer", title="Start", task="Open Start."),
-            tool_call("m2", "start_task", agent="coding", title="Sum", task="Add 2 and 2."),
+            tool_call("m2", "start_task", agent="helper", title="Sum", task="Add 2 and 2."),
         ]),
         AIMessage("Stopped the sum."),
         AIMessage("Start is open; the sum was stopped."),
     ]), received=[], bindings=[])
     monkeypatch.setattr("computer_use.agent.main_agent.build_chat_model", lambda _spec, _settings, **_: main_model)
-    coding_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])])
+    helper_script(monkeypatch, settings, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])], code_runner)
 
     async def answer(script):  # runs until stopped
         try:
@@ -157,7 +157,7 @@ async def test_stopping_one_task_leaves_the_other_at_work(settings, computer, co
     result = await run_turn(settings, "open start and add 2 and 2", max_steps=10, computer=computer,
                             code_runner=code_runner, inbox=inbox)
 
-    computing, coding = task_of(settings, "computer"), task_of(settings, "coding")
+    computing, coding = task_of(settings, "computer"), task_of(settings, "helper")
     assert cancelled.is_set() and actions(result)["m3"]["status"] == "success"
     assert task_states(settings)[2:] == [(coding, "stopped"), (computing, "ended")]
     assert ("press", [["win"]]) in computer.calls and result.reply == "Start is open; the sum was stopped."
@@ -218,10 +218,10 @@ async def test_every_task_the_runtime_died_under_is_told_to_the_next_run(setting
     use_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("c1", "key", text="win")])], main=[
         AIMessage(content="", tool_calls=[
             tool_call("m1", "start_task", agent="computer", title="Start", task="Open Start."),
-            tool_call("m2", "start_task", agent="coding", title="Sum", task="Add 2 and 2."),
+            tool_call("m2", "start_task", agent="helper", title="Sum", task="Add 2 and 2."),
         ]),
     ])
-    coding_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])])
+    helper_script(monkeypatch, settings, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])], code_runner)
     run = asyncio.create_task(run_turn(settings, "open start and add 2 and 2", max_steps=10, computer=computer,
                                        code_runner=code_runner))
     await pressing.wait()
@@ -238,7 +238,7 @@ async def test_every_task_the_runtime_died_under_is_told_to_the_next_run(setting
 
     heard = runtime_notes(main_model.received[0])
     assert len(heard) == 2
-    for agent in ("computer", "coding"):
+    for agent in ("computer", "helper"):
         task = task_of(settings, agent)
         stopped = f"The run was stopped, and the background task {task} ({agent} agent) with it"
         assert sum(stopped in note for note in heard) == 1
@@ -336,16 +336,16 @@ async def test_a_task_the_user_stops_is_told_at_the_main_agents_next_call_withou
     ], main=[
         AIMessage(content="", tool_calls=[
             tool_call("m1", "start_task", agent="computer", title="Start", task="Open Start."),
-            tool_call("m2", "start_task", agent="coding", title="Sum", task="Add 2 and 2."),
+            tool_call("m2", "start_task", agent="helper", title="Sum", task="Add 2 and 2."),
         ]),
         AIMessage("Start is open; you stopped the sum."),
     ])
-    coding_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])])
+    helper_script(monkeypatch, settings, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])], code_runner)
     run = asyncio.create_task(run_turn(settings, "open start and add 2 and 2", max_steps=10, computer=computer,
                                        code_runner=code_runner, opened=opened.append))
     await pressing.wait()
     coding = next(e["record"] for e in events_of(settings, first_run(settings))
-                  if e["type"] == "task" and e["agent"] == "coding")
+                  if e["type"] == "task" and e["agent"] == "helper")
     assert await opened[0].background.stop_for_user(coding)
     await asyncio.sleep(0.05)
     assert len(main_model.received) == 1  # not woken for it
@@ -354,7 +354,7 @@ async def test_a_task_the_user_stops_is_told_at_the_main_agents_next_call_withou
     result = await run
 
     told = [note for note in runtime_notes(main_model.received[1]) if "The user stopped" in note]
-    assert len(told) == 1 and "(coding agent)" in told[0] and result.reply == "Start is open; you stopped the sum."
+    assert len(told) == 1 and "(helper agent)" in told[0] and result.reply == "Start is open; you stopped the sum."
     assert sorted(state for _, state in task_states(settings)[2:]) == ["ended", "stopped"]
 
 
@@ -373,9 +373,9 @@ async def test_each_stopped_task_is_told_once_though_every_session_numbers_its_t
         """A session whose main agent hands `task` over as t1, which the user stops; what its main agent heard."""
         running.clear()
         _, main_model = use_script(monkeypatch, [], main=[
-            AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="coding", title="Sum", task=task)]),
+            AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="helper", title="Sum", task=task)]),
         ])
-        coding_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])])
+        helper_script(monkeypatch, settings, [AIMessage(content="", tool_calls=[tool_call("k1", "bash", script="sleep 60")])], code_runner)
         run = asyncio.create_task(run_turn(settings, message, max_steps=10, computer=computer,
                                            code_runner=code_runner, thread=thread, opened=opened.append))
         await running.wait()
@@ -390,7 +390,7 @@ async def test_each_stopped_task_is_told_once_though_every_session_numbers_its_t
     await run_turn(settings, "what happened?", max_steps=10, computer=computer, code_runner=code_runner,
                    thread=first_run(settings))
 
-    assert runtime_notes(second.received[0]) == [f"{notes.FROM_RUNTIME} {notes.stopped_by_user('t1', 'coding', 'Add 2 and 2.')}"]
+    assert runtime_notes(second.received[0]) == [f"{notes.FROM_RUNTIME} {notes.stopped_by_user('t1', 'helper', 'Add 2 and 2.')}"]
     assert runtime_notes(main_model.received[0]) == [  # the first heard in the second session, the second now
-        f"{notes.FROM_RUNTIME} {notes.stopped_by_user('t1', 'coding', task)}" for task in ("Add 2 and 2.", "Add 3 and 3.")
+        f"{notes.FROM_RUNTIME} {notes.stopped_by_user('t1', 'helper', task)}" for task in ("Add 2 and 2.", "Add 3 and 3.")
     ]
