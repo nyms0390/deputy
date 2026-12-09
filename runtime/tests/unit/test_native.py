@@ -291,10 +291,26 @@ async def test_a_task_has_commands_unless_the_user_turned_them_off(settings, com
         return {tool.name for tool in model.bindings[0]["tools"]}
 
     assert "run_command" in await offered()
-    assert host.sent() == ["tools/list", "describe", "control.resume", "control.takeover"]
+    assert host.sent() == ["describe", "control.resume", "tools/list", "control.takeover"]
     host.calls.clear()
     assert "run_command" not in await offered(choices=RunChoices(commands=False))
     assert not host.calls
+
+
+async def test_the_hosts_tools_are_listed_once_the_lease_is_held(settings, computer, control, monkeypatch):
+    host = Host()
+    plain = host.tools
+
+    async def tools(*, timeout=5):  # as windows-tools 0.5 does: browser tools only for the lease's holder
+        held = host.sent().count("control.resume") > host.sent().count("control.takeover")
+        await plain(timeout=timeout)
+        return LISTED if held else LISTED[:1]
+
+    host.tools = tools
+    model, _ = use_script(monkeypatch, [AIMessage(content="Done.")])
+    await run_turn(settings, "open the page", max_steps=5, computer=computer, windows=Lease(host, control))
+    offered = {tool.name for tool in model.bindings[0]["tools"]}
+    assert {"run_command", "browser_click", "browser_take_snapshot"} <= offered
 
 
 def test_a_channel_lists_the_hosts_tools_and_calls_one_by_its_name():

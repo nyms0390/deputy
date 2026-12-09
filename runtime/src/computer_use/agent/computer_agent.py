@@ -152,10 +152,11 @@ class ComputerAgent(Subagent):
             return await review_step(build_chat_model(reviewer, settings), context, step, png, sources)
 
         executor = Executor(self.computer, self.control, self.judge)  # fresh for each task, so nothing carries over
-        tools, guard = self._equipped(executor, told, review, await self._host_tools())
         try:
             if self.windows is not None:
                 await self.windows.start()
+            # After the lease is taken: the host lists its browser tools only to the lease's holder.
+            tools, guard = self._equipped(executor, told, review, await self._host_tools())
             start = HumanMessage(content=content(await executor.observe(f"{text}\n\n{FIRST_SCREEN}")))
             await self.log.input(start, "observe")
             choice = chosen(settings, self.agent, agents)
