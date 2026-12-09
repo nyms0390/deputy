@@ -20,8 +20,9 @@ from computer_use.native.execution import MAX_OUTPUT_CHARACTERS, PROGRAM_SECONDS
 from computer_use.native import lease as leases
 from computer_use.native.lease import Lease
 from computer_use.native.mcp import Connection, McpChannel, check_certificate
-from computer_use.prompts.computer import BROWSER
-from computer_use.tools.native import MAX_COPY_BYTES, READ_BYTES, WRITE_BYTES, browser_tools, command_tools, file_tools
+from computer_use.tools.native import (
+    CHROME, MAX_COPY_BYTES, READ_BYTES, RETURNS, SNAPSHOT, WRITE_BYTES, browser_tools, command_tools, file_tools,
+)
 
 from conftest import approval_file
 from conftest import run_turn, use_script
@@ -388,7 +389,6 @@ async def test_a_browser_step_that_commits_waits_for_the_users_approval(settings
     await asyncio.wait_for(run_turn(settings, "submit the order", max_steps=5, computer=computer, windows=windows), 20)
     await user
     assert ("browser_click", TARGET, {"pageId": 1, "uid": "2_27"}) in host.calls
-    assert BROWSER in model.received[0][0].text
 
 
 async def test_browser_calls_of_one_reply_run_in_order_stop_at_a_failure_and_the_screen_follows_once(
@@ -591,3 +591,11 @@ async def test_a_task_copies_files_only_with_commands_and_a_working_folder(setti
     assert not both & await offered(code_runner=code_runner)
     assert not both & await offered(windows=windows, code_runner=code_runner, choices=RunChoices(commands=False))
     assert MAX_COPY_BYTES == 20 * 2**20
+
+
+def test_browser_tools_say_what_the_host_leaves_out():
+    """The Chrome they drive and that the screen follows a call, in the descriptions of the tools it holds for."""
+    listed = [{"name": "browser_new_page", "description": "Open a page."}, {"name": "browser_click", "description": "Click."}]
+    tools = {tool.name: tool for tool in browser_tools(listed, None)}
+    assert tools["browser_new_page"].description == f"Open a page. {SNAPSHOT} {CHROME} {RETURNS}"
+    assert tools["browser_click"].description == f"Click. {RETURNS}"

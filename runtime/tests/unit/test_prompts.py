@@ -39,7 +39,9 @@ RENDERS = [
     (computer.computer_in_use, ("t1", 200.0)),
     (computer.held_for, (42.4,)),
     (computer.no_such_computer, ("nowhere",)),
-    (computer.system_prompt, (True, "linux")),
+    (computer.system_prompt, ("linux",)),
+    (computer.limits, (6, 3, 3, 7)),
+    (computer.unchanged, (3,)),
     (computer.desktop_busy, (None,)),
     (computer.desktop_busy, (75.0,)),
     (notes.message_rounds, (3,)),
@@ -79,7 +81,7 @@ RENDERS = [
     (memory.recalled, (RULES,)),
     (memory.handed, (RULES,)),
     (skills.section, ([("windows", "Starting apps on Windows.")],)),
-    *[(computer.system_prompt, (browser,)) for browser in (True, False)],
+    (computer.system_prompt, ()),
 ]
 
 

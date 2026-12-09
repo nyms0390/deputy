@@ -20,6 +20,7 @@ from computer_use.desktop.actions import BATCHABLE, CLICKS
 from computer_use.desktop.control import Control, ControlState, let_go
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.keys import blocked_combo, parse_combos, parse_modifiers
+from computer_use.prompts.computer import unchanged
 from computer_use.desktop.screen import NOISE, Shot, capture, describe, diff, gray, lasting_diff, settle, settle_judged
 
 # How long to wait after an action for a change that never comes (screen.settle); some keys say less.
@@ -215,7 +216,7 @@ class Executor:
 
     def _count_unchanged(self, name: str, args: dict, result: ActionResult) -> ActionResult:
         """Keep count of input actions in a row that left the screen as the model saw it, and of the same one
-        repeated; from REPLAN_UNCHANGED on, tell the model to try another way."""
+        repeated; from REPLAN_UNCHANGED on, tell the model how many in a row have."""
         if result.changed is None:  # not input meant to change the screen
             return result
         if result.changed:
@@ -226,11 +227,7 @@ class Executor:
         self.unchanged, self._last_unchanged = self.unchanged + 1, action
         if self.unchanged < REPLAN_UNCHANGED:
             return result
-        replan = (
-            f"Your last {self.unchanged} actions did not change the screen. Do not repeat them: look at the screen "
-            "again and try another way (a different control or a keyboard shortcut), or stop and say what blocks you."
-        )
-        return replace(result, text=f"{result.text}\n{replan}")
+        return replace(result, text=f"{result.text}\n{unchanged(self.unchanged)}")
 
     async def _send(
         self, send: Callable[[], Awaitable[None]], note: str, points: Sequence[Point] = (), expect_change: bool = True,

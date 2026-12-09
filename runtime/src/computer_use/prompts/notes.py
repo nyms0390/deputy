@@ -40,10 +40,7 @@ def plan_left(left: Sequence[str]) -> str:
     """How the plan stands once a task ended, after its result: the steps that are not done and nobody is on."""
     if not left:
         return ""
-    return (
-        f"Step(s) {', '.join(left)} of the plan are not done and no task is on them. If the work is done, send write_plan "
-        "with done true for them; if they are dropped, leave them out of the plan. Otherwise carry on with them."
-    )
+    return f"Step(s) {', '.join(left)} of the plan are not done and no task is on them."
 
 
 def task_asks(id: str, agent: str, question: str) -> str:
@@ -68,9 +65,7 @@ def plan_on_board(steps: Sequence[dict], reader: str) -> str:
             line += f" Done when: {step['done_when']}"
         lines.append(line)
     listed = "\n".join(lines)
-    mine = any(reader in step["tasks"] and step["status"] != "completed" for step in steps)
-    report = "\nReport each step marked you with finish_step as soon as it is done, before you go on." if mine else ""
-    return f"The plan, which only the main agent changes:\n{listed}{report}"
+    return f"The plan, which only the main agent changes:\n{listed}"
 
 
 def others_at_work(running: Sequence[dict], reader: str) -> str:
@@ -257,14 +252,11 @@ def told(said: Sequence[str]) -> str:
 
 
 # The extra model call a task gets once it has used its limit (middleware.subagent.HandOverAtLimit).
-HAND_OVER = """\
-You have used the model calls this task may make, so it ends after this reply, before the work is done. A task that \
-continues it starts afresh: it gets its goal and this reply, not this conversation. Write the hand-over for it now, \
-in words; a tool you call now is not run.
-- What is done, and what you decided and why.
-- What later work needs and would not find by looking: names and options chosen, what changed and where, what you \
-found works or fails.
-- What remains, and the next step."""
+HAND_OVER = (
+    "You have used the model calls this task may make, so it ends after this reply, before the work is done. A task "
+    "that continues it starts afresh: it gets its goal and this reply, not this conversation, so this reply is its "
+    "hand-over. A tool you call now is not run."
+)
 
 
 def stopped(reason: str, max_steps: int) -> str:

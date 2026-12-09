@@ -94,9 +94,9 @@ def in_words(message: BaseMessage) -> BaseMessage:
 
 
 class HandOverAtLimit(AgentMiddleware):
-    """Once a task has used its `limit` of model calls, one more asks the agent for a hand-over: what whoever continues
-    needs that the screen will not show. The model call limit then ends the task. That call's reply is words only, so
-    no step runs past the limit."""
+    """Once a task has used its `limit` of model calls, one more tells the agent that its reply is the hand-over to
+    whoever continues (notes.HAND_OVER). The model call limit then ends the task. That call's reply is words only, so
+    no step runs past the limit: a reply that is only a tool call hands over nothing."""
 
     def __init__(self, limit: int, log: Trajectory):
         super().__init__()

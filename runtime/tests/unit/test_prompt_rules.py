@@ -23,8 +23,7 @@ SKILLS = sorted(SOURCE.glob("skills/*/*/SKILL.md"))
 # adding, so a change that grows one raises its number here, where review sees it.
 SYSTEM_PROMPTS = {
     "prompts/main.py MAIN_PROMPT": 310,
-    "prompts/computer.py RULES": 598,
-    "prompts/computer.py BROWSER": 106,
+    "prompts/computer.py RULES": 520,
     "prompts/memory.py REMEMBER": 241,
     "prompts/memory.py RECALLED": 42,
     "prompts/review.py REVIEW_PROMPT": 705,
