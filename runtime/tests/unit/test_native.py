@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import AIMessage
 
+from computer_use.agent import computer_agent
 from computer_use.adapters import build_desktops
 from computer_use.storage.desktops import Secrets
 from computer_use.computers import Status
@@ -313,6 +314,50 @@ async def test_the_hosts_tools_are_listed_once_the_lease_is_held(settings, compu
     await run_turn(settings, "open the page", max_steps=5, computer=computer, windows=Lease(host, control))
     offered = {tool.name for tool in model.bindings[0]["tools"]}
     assert {"run_command", "browser_click", "browser_take_snapshot"} <= offered
+
+
+async def test_a_lease_the_first_try_missed_is_waited_for_before_the_tools_are_listed(
+    settings, computer, control, monkeypatch
+):
+    host = Host()
+    plain, call = host.tools, host.call
+    tries = 0
+
+    async def tools(*, timeout=5):  # as windows-tools 0.5 does: browser tools only for the lease's holder
+        held = host.sent().count("control.resume") > host.sent().count("control.takeover")
+        await plain(timeout=timeout)
+        return LISTED if held else LISTED[:1]
+
+    async def describe_fails_first(method, target=None, args=None, *, timeout=5):
+        nonlocal tries
+        if method == "describe" and (tries := tries + 1) == 1:
+            host.calls.append((method, target, args))
+            raise HostError("unreachable", "The host did not answer.", sent=False)
+        return await call(method, target, args, timeout=timeout)
+
+    host.tools, host.call = tools, describe_fails_first
+    monkeypatch.setattr(leases, "BEAT_SECONDS", 0.01)
+    model, _ = use_script(monkeypatch, [AIMessage(content="Done.")])
+    await asyncio.wait_for(
+        run_turn(settings, "open the page", max_steps=5, computer=computer, windows=Lease(host, control)), 20
+    )
+    offered = {tool.name for tool in model.bindings[0]["tools"]}
+    assert {"run_command", "browser_click", "browser_take_snapshot"} <= offered
+    assert host.sent()[:4] == ["describe", "describe", "control.resume", "tools/list"]
+
+
+async def test_a_host_that_never_gives_the_lease_still_lists_its_tools_after_the_wait(
+    settings, computer, control, monkeypatch
+):
+    host = Host()
+    host.fail = HostError("unreachable", "The host did not answer.", sent=False)
+    monkeypatch.setattr(computer_agent, "LIST_SECONDS", 0.05)
+    model, _ = use_script(monkeypatch, [AIMessage(content="Done.")])
+    await asyncio.wait_for(
+        run_turn(settings, "open the page", max_steps=5, computer=computer, windows=Lease(host, control)), 20
+    )
+    offered = {tool.name for tool in model.bindings[0]["tools"]}
+    assert "run_command" in offered and "tools/list" in host.sent()
 
 
 def test_a_channel_lists_the_hosts_tools_and_calls_one_by_its_name():

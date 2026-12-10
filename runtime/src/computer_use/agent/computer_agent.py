@@ -158,7 +158,6 @@ class ComputerAgent(Subagent):
         try:
             if self.windows is not None:
                 await self.windows.start()
-            # After the lease is taken: the host lists its browser tools only to the lease's holder.
             tools, guard = self._equipped(executor, told, review, await self._host_tools())
             start = HumanMessage(content=content(await executor.observe(f"{text}\n\n{FIRST_SCREEN}")))
             await self.log.input(start, "observe")
@@ -178,9 +177,13 @@ class ComputerAgent(Subagent):
                 await self.windows.close()
 
     async def _host_tools(self) -> list[dict]:
-        """The tools the Windows host lists; none when it does not answer, and the task goes on without them."""
+        """The tools the Windows host lists; none when it does not answer, and the task goes on without them.
+        A host without a saved browser tool list (windows-tools up to 0.5.0) lists its browser tools only to the
+        lease's holder, and the list is made once per task: so it waits for the lease (the first try may have failed, or
+        the user may have the desktop) up to LIST_SECONDS, then lists whether held or not."""
         if self.windows is None:
             return []
+        await self.windows.held(LIST_SECONDS)
         try:
             return await self.windows.channel.tools(timeout=LIST_SECONDS)
         except HostError:

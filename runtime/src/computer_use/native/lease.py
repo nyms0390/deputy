@@ -24,6 +24,7 @@ class Lease:
         self.control = control
         self.target: dict | None = None  # the session and lease commands are sent for; None while not held
         self.problem = "not started yet"  # why it is not held, in words for the agent
+        self._held = asyncio.Event()  # set while `target` is
         self._task: asyncio.Task | None = None
         self._checked: tuple[float, Status] | None = None
         self._check: asyncio.Future[Status] | None = None  # the describe under way, shared by all who ask meanwhile
@@ -46,6 +47,12 @@ class Lease:
             status = Status(False, str(error))
         self._checked = (time.monotonic(), status)
         return status
+
+    async def held(self, timeout: float) -> bool:
+        """Whether the lease is held, waiting up to `timeout` seconds for it to be taken."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._held.wait(), timeout)
+        return self.target is not None
 
     async def start(self) -> None:
         await self.step()
@@ -75,14 +82,17 @@ class Lease:
                 described = await self.channel.call("describe", timeout=BEAT_TIMEOUT_SECONDS)
                 resumed = await self.channel.call("control.resume", described["target"], timeout=BEAT_TIMEOUT_SECONDS)
                 self.target, self.problem = resumed["target"], ""
+                self._held.set()
             else:
                 await self.channel.call("control.heartbeat", self.target, timeout=BEAT_TIMEOUT_SECONDS)
         except (HostError, KeyError) as error:
             self.target = None
+            self._held.clear()
             self.problem = str(error) or type(error).__name__
 
     async def _give_up(self, why: str) -> None:
         target, self.target, self.problem = self.target, None, why
+        self._held.clear()
         if target is not None:
             with contextlib.suppress(HostError):  # an unreachable host lets the lease run out by itself
                 await self.channel.call("control.takeover", target, timeout=BEAT_TIMEOUT_SECONDS)
