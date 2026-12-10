@@ -109,7 +109,6 @@ async def written_as_in(settings, log, events: list[dict]) -> None:
 
 
 def test_action_classification_covers_the_actual_tools_and_dispatch(executor):
-    executor.judge = object()  # press_while is offered only with a screen judge
     tools = {tool.name: tool for tool in desktop_tools(executor)}
     assert set(ACTIONS) == set(executor._actions)
     assert set(tools) == {*ACTIONS, "computer_batch"}

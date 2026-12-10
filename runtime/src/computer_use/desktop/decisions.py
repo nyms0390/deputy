@@ -6,8 +6,7 @@ import httpx
 
 DECISIONS_URL = "https://api.openai.com/v1/decisions"
 MODEL = "gpt-6-luna"
-# Measured 2026-11-07 on 80 logged game screens: a pure dialogue box scored 0.87-0.99, menus and maps 0.0-0.03.
-HOLDS = 0.5
+HOLDS = 0.5  # the probability from which an answer is yes
 TIMEOUT_SECONDS = 10
 # Measured 2026-11-08 on 39 labelled key refusals: all 25 animations and walkers scored 0.81 or more, all 14 new screens
 # 0.25 or less.
@@ -23,10 +22,6 @@ class DecisionsJudge:
         self._http = httpx.AsyncClient(
             headers={"Authorization": f"Bearer {key}"}, timeout=TIMEOUT_SECONDS, transport=transport,
         )
-
-    async def holds(self, png: bytes, condition: str) -> bool:
-        answers = await self._ask("A screenshot of the computer's screen.", [png], {"holds": condition})
-        return answers.get("holds", False)
 
     async def same_screen(self, before: bytes, after: bytes) -> bool:
         text = "Two screenshots of the same computer: first earlier, then now."
