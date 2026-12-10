@@ -79,22 +79,17 @@ that no agent reported. When a call changes the steps of an earlier plan, the ru
 
 READ_BLACKBOARD_TOOL = (
     "Read the conversation's blackboard as it stands now: the plan and who is on which step, the other tasks at work, "
-    "and what earlier tasks did. Your first message has it as of your start. Read it again when you need to know what "
-    "has changed, such as before work another task may be doing; not on every step."
+    "and what earlier tasks did. Your first message has it as of your start."
 )
 FINISH_STEP_TOOL = (
     "Report steps of the plan done, so the user sees your progress and other tasks know. Only you can tell: nothing "
     "marks a step done for you. Do not report one you did not finish or that was called off."
 )
 FINISHED_STEPS = "The ids of the steps you have finished."
-FINAL_REPLY = (
-    "Only when these are your task's last steps and its work is checked: your final reply. Your task then ends with "
-    "it, so you need no further reply. Otherwise omit."
-)
+FINAL_REPLY = "Your final reply: your task ends with it, and you need no further reply. Otherwise omit."
 ASK_TOOL = (
-    "Ask the main agent, when you disagree with the plan or your task, or are blocked and cannot decide without it. "
-    "It stops your work until the main agent answers, which can take long if the user must decide. Try first, and ask "
-    "only when the answer changes what you do next. Not for approving one risky action."
+    "Ask the main agent something, such as about the plan or your task. It stops your work until the main agent "
+    "answers, which can take long if the user must decide. Approval of a step goes through needs_confirmation, not here."
 )
 ASK_QUESTION_TO_MAIN = "The question, with what you found and what you would do, so it can be answered at once."
 

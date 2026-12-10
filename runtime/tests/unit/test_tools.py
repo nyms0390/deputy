@@ -310,7 +310,7 @@ async def test_same_shortcut_in_and_out_of_a_batch_still_counts_as_repeated(exec
     await executor.run_batch([("key", {"text": "home"})])
     result = await executor.run("key", {"text": "home"})
     assert executor.repeats == executor.unchanged == 3
-    assert "Do not repeat" in result.text
+    assert "Your last 3 actions did not change the screen" in result.text
 
 
 @pytest.mark.parametrize("key", ["home", "end", "ctrl+a"])

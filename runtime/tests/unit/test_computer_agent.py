@@ -238,7 +238,7 @@ async def test_loop_asks_for_another_way_then_stops_when_actions_change_nothing(
 
 
 async def test_only_the_same_action_repeating_without_effect_stops_a_run(settings, computer, monkeypatch):
-    # Different keys, none of which changes the screen: the model is told to try another way, but trying is not
+    # Different keys, none of which changes the screen: the model is told none changed it, but trying is not
     # being stuck.
     use_script(monkeypatch, [
         *(AIMessage(content="", tool_calls=[tool_call(f"c{n}", "key", text=key)]) for n, key in enumerate("ab" * 4)),
@@ -623,9 +623,11 @@ async def test_a_desktop_task_is_refused_at_once_while_the_desktop_is_down(setti
     assert run_lock(settings).holder() is None
 
 
-def test_the_prompt_asks_for_updates_only_as_its_phases_change():
-    """Without this rule the agent said nothing in 60 of 60 steps of a long task (2026-10-19)."""
-    assert "user-visible update only when a major phase begins" in system_prompt(False)
+def test_the_prompt_says_the_user_sees_what_the_agent_writes_with_a_call():
+    """With no word on it the agent said nothing in 60 of 60 steps of a long task (2026-10-19). The prompt now states
+    the fact, not when to write: the stage 2 eval A/B checks that it still speaks."""
+    assert "What you write with a call is shown to the user with that step" in system_prompt()
+    assert f"your last {notes.RECENT_ACTIONS} actions with what you wrote with them" in system_prompt()  # what report passes
 
 
 async def test_a_task_ends_on_finish_step_with_its_final_reply(settings, computer, monkeypatch):

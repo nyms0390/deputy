@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.tools import BaseTool
 
 from computer_use.agent.background import Refusal
+from computer_use.agent.blackboard import Board
 from computer_use.agent.inbox import SUBAGENT, Inbox
 from computer_use.agent.models import MAIN_AGENT, build_chat_model, chosen
 from computer_use.agent.review import Verdict, action_records, review_step
@@ -16,19 +17,20 @@ from computer_use.agent.trajectory import Trajectory
 from computer_use.computers import ComputerError
 from computer_use.config import Approvals
 from computer_use.desktop.control import DesktopBusy, RunLock, release_input
-from computer_use.desktop.executor import ActionResult, Executor
+from computer_use.desktop.executor import STOP_REPEATS, ActionResult, Executor
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
 from computer_use.desktops import Desktop, Desktops, wait_connected
 from computer_use.middleware.approvals import MAX_DECLINES, Confirmations
+from computer_use.middleware.common import KEEP_SCREENSHOTS, PRUNE_EVERY
 from computer_use.middleware.desktop import DesktopMiddleware
 from computer_use.middleware.skills import SkillsMiddleware
 from computer_use.native import HostError
 from computer_use.native.execution import Commands
 from computer_use.prompts import notes
 from computer_use.prompts.computer import (
-    ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_offline, no_such_computer,
-    several_computers, stopped, system_prompt, typed_on,
+    ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_offline, limits,
+    no_such_computer, several_computers, stopped, system_prompt, typed_on,
 )
 from computer_use.prompts.review import review_context
 from computer_use.storage import MAIN
@@ -36,7 +38,7 @@ from computer_use.storage.desktops import SealError
 from computer_use.tools.common import image_block
 from computer_use.tools.desktop import content, desktop_tools, takeover_tool
 from computer_use.sandbox import CodeRunner
-from computer_use.tools.native import BROWSER_PREFIX, browser_tools, command_tools, file_tools
+from computer_use.tools.native import browser_tools, command_tools, file_tools
 from computer_use.tools.ocr import ocr_tools
 
 
@@ -128,6 +130,11 @@ class ComputerAgent(Subagent):
             screens.append(image_block(after.frame.png))
         return await self.result(reply, content=screens)
 
+    def opening(self, task: str, board: Board) -> str:
+        return f"{super().opening(task, board)} " + limits(
+            STOP_REPEATS, MAX_DECLINES, KEEP_SCREENSHOTS, KEEP_SCREENSHOTS + PRUNE_EVERY - 1,
+        )
+
     def how(self) -> str:
         return stopped(self.stop_reason, self.context.max_steps, MAX_DECLINES)
 
@@ -168,7 +175,7 @@ class ComputerAgent(Subagent):
             reply = await self.invoke(
                 build_chat_model(choice, settings),
                 tools,
-                system_prompt(any(tool.name.startswith(BROWSER_PREFIX) for tool in tools), self.os), guard, start,
+                system_prompt(self.os), guard, start,
                 middleware=[SkillsMiddleware(self.agent, os=self.os)],
             )
             return reply, await self._after(executor)

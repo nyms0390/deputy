@@ -211,6 +211,13 @@ OFFERED = READ_ONLY | {
 }
 # Opening a page is mostly followed by reading it: its snapshot comes along, which saves the agent a step.
 SHOWS_PAGE = {"new_page", "navigate_page"}
+# What the host's descriptions leave out, said where it holds (prompt rule 7): the Chrome these tools drive, and that a
+# call's screen comes after it (Commands.browse).
+CHROME = ("The browser tools start Google Chrome when it is not running, in a profile of its own: it has none of the "
+          "user's tabs or sign-ins and does not see pages opened another way.")
+SNAPSHOT = "The page's snapshot comes with the result."
+ADDED = {"new_page": (SNAPSHOT, CHROME), "navigate_page": (SNAPSHOT,), "list_pages": (CHROME,)}
+RETURNS = "Returns text; the screen comes before your next step."
 SELECTED = re.compile(r"^(\d+): .*\[selected\]$", re.M)
 CONFIRM = {
     "needs_confirmation": TypeAdapter(NeedsConfirmationArg).json_schema(),
@@ -256,10 +263,7 @@ def _browser_tool(spec: dict, commands: Commands) -> BaseTool:
             result = replace(result, text=f"{result.text}\n{snapshot.text}")
         return reply(result, runtime.tool_call_id, name)
 
-    description = spec.get("description") or name
-    if shows_page:
-        description += (" The page's snapshot comes with the result. Web pages only: open a local image, PDF or "
-                        "document in its app.")
+    description = " ".join([spec.get("description") or name, *ADDED.get(short, ()), RETURNS])
     return StructuredTool.from_function(
         coroutine=call, name=name, description=description, args_schema=schema, infer_schema=False,
     )
