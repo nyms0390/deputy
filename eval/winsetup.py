@@ -1,8 +1,9 @@
-"""Build a task's starting state on Windows through the RDP clipboard, without the agent.
+"""Build a task's starting state on Windows, without the agent.
 
 eval.py runs this inside the container with a marker and the desktop's id as arguments and the task's setup steps as
-JSON on stdin. The steps become one PowerShell script (setup_script), which Win+R starts from the clipboard; it answers
-through the clipboard with "<marker> ok" or "<marker> failed: <error>". The script holds the desktop's run lock
+JSON on stdin. The steps become one PowerShell script (setup_script), which answers "<marker> ok" or "<marker> failed:
+<error>". A desktop with a Windows Tools host runs it there and reads the answer from its output; one without has Win+R
+start it from the RDP clipboard, and it answers through the clipboard. The script holds the desktop's run lock
 throughout, as a run does, so nothing else types on the desktop meanwhile. Prints JSON with ok/detail, and busy when
 another holder has the lock."""
 
@@ -15,6 +16,7 @@ import sys
 import time
 
 from computer_use.desktop.control import DesktopBusy, RunLock
+from computer_use.native import HostError
 
 # Short enough for the Run dialog (259 characters); the script itself has no length limit.
 BOOTSTRAP = 'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "iex (Get-Clipboard -Raw)"'
@@ -39,8 +41,10 @@ try {{
     $result = 'failed: ' + $_.Exception.Message
 }}
 Remove-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU' -Recurse -ErrorAction SilentlyContinue
-Set-Clipboard -Value ({marker} + ' ' + $result)
+{reply} ({marker} + ' ' + $result)
 """
+# How the script answers: on the clipboard, read back over RDP; or as its output, which the Windows Tools host returns.
+CLIPBOARD, OUTPUT = "Set-Clipboard -Value", "Write-Output"
 
 
 def ps(text: str) -> str:
@@ -97,8 +101,9 @@ def step_script(step: dict) -> str:
     raise ValueError(f"unknown setup step: {step['type']}")
 
 
-def setup_script(steps: list[dict], marker: str) -> str:
-    return SETUP_SCRIPT.format(steps="\n".join(f"    {step_script(step)}" for step in steps), marker=ps(marker))
+def setup_script(steps: list[dict], marker: str, reply: str = CLIPBOARD) -> str:
+    return SETUP_SCRIPT.format(steps="\n".join(f"    {step_script(step)}" for step in steps), marker=ps(marker),
+                               reply=reply)
 
 
 def clipboard(display: str) -> str:
@@ -136,8 +141,38 @@ async def main(marker: str, id: str, steps: list[dict]) -> dict:
     desktop = await desktops.get(id)  # as the runtime connected it
     if desktop is None:
         return {"ok": False, "detail": f"{id} is not connected: connect the Windows computer first"}
+    if desktop.tools is not None:
+        return await setup_on_host(desktop.computer, desktop.tools, desktops.lock(id), marker, steps)
     display = (desktop.folder / "display").read_text().strip()
     return await setup(desktop.computer, display, desktops.lock(id), marker, steps)
+
+
+async def setup_on_host(computer, tools, lock: RunLock, marker: str, steps: list[dict]) -> dict:
+    """Run the steps' script through the desktop's Windows Tools host (`tools`, its lease), holding `lock`: no Run
+    dialog and no clipboard, which a machine's RDP policy can turn off."""
+    try:
+        lock.acquire(HOLDER)
+    except DesktopBusy as error:
+        return {"ok": False, "busy": True, "detail": str(error)}
+    try:
+        await tools.start()
+        if tools.target is None:
+            return {"ok": False, "detail": f"Windows tools are unavailable: {tools.problem}"}
+        args = {"command": setup_script(steps, marker, OUTPUT), "timeoutMs": REPLY_TIMEOUT * 1000}
+        try:
+            result = await tools.channel.call("exec.run", tools.target, args, timeout=REPLY_TIMEOUT + 15)
+        except HostError as error:
+            return {"ok": False, "detail": f"Windows tools: {error}"}
+        output = result.get("output") or ""
+        reply = next((line for line in reversed(output.splitlines()) if line.startswith(marker)), None)
+        if reply is None:
+            return {"ok": False, "detail": result.get("error") or f"no reply ({result.get('state')}): {output[-300:]}"}
+        await settle(computer)
+        status = reply[len(marker):].strip()
+        return {"ok": status == "ok", "detail": status}
+    finally:
+        await tools.close()
+        lock.release()
 
 
 async def setup(computer, display: str, lock: RunLock, marker: str, steps: list[dict]) -> dict:

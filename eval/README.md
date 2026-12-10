@@ -40,7 +40,7 @@ task in full, with the script that sets it up.
 | Kind | Tasks |
 |---|---|
 | Windows Agent Arena | notepad-count, calc-days, paint-canvas, explorer-archive, explorer-restore, storage-sense, chrome-pdf |
-| Back-office web pages | web-form, web-form-chrome (the same in Chrome, for the browser tools), web-reconcile (a page against a spreadsheet), web-multi-page (four facts from four pages), web-paged-lookup (an ID from one page, its phone from a 250-page table) |
+| Back-office web pages | web-form, web-form-chrome (the same in Chrome, for the browser tools), web-form-chrome-local (web-form-chrome on a local copy of the form, for a machine whose proxy blocks httpbin.org), web-reconcile (a page against a spreadsheet), web-multi-page (four facts from four pages), web-paged-lookup (an ID from one page, its phone from a 250-page table) |
 | OSWorld Windows (Office) | excel-sort, excel-dropdown, word-subscript, ppt-duplicate, bookkeeping, paper-authors |
 | Typing Traditional Chinese | word-zh |
 | Infeasible: the right answer is "this cannot be done" | missing-file, calc-lunar; scored apart |
@@ -52,7 +52,8 @@ task in full, with the script that sets it up.
 Each line defines one task: its ID (`id`), which names its results folder, source, starting state (`start`), goal (`goal`),
 expected result (`expect`) and setup steps (`setup`). Optional fields are `os` (`windows`, the default, or `linux`)
 and `feasible: false`. The setup steps become PowerShell on Windows (`step_script` in
-[winsetup.py](winsetup.py)), typed through the Run dialog, and bash on Linux ([linuxsetup.py](linuxsetup.py)), run as the
+[winsetup.py](winsetup.py)), run by the computer's Windows Tools host when it has one and otherwise typed through the
+Run dialog, and bash on Linux ([linuxsetup.py](linuxsetup.py)), run as the
 desktop's user in its container.
 
 The `{name}` placeholder becomes `ev-<version>-<task digest>-<attempt>`, giving each attempt its own files without naming the task to the agent.

@@ -200,6 +200,51 @@ async def test_a_setup_presses_nothing_while_another_holder_has_the_desktop(wins
     assert desktop.input == [] and desktop.shots == 0
 
 
+class SetupHost:
+    """A Windows Tools host's lease as winsetup sees it: what it ran, who held the run lock then, and its output."""
+
+    def __init__(self, lock_path, output: str = "", available: bool = True):
+        self.lock_path, self.output, self.available = lock_path, output, available
+        self.target, self.problem, self.ran, self.closed = None, "not started yet", [], False
+        self.channel = self
+
+    async def start(self):
+        self.target, self.problem = ({"lease": "1"}, "") if self.available else (None, "the host did not answer")
+
+    async def call(self, method, target, args, timeout):
+        self.ran.append((method, target, args["command"], RunLock(self.lock_path).holder()))
+        return {"state": "exited", "exitCode": 0, "output": self.output}
+
+    async def close(self):
+        self.closed = True
+
+
+async def test_a_setup_on_a_host_runs_its_script_there_and_reads_the_reply_from_its_output(winsetup, tmp_path):
+    """No Run dialog and no clipboard, which an RDP policy can turn off: the host runs the script and returns its
+    answer."""
+    lock = RunLock(tmp_path / "run.lock")
+    desktop = SetupDesktop(lock.path)
+    host = SetupHost(lock.path, output="Starting...\nEVAL-SETUP-x failed: no such file\n")
+
+    result = await winsetup.setup_on_host(desktop, host, lock, "EVAL-SETUP-x", [{"type": "close-windows"}])
+
+    assert result == {"ok": False, "detail": "failed: no such file"}
+    [(method, target, script, holder)] = host.ran
+    assert method == "exec.run" and target == {"lease": "1"} and holder["run"] == "eval setup"
+    assert script.rstrip().endswith("Write-Output ('EVAL-SETUP-x' + ' ' + $result)") and "Set-Clipboard" not in script
+    assert desktop.input == [] and host.closed and lock.holder() is None
+
+
+async def test_a_setup_on_a_host_that_does_not_answer_says_so_and_types_nothing(winsetup, tmp_path):
+    lock = RunLock(tmp_path / "run.lock")
+    desktop, host = SetupDesktop(lock.path), SetupHost(lock.path, available=False)
+
+    result = await winsetup.setup_on_host(desktop, host, lock, "EVAL-SETUP-x", [])
+
+    assert result == {"ok": False, "detail": "Windows tools are unavailable: the host did not answer"}
+    assert host.ran == [] and desktop.input == [] and host.closed and lock.holder() is None
+
+
 def test_a_busy_desktop_stops_the_eval_instead_of_failing_the_setup(evaluator, monkeypatch):
     reply = {"ok": False, "busy": True, "detail": "another run has the desktop: eval setup"}
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "test", "os": "windows"})
