@@ -121,7 +121,7 @@ async def test_the_main_agent_is_told_its_skills_and_reads_one(settings, compute
 
 
 def test_the_desktop_skills_ship_with_the_computer_agent_alone():
-    assert "windows" in SkillsMiddleware("computer").section and "pokemon-red" in SkillsMiddleware("computer").section
+    assert "windows" in SkillsMiddleware("computer").section
     assert not SkillsMiddleware("main").section
 
 

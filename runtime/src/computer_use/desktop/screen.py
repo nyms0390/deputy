@@ -2,7 +2,7 @@
 
 import asyncio
 import io
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -30,8 +30,6 @@ SETTLE_POLL_SECONDS = 0.1
 # flashing taskbar button (two exact looks, 0.53 s apart, measured over RDP 2026-11-07). Without this such a screen
 # is never still for SETTLE_QUIET_SECONDS and every action waits SETTLE_MAX_SECONDS.
 CELL = 32
-# How long settle_judged waits for a judging still running once the screen has settled.
-JUDGE_GRACE_SECONDS = 1.0
 # A screen as captured, and in gray for comparing; encoded only once it goes to the model.
 Shot = tuple[Image.Image, Image.Image]
 # The ring around a point a step acts on, as the user sees it when asked to approve the step: red on white, so it
@@ -142,51 +140,17 @@ async def capture(computer: Computer) -> Shot:
     return image, await asyncio.to_thread(image.convert, "L")
 
 
-async def settle_judged[T](
-    computer: Computer, before: Image.Image, no_change_seconds: float, judge: Callable[[bytes], Awaitable[T]],
-) -> tuple[Shot, T | None]:
-    """settle, and `judge` on the screen it returns. The judging starts as soon as the screen goes still and starts
-    over whenever it draws again, so it mostly ends within the quiet wait rather than after it; None if it has not
-    ended JUDGE_GRACE_SECONDS after that."""
-    task: asyncio.Task[T] | None = None
-
-    async def still(image: Image.Image) -> None:
-        nonlocal task
-        if task:
-            task.cancel()
-        png = (await asyncio.to_thread(Frame.encode, image)).png
-        task = asyncio.create_task(judge(png))
-
-    try:
-        shot = await settle(computer, before, no_change_seconds, still)
-        try:
-            return shot, await asyncio.wait_for(asyncio.shield(task), JUDGE_GRACE_SECONDS)
-        except TimeoutError:
-            return shot, None
-    finally:
-        if task and not task.done():
-            task.cancel()
-
-
-async def settle(
-    computer: Computer, before: Image.Image, no_change_seconds: float,
-    still: Callable[[Image.Image], Awaitable[None]] | None = None,
-) -> Shot:
+async def settle(computer: Computer, before: Image.Image, no_change_seconds: float) -> Shot:
     """Wait for drawing to stop after the gray screen `before`, or for `no_change_seconds` if nothing draws.
 
     App launches can outlast the no-change timeout. Return the current screen and
     let the agent decide whether to wait longer rather than delay every input.
-    Polls compare raw captures, and none is encoded here. `still` is called with the screen whenever
-    it may be the last one: at first, and once a poll finds it unchanged after drawing (text printing letter by letter
-    draws on every poll)."""
+    Polls compare raw captures, and none is encoded here."""
     loop = asyncio.get_running_loop()
     start = still_since = loop.time()
     looks: dict[tuple[int, int], set[int]] = {}
     image = await computer.image()
     gray, moved = await asyncio.to_thread(_compare, before, image, looks)
-    if still:
-        await still(image)
-    drawing = False
     while True:
         now = loop.time()
         if moved and (now - still_since >= SETTLE_QUIET_SECONDS or now - start >= SETTLE_MAX_SECONDS):
@@ -197,7 +161,4 @@ async def settle(
         image = await computer.image()
         gray, changed = await asyncio.to_thread(_compare, gray, image, looks)
         if changed:
-            moved, still_since, drawing = True, loop.time(), True
-        elif drawing and still:
-            drawing = False
-            await still(image)
+            moved, still_since = True, loop.time()

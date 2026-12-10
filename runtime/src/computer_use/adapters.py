@@ -46,7 +46,7 @@ def build_code_runner(settings: Settings) -> CodeRunner | None:
 
 
 def build_screen_judge(settings: Settings) -> ScreenJudge | None:
-    """The screen judge, or None: press_while is then not offered."""
+    """The screen judge, or None: a key on a screen that changed is then refused."""
     key = settings.openai_api_key
     return DecisionsJudge(key.get_secret_value()) if key else None
 

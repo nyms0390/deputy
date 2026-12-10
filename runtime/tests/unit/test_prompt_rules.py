@@ -39,7 +39,6 @@ SPELLED = {
     "prompts/main.py TITLE": {"5"},
     "prompts/title.py TITLE_PROMPT": {"2", "5"},
     "prompts/notes.py bad_plan": {"1"},  # the fewest steps a plan has
-    "tools/desktop.py press_while": {"1042"},  # an example invoice number
     "tools/ocr.py PagesArg": {"1"},  # page numbering starts at 1
 }
 

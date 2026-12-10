@@ -11,7 +11,7 @@ import computer_use.desktop.screen
 from computer_use.tools.desktop import desktop_tools
 from computer_use.desktop.actions import BATCHABLE
 from computer_use.computers import ComputerError
-from computer_use.desktop.screen import NOISE, changed_pixels, lasting_changed_pixels, mark, settle, settle_judged
+from computer_use.desktop.screen import NOISE, changed_pixels, lasting_changed_pixels, mark, settle
 from conftest import fixture_png, tool_call
 
 
@@ -174,23 +174,6 @@ async def test_settle_waits_for_a_late_effect_to_finish_drawing(computer, monkey
     settle_waits(monkeypatch, 1.0, 0.05, 2.0)
     _, after = await settle(computer, gray(desktop), 1.0)
     assert changed_pixels(after, gray(app)) == 0
-
-
-async def test_settle_judged_judges_the_screen_it_returns(computer, monkeypatch, fast_polls):
-    # Drawn in two frames: the judging of the half-drawn screen is dropped for that of the finished one.
-    desktop, half, app = screen_with(), screen_with((0, 0, 640, 400)), screen_with((0, 0, 1280, 400))
-    frames = iter([desktop] * 3 + [half] + [app] * 1000)
-    computer.screen = lambda: next(frames)
-    settle_waits(monkeypatch, 1.0, 0.05, 2.0)
-    judged = []
-
-    async def judge(png: bytes) -> bool:
-        judged.append(png)
-        return changed_pixels(gray(png), gray(app)) == 0
-
-    (_, after), verdict = await settle_judged(computer, gray(desktop), 1.0, judge)
-    assert verdict and changed_pixels(after, gray(app)) == 0
-    assert changed_pixels(gray(judged[-1]), gray(app)) == 0
 
 
 def fake_clock(monkeypatch) -> SimpleNamespace:
