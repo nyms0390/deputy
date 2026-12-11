@@ -12,7 +12,7 @@ from computer_use.adapters import build_text_reader
 from computer_use.desktop.ocr import Block, Line, OcrError
 from computer_use.computers import Status
 from computer_use.desktop import paddleocr
-from computer_use.desktop.paddleocr import CALLER, LAYOUT_PATH, PROBE_PATH, TEXT_PATH, PaddleOcrReader
+from computer_use.desktop.paddleocr import CALLER, HTML_PATH, LAYOUT_PATH, PROBE_PATH, TEXT_PATH, PaddleOcrReader
 from computer_use import server
 from computer_use.tools.ocr import MAX_PAGES, MAX_SAVED_PAGES, file_ocr_tools, ocr_tools
 
@@ -54,6 +54,23 @@ async def test_layout_blocks_keep_reading_order_and_a_missing_box():
     assert blocks == [Block("doc_title", "Invoice", (0, 0, 200, 30)),
                       Block("table", "<table><tr><td>1</td></tr></table>", None)]
     assert seen[0].url.path == LAYOUT_PATH
+
+
+async def test_html_is_the_servers_fragment_as_it_answered():
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, text="<h1>Invoice</h1>\n<table><tr><td>1</td></tr></table>")
+
+    reader = PaddleOcrReader("http://ocr.test", transport=httpx.MockTransport(respond))
+    assert await reader.html(b"png") == "<h1>Invoice</h1>\n<table><tr><td>1</td></tr></table>"
+    assert seen[0].url.path == HTML_PATH and b"png" in seen[0].content
+
+
+async def test_a_server_without_the_html_endpoint_says_so():
+    with pytest.raises(OcrError, match=f"does not offer {HTML_PATH} \\(HTTP 404\\)"):
+        await reader_answering(404, {"detail": "Not Found"}).html(b"png")
 
 
 @pytest.mark.parametrize("status, body, says", [
@@ -149,9 +166,9 @@ async def test_the_status_is_logged_when_it_changes_not_at_each_check(monkeypatc
 class FakeReader:
     """Answers with fixed results and keeps the images it was given."""
 
-    def __init__(self, lines=(), blocks=(), fail: str | None = None):
+    def __init__(self, lines=(), blocks=(), fail: str | None = None, html: str = ""):
         self.given: list[Image.Image] = []
-        self._lines, self._blocks, self.fail = list(lines), list(blocks), fail
+        self._lines, self._blocks, self.fail, self._html = list(lines), list(blocks), fail, html
 
     async def status(self) -> Status:
         return Status(self.fail is None, self.fail or "OCR service: connected")
@@ -161,6 +178,9 @@ class FakeReader:
 
     async def blocks(self, png: bytes) -> list[Block]:
         return self._answer(png, self._blocks)
+
+    async def html(self, png: bytes) -> str:
+        return self._answer(png, self._html)
 
     def _answer(self, png, found):
         self.given.append(Image.open(io.BytesIO(png)))
@@ -356,6 +376,33 @@ async def test_ocr_keeps_the_pages_read_before_a_failure_when_it_saves(code_runn
     assert "OCR failed on Page 3: the OCR service is busy. Nothing after it was read." in result.content
     first = await call(file_ocr(code_runner, FakeReader(fail="down")), path="scan.pdf", save_to="none.txt")
     assert first.status == "error" and "none.txt" not in code_runner.files
+
+
+async def test_ocr_html_replies_with_each_pages_fragment(code_runner):
+    code_runner.files["scan.pdf"] = pdf(2)
+    reader = FakeReader(html="<h1>Invoice</h1>\n")
+    result = await call(file_ocr(code_runner, reader), path="scan.pdf", mode="html")
+    assert result.content == "Page 1:\n<h1>Invoice</h1>\n\nPage 2:\n<h1>Invoice</h1>"
+    empty = await call(file_ocr(code_runner, FakeReader()), path="scan.pdf", pages=[1], mode="html")
+    assert empty.content == "Page 1:\nNo text found."
+
+
+async def test_ocr_html_saves_one_html_document(code_runner):
+    code_runner.files["a<b>.docx"] = office({
+        "word/document.xml": b"<w:document/>",
+        "word/media/image1.png": png((10, 10)),
+        "word/media/image2.emf": b"vector drawing",
+    })
+    reader = FakeReader(html="<p>Total 42</p>")
+    result = await call(file_ocr(code_runner, reader), path="a<b>.docx", mode="html", save_to="out.html")
+    assert code_runner.files["out.html"] == (
+        '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>a&lt;b&gt;.docx</title>\n</head>\n<body>\n'
+        "<!-- Picture 1 (image1.png) -->\n<p>Total 42</p>\n\n"
+        "<!-- Picture 2 (image2.emf): not a picture this reads, such as a vector drawing (EMF or WMF) -->\n"
+        "</body>\n</html>\n"
+    )
+    assert "Total" not in result.content and "an HTML document of what was read of 2 of" in result.content
+    assert '"<!-- Picture 1 (image1.png) -->"' in result.content
 
 
 async def test_the_main_agent_has_the_file_ocr_tool_only_with_a_reader(settings, computer, code_runner, monkeypatch):
