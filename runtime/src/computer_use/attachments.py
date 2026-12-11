@@ -23,7 +23,7 @@ MAX_FILES = 5
 # under 1M tokens, 600 above.
 MAX_PAGES = 100
 # Any other file, which only code opens.
-MAX_KEPT = 20 * 1024 * 1024
+MAX_KEPT = 100 * 1024 * 1024
 MAX_NAME = 240  # bytes of a file's name
 # A text file this short is shown to the model whole, besides being in the folder.
 MAX_SHOWN = 100 * 1024

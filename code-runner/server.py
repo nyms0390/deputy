@@ -49,8 +49,9 @@ KEEP = 8000
 MAX_SECONDS = 600
 # The largest request body: a script or a file to write.
 MAX_BODY = 8 * 1024 * 1024
-# The largest file a download reads or a PUT writes.
-MAX_FILE = 32 * 1024 * 1024
+# The largest file a download reads or a PUT writes: above the largest file a user attaches (the runtime's
+# attachments.MAX_KEPT), which the runtime PUTs here.
+MAX_FILE = 128 * 1024 * 1024
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")  # a conversation's or a task's
 # A folder no request has used for this long goes, as do the folders of conversations never deleted (an eval's) or
 # deleted while the runner was out of reach. Checked at start and then hourly.

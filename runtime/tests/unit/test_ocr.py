@@ -14,7 +14,7 @@ from computer_use.computers import Status
 from computer_use.desktop import paddleocr
 from computer_use.desktop.paddleocr import CALLER, LAYOUT_PATH, PROBE_PATH, TEXT_PATH, PaddleOcrReader
 from computer_use import server
-from computer_use.tools.ocr import MAX_PAGES, file_ocr_tools, ocr_tools
+from computer_use.tools.ocr import MAX_PAGES, MAX_SAVED_PAGES, file_ocr_tools, ocr_tools
 
 from conftest import desktops_of, run_turn, tool_call, use_script
 
@@ -324,6 +324,38 @@ async def test_an_ocr_failure_on_a_page_is_the_agents_to_hear(code_runner):
     ocr = file_ocr(code_runner, FakeReader(fail="the OCR service is busy or its model is not loaded (HTTP 503)"))
     result = await call(ocr, path="scan.pdf")
     assert result.status == "error" and result.content.startswith("OCR failed on Page 1: the OCR service is busy")
+
+
+async def test_ocr_saves_more_pages_to_a_file_and_replies_only_with_what_it_wrote(code_runner):
+    code_runner.files["scan.pdf"] = pdf(MAX_PAGES + 2)
+    reader = FakeReader(lines=[Line("Invoice 1042", (0, 0, 9, 9), 0.99)])
+    result = await call(file_ocr(code_runner, reader), path="scan.pdf", save_to="out/scan.txt")
+    saved = code_runner.files["out/scan.txt"]
+    assert saved == "\n\n".join(f"Page {number}:\nInvoice 1042" for number in range(1, MAX_PAGES + 3))
+    assert "Invoice" not in result.content and "out/scan.txt" in result.content
+    assert f"{MAX_PAGES + 2} of scan.pdf's pages or pictures" in result.content and '"Page 1:"' in result.content
+    code_runner.files["long.pdf"] = pdf(MAX_SAVED_PAGES + 1)
+    refused = await call(file_ocr(code_runner, reader), path="long.pdf", save_to="long.txt")
+    assert refused.status == "error" and f"ask for at most {MAX_SAVED_PAGES} at a time with pages." in refused.content
+    assert "long.txt" not in code_runner.files
+
+
+async def test_ocr_keeps_the_pages_read_before_a_failure_when_it_saves(code_runner):
+    code_runner.files["scan.pdf"] = pdf(3)
+    reader = FakeReader(lines=[Line("Invoice 1042", (0, 0, 9, 9), 0.99)])
+    read = reader.lines
+
+    async def lines(png):
+        if len(reader.given) == 2:
+            raise OcrError("the OCR service is busy")
+        return await read(png)
+
+    reader.lines = lines
+    result = await call(file_ocr(code_runner, reader), path="scan.pdf", save_to="scan.txt")
+    assert code_runner.files["scan.txt"] == "Page 1:\nInvoice 1042\n\nPage 2:\nInvoice 1042"
+    assert "OCR failed on Page 3: the OCR service is busy. Nothing after it was read." in result.content
+    first = await call(file_ocr(code_runner, FakeReader(fail="down")), path="scan.pdf", save_to="none.txt")
+    assert first.status == "error" and "none.txt" not in code_runner.files
 
 
 async def test_the_main_agent_has_the_file_ocr_tool_only_with_a_reader(settings, computer, code_runner, monkeypatch):

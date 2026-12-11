@@ -91,7 +91,7 @@ def test_a_run_uploads_its_files_first_and_names_them_in_the_message(api, client
 @pytest.mark.parametrize("size, uploaded, said", [
     (None, None, "cannot read"),
     (3, (400, {"error": "big.png is over 2048 pixels on its long side"}), "big.png is over 2048 pixels"),
-    (20 * 2**20 + 1, None, "big.png is over 20 MB"),  # said before any of it is sent
+    (100 * 2**20 + 1, None, "big.png is over 100 MB"),  # said before any of it is sent
 ])
 def test_a_file_that_cannot_go_says_why_and_starts_nothing(api, client, capsys, tmp_path, size, uploaded, said):
     if size:

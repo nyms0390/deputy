@@ -7,6 +7,7 @@ import {
   ClickIcon,
   ClockIcon,
   CursorPositionIcon,
+  DocumentIcon,
   DragIcon,
   HandIcon,
   KeyboardIcon,
@@ -48,6 +49,22 @@ const keys = (text: unknown) =>
         key.charAt(0).toUpperCase() + key.slice(1)
     )
     .join("+")
+
+// Page numbers as ranges: [1, 2, 3, 7] as "1–3, 7".
+function pageRanges(pages: unknown): string {
+  if (!Array.isArray(pages)) return ""
+  const numbers = pages.map(Number).filter(Number.isInteger)
+  const ranges: string[] = []
+  for (let at = 0; at < numbers.length;) {
+    let end = at
+    while (numbers[end + 1] === numbers[end] + 1) end++
+    ranges.push(
+      end > at ? `${numbers[at]}–${numbers[end]}` : String(numbers[at])
+    )
+    at = end + 1
+  }
+  return ranges.join(", ")
+}
 
 /** What a tool call did, in a few words, and an icon for it. Where on the screen is the step's screenshot's to show,
  * its target marked: coordinates mean nothing to whoever reads them. */
@@ -143,6 +160,18 @@ export function describeAction(
         icon: ScreenshotIcon,
         label: say.code.view(String(args.path ?? "")),
       }
+    // OCR (tools/ocr.py): of a file in the working folder, by its pages and where the text went, or of the screen.
+    case "ocr":
+      return typeof args.path === "string"
+        ? {
+            icon: DocumentIcon,
+            label: say.code.ocr(
+              args.path,
+              pageRanges(args.pages),
+              typeof args.save_to === "string" ? args.save_to : ""
+            ),
+          }
+        : { icon: ScreenshotIcon, label: say.ocrScreen }
     case "read_blackboard":
       return { icon: PlanIcon, label: say.plan.read }
     case "finish_step":
@@ -177,6 +206,7 @@ const KINDS: Record<string, keyof ReturnType<typeof t>["actions"]["kinds"]> = {
   bash: "run",
   write_file: "write",
   view_image: "view",
+  ocr: "read",
   read_blackboard: "plan",
 }
 
@@ -201,7 +231,7 @@ function afterFirstLine(text: string) {
   return end < 0 ? "" : text.slice(end + 1)
 }
 
-/** Command output or written file for coding steps. Omit exit code 0;
+/** Command output, written file or text read for the code and OCR steps. Omit exit code 0;
  * keep nonzero codes at the start. A failed command's first line is its error, shown apart, so only what it printed
  * after follows. Other steps have no code details. */
 export function stepCode(
@@ -221,6 +251,27 @@ export function stepCode(
       }
     case "write_file":
       return { code: String(args.content ?? ""), output: "" }
+    // The call as the agent made it, its pages as ranges, then the text read, or what was written when it saved the text to a file.
+    case "ocr":
+      return {
+        code: Object.entries(args)
+          .filter(([, value]) => value !== null && value !== undefined)
+          .map(
+            ([name, value]) =>
+              `${name}: ${
+                typeof value === "string"
+                  ? value
+                  : name === "pages"
+                    ? pageRanges(value)
+                    : JSON.stringify(value)
+              }`
+          )
+          .join("\n"),
+        output: (failed
+          ? afterFirstLine(output ?? "")
+          : (output ?? "")
+        ).trimEnd(),
+      }
     default:
       return null
   }

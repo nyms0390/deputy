@@ -384,7 +384,7 @@ async def test_uploads_that_cannot_go_are_turned_away_and_one_sent_while_the_con
 
     wrong = await uploaded(client, "a.jpg", "image/jpeg", b"no")
     big = await uploaded(client, "a.png", "image/png", b"0" * (5 * 2**20 + 1))
-    huge = await uploaded(client, "a.zip", "application/zip", b"0" * (20 * 2**20 + 1))
+    huge = await uploaded(client, "a.zip", "application/zip", b"0" * (100 * 2**20 + 1))
     photo = (await uploaded(client, "a.jpg", "image/jpeg", jpeg())).json()["id"]
     run = (await client.post("/api/runs", json={"goal": "open start"})).json()["id"]
     await pressing.wait()
