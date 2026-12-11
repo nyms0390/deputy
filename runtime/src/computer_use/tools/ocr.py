@@ -28,6 +28,8 @@ UNSURE = 0.9
 # Pages of a file read in one call: the service reads one page at a time, a scanned page in a second or more.
 MAX_PAGES = 10
 # A PDF page is rendered at this many times 72 dpi: 144 dpi, which reads small print and keeps an A4 page under 2 MP.
+# Pages read in one call whose text goes to a file: none of it enters the conversation, so the call's length is the bound.
+MAX_SAVED_PAGES = 100
 PDF_SCALE = 2
 # Where Word, Excel and PowerPoint keep the pictures embedded in a document.
 OFFICE_MEDIA = re.compile(r"(word|xl|ppt)/media/[^/]+$")
@@ -109,8 +111,12 @@ def layout_report(blocks: list[Block], region: Box) -> str:
 
 
 PagesArg = Annotated[list[int] | None, Field(description=(
-    f"1-based numbers of a PDF's pages or an Office file's pictures, at most {MAX_PAGES}; omit for all of them when "
-    "there are no more"
+    f"1-based numbers of a PDF's pages or an Office file's pictures, at most {MAX_PAGES}, or {MAX_SAVED_PAGES} with "
+    "save_to; omit for all of them when there are no more"
+))]
+SaveArg = Annotated[str | None, Field(description=(
+    "A text file in your working folder that gets the result in place of the reply, which then says only what was "
+    "written; a file already there is replaced"
 ))]
 
 
@@ -125,6 +131,7 @@ def file_ocr_tools(
         path: Annotated[str, Field(description="A PDF, an image, or a Word, Excel or PowerPoint file in your working folder.")],
         pages: PagesArg = None,
         mode: ModeArg = "text",
+        save_to: SaveArg = None,
     ) -> str:
         """Read the pages of a PDF, an image, or the pictures embedded in a .docx, .xlsx or .pptx file with an OCR
         model.
@@ -144,29 +151,44 @@ def file_ocr_tools(
             raise ToolException(f"Not executed: {refused}.")
         except CodeRunnerError as error:
             raise ToolException(f"Not executed: the code runner could not be used: {error}")
-        parts = []
-        for name, png in await asyncio.to_thread(file_images, path, data, pages):
+        parts, failed = [], ""
+        for name, png in await asyncio.to_thread(file_images, path, data, pages, bool(save_to)):
             if isinstance(png, str):  # why this picture is not read
                 parts.append(f"{name}: {png}")
                 continue
             try:
                 found = page_text(await reader.lines(png)) if mode == "text" else page_layout(await reader.blocks(png))
             except OcrError as error:
-                raise ToolException(f"OCR failed on {name}: {error}.")
+                failed = f"OCR failed on {name}: {error}."
+                if save_to and parts:  # what was read before it is kept
+                    break
+                raise ToolException(failed)
             parts.append(f"{name}:\n{found}")
-        return "\n\n".join(parts)
+        text = "\n\n".join(parts)
+        if not save_to:
+            return text
+        try:
+            wrote = await runner.write(thread, save_to, text)
+        except ValueError as refused:
+            raise ToolException(f"Not saved: {refused}.")
+        except CodeRunnerError as error:
+            raise ToolException(f"Not saved: the code runner could not be used: {error}")
+        first = parts[0].split(":", 1)[0]
+        said = (f"{wrote} It holds what was read of {len(parts)} of {path}'s pages or pictures, each under a line "
+                f'with its name, the first "{first}:".')
+        return f"{said}\n{failed} Nothing after it was read." if failed else said
 
     ocr.handle_tool_error = True
     return [ocr]
 
 
-def file_images(path: str, data: bytes, pages: list[int] | None) -> list[tuple[str, bytes | str]]:
+def file_images(path: str, data: bytes, pages: list[int] | None, saved: bool = False) -> list[tuple[str, bytes | str]]:
     """Each page or picture asked for, by name, as a PNG or why it is not read: the pages of a PDF, the pictures in an
-    Office file, or an image as its one page."""
+    Office file, or an image as its one page. `saved`: the text goes to a file, so more of them fit a call."""
     if data.startswith(b"%PDF-"):
-        return _pdf_pages(path, data, pages)
+        return _pdf_pages(path, data, pages, saved)
     if zipfile.is_zipfile(io.BytesIO(data)):
-        return _office_pictures(path, data, pages)
+        return _office_pictures(path, data, pages, saved)
     if pages and pages != [1]:
         raise ToolException(f"Not executed: {path} is an image, which has only page 1.")
     png = _png(data)
@@ -175,16 +197,17 @@ def file_images(path: str, data: bytes, pages: list[int] | None) -> list[tuple[s
     return [(path, png)]
 
 
-def _chosen(path: str, count: int, pages: list[int] | None, what: str) -> list[int]:
+def _chosen(path: str, count: int, pages: list[int] | None, what: str, saved: bool) -> list[int]:
     wanted = pages or list(range(1, count + 1))
-    if len(wanted) > MAX_PAGES:
-        raise ToolException(f"Not executed: {path} has {count} {what}s; ask for at most {MAX_PAGES} at a time with pages.")
+    if len(wanted) > (MAX_SAVED_PAGES if saved else MAX_PAGES):
+        most = f"{MAX_SAVED_PAGES} at a time with pages" if saved else f"{MAX_PAGES} at a time with pages, or {MAX_SAVED_PAGES} with save_to"
+        raise ToolException(f"Not executed: {path} has {count} {what}s; ask for at most {most}.")
     if missing := [number for number in wanted if not 1 <= number <= count]:
         raise ToolException(f"Not executed: {path} has {count} {what}s, not {what} {missing[0]}.")
     return wanted
 
 
-def _pdf_pages(path: str, data: bytes, pages: list[int] | None) -> list[tuple[str, bytes | str]]:
+def _pdf_pages(path: str, data: bytes, pages: list[int] | None, saved: bool) -> list[tuple[str, bytes | str]]:
     try:
         document = pypdfium2.PdfDocument(data)
     except pypdfium2.PdfiumError as error:
@@ -192,20 +215,20 @@ def _pdf_pages(path: str, data: bytes, pages: list[int] | None) -> list[tuple[st
     try:
         return [
             (f"Page {number}", Frame.encode(document[number - 1].render(scale=PDF_SCALE).to_pil().convert("RGB")).png)
-            for number in _chosen(path, len(document), pages, "page")
+            for number in _chosen(path, len(document), pages, "page", saved)
         ]
     finally:
         document.close()
 
 
-def _office_pictures(path: str, data: bytes, pages: list[int] | None) -> list[tuple[str, bytes | str]]:
+def _office_pictures(path: str, data: bytes, pages: list[int] | None, saved: bool) -> list[tuple[str, bytes | str]]:
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         members = sorted((info for info in archive.infolist() if OFFICE_MEDIA.match(info.filename)),
                          key=lambda info: [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", info.filename)])
         if not members:
             raise ToolException(f"Not executed: {path} has no embedded pictures.")
         found = []
-        for number in _chosen(path, len(members), pages, "picture"):
+        for number in _chosen(path, len(members), pages, "picture", saved):
             info = members[number - 1]
             name = f"Picture {number} ({info.filename.rsplit('/', 1)[-1]})"
             if info.file_size > MAX_PICTURE_BYTES:

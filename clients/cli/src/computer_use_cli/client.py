@@ -21,7 +21,7 @@ DEFAULT_URL = "http://127.0.0.1:8000"
 ANY = "application/octet-stream"
 # The runtime's limits on what a message attaches. It answers a larger file before taking it, which a sender still
 # writing it sees as a broken pipe, so the size is checked here first.
-MAX_FILES, MAX_KEPT = 5, 20 * 1024 * 1024
+MAX_FILES, MAX_KEPT = 5, 100 * 1024 * 1024
 # A stream sends a keepalive every 15 s, so a read that waits this long means the server is gone.
 READ_SECONDS = 60
 # How often a session in progress is looked at for its next log, while none of its logs streams.

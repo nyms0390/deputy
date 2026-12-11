@@ -59,7 +59,7 @@ def test_a_file_goes_once_its_type_and_size_are_right_and_keeps_its_name_without
     ("wide.png", "image/png", image("PNG", (MAX_IMAGE_SIDE + 1, 1)), "over 2048 pixels"),
     ("a.pdf", "application/pdf", image("PNG"), "a.pdf is not a PDF"),
     ("big.pdf", "application/pdf", PDF + b"0" * MAX_MEDIA_BYTES, "over 5 MB"),
-    ("big.zip", "application/zip", b"0" * (MAX_KEPT + 1), "over 20 MB"),
+    ("big.zip", "application/zip", b"0" * (MAX_KEPT + 1), f"over {MAX_KEPT // 2**20} MB"),
     ("\x01", "application/pdf", PDF, "needs a name"),
 ])
 def test_what_cannot_go_is_turned_away_saying_why(name, mime_type, data, why):

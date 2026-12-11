@@ -239,7 +239,10 @@ export const zhHant = {
       run: "執行指令",
       write: (path: string) => `寫入 ${path}`,
       view: (path: string) => `查看 ${path}`,
+      ocr: (path: string, pages: string, saved: string) =>
+        `辨識 ${path} 的文字${pages ? `，第 ${pages} 頁` : ""}${saved ? `，存到 ${saved}` : ""}`,
     },
+    ocrScreen: "辨識畫面文字",
     // What a group of steps did, each kind once: "點擊、輸入文字、按鍵".
     kinds: {
       plan: "查看計劃",
@@ -255,6 +258,7 @@ export const zhHant = {
       run: "執行指令",
       write: "寫入檔案",
       view: "查看圖片",
+      read: "辨識文字",
     },
     kindList: (kinds: string[]) => kinds.join("、"),
   },

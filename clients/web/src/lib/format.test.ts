@@ -64,6 +64,39 @@ describe("describeActions", () => {
   })
 })
 
+describe("an OCR step", () => {
+  it("says the file, its pages as ranges and where the text was saved", () => {
+    expect(
+      describeAction("ocr", {
+        path: "attachments/scan.pdf",
+        pages: [1, 2, 3, 7, 9, 10],
+        save_to: "scan.txt",
+      }).label
+    ).toBe(
+      "Read text in attachments/scan.pdf, pages 1–3, 7, 9–10, saved to scan.txt"
+    )
+    expect(describeAction("ocr", { path: "a.png" }).label).toBe(
+      "Read text in a.png"
+    )
+    expect(describeAction("ocr", { region: [0, 0, 9, 9] }).label).toBe(
+      "Read text on the screen"
+    )
+  })
+
+  it("opens to the call and the text it read", () => {
+    expect(
+      stepCode(
+        "ocr",
+        { path: "scan.pdf", pages: [1, 2, 3, 9], mode: "text", save_to: null },
+        "Page 1:\nInvoice\n"
+      )
+    ).toEqual({
+      code: "path: scan.pdf\npages: 1–3, 9\nmode: text",
+      output: "Page 1:\nInvoice",
+    })
+  })
+})
+
 describe("stepCode", () => {
   it("shows a command with what it printed, exit code 0 left out", () => {
     expect(

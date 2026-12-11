@@ -219,7 +219,10 @@ export const en: Messages = {
       run: "Run a command",
       write: (path) => `Write ${path}`,
       view: (path) => `View ${path}`,
+      ocr: (path, pages, saved) =>
+        `Read text in ${path}${pages ? `, pages ${pages}` : ""}${saved ? `, saved to ${saved}` : ""}`,
     },
+    ocrScreen: "Read text on the screen",
     // What a group of steps did, each kind once: "Clicked, typed text, pressed keys".
     kinds: {
       plan: "read the plan",
@@ -235,6 +238,7 @@ export const en: Messages = {
       run: "ran commands",
       write: "wrote files",
       view: "looked at images",
+      read: "read text",
     },
     kindList: (kinds: string[]) => {
       const list = kinds.join(", ")
