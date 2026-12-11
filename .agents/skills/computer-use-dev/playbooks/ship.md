@@ -1,6 +1,7 @@
 # Ship
 
-1. `scripts/check --base main` passes. CI also runs the dependency audits and a secret scan.
+1. `scripts/check --base main` passes. CI also runs a secret scan, and the dependency audits when the change touches
+   dependencies.
 2. Read your own diff and cut what the change does not need: a helper with one caller, a setting, a fallback for a
    case that has not occurred. Then read it as a stranger: names say what things are, each function does one job, and
    the next similar case would be one more entry. No debug output, leftover files, personal or machine details;
