@@ -1,0 +1,55 @@
+name: audit
+
+# The audits look up locked packages in live advisory databases, so a new advisory can turn them red
+# with no change in the repository. They run where that is useful: on changes to dependencies, weekly
+# on main to catch new advisories, and on demand. Dependabot (.github/dependabot.yml) opens the bumps.
+on:
+  pull_request:
+    paths:
+      - runtime/pyproject.toml
+      - runtime/uv.lock
+      - clients/web/package.json
+      - clients/web/bun.lock
+      - .github/workflows/audit.yml
+  push:
+    branches: [main]
+    paths:
+      - runtime/pyproject.toml
+      - runtime/uv.lock
+      - clients/web/package.json
+      - clients/web/bun.lock
+      - .github/workflows/audit.yml
+  schedule:
+    - cron: "17 1 * * 1" # Monday 01:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-audit:
+    name: runtime dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.9"
+          working-directory: runtime
+      - name: Audit locked Python dependencies
+        working-directory: runtime
+        run: uv audit --locked
+
+  web-audit:
+    name: web dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: clients/web/package.json
+      - name: Audit locked web dependencies
+        working-directory: clients/web
+        run: bun audit

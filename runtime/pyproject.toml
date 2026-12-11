@@ -32,6 +32,16 @@ dev = [
     "ruff==0.17.6",
 ]
 
+[tool.uv.audit]
+# orjson 3.13.0 (via langgraph-sdk and langsmith) has four advisories published 2026-12 with no fixed
+# release yet. Each entry stops applying once OSV lists a fix, and the audit fails again until uv.lock moves.
+ignore-until-fixed = [
+    "PYSEC-2026-4403",
+    "PYSEC-2026-4404",
+    "PYSEC-2026-4405",
+    "PYSEC-2026-4406",
+]
+
 [tool.ruff.lint]
 select = ["F"]
 
