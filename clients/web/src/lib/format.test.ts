@@ -64,6 +64,40 @@ describe("describeActions", () => {
   })
 })
 
+describe("a view_image step", () => {
+  it("says the files, and a PDF's pages as ranges", () => {
+    expect(
+      describeAction("view_image", { paths: ["a.png", "b.jpg"], pages: null })
+        .label
+    ).toBe("View a.png, b.jpg")
+    expect(
+      describeAction("view_image", { paths: ["scan.pdf"], pages: [2, 3, 4] })
+        .label
+    ).toBe("View scan.pdf, pages 2–4")
+    expect(
+      describeAction("view_image", {
+        paths: ["/workspace/0a1b2c/attachments/scan.pdf"],
+        pages: [3, 4, 5],
+      }).label
+    ).toBe("View attachments/scan.pdf, pages 3–5")
+    // As recorded before a call took several files.
+    expect(describeAction("view_image", { path: "a.png" }).label).toBe(
+      "View a.png"
+    )
+  })
+  it("opens to the call as it was made", () => {
+    expect(
+      stepCode("view_image", {
+        paths: ["/workspace/0a1b2c/attachments/scan.pdf"],
+        pages: [3, 4, 5],
+      })
+    ).toEqual({
+      code: "paths: /workspace/0a1b2c/attachments/scan.pdf\npages: 3–5",
+      output: "",
+    })
+  })
+})
+
 describe("an OCR step", () => {
   it("says the file, its pages as ranges and where the text was saved", () => {
     expect(

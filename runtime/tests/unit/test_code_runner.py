@@ -5,6 +5,7 @@ stops a command and everything it started after its time."""
 
 import asyncio
 import base64
+import io
 import ctypes
 import json
 import socket
@@ -20,10 +21,12 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from PIL import Image
 from langchain_core.messages import AIMessage
 
 import computer_use.agent.main_agent as main_agent
-from computer_use.tools.coding import Attached, coding_tools
+from computer_use.files.media import MAX_IMAGE_SIDE
+from computer_use.tools.coding import MAX_VIEWED, Attached, coding_tools
 from computer_use.storage import MAIN
 from computer_use.sandbox import CodeRunnerError, RunOutput
 from computer_use.sandbox.http import HttpCodeRunner
@@ -335,7 +338,7 @@ async def test_the_main_agent_looks_at_an_image_once_it_is_one_a_model_takes(cod
         "chart.png": image("PNG"), "frame.gif": image("GIF"), "huge.png": image("PNG", (3000, 10)),
     })
     view = next(each for each in coding_tools(code_runner, "t1", lambda: "k1") if each.name == "view_image")
-    call = lambda path: view.ainvoke({"type": "tool_call", "id": "v1", "name": "view_image", "args": {"path": path}})
+    call = lambda path: view.ainvoke({"type": "tool_call", "id": "v1", "name": "view_image", "args": {"paths": [path]}})
 
     seen = await call("chart.png")
     assert seen.content[1] == {
@@ -347,9 +350,49 @@ async def test_the_main_agent_looks_at_an_image_once_it_is_one_a_model_takes(cod
         assert refused.status == "error" and why in refused.content
 
 
+def scan(pages: int, size=(300, 200)) -> bytes:
+    """A PDF of blank pages of `size` points."""
+    sheets = [Image.new("RGB", size, "white") for _ in range(pages)]
+    buffer = io.BytesIO()
+    sheets[0].save(buffer, format="PDF", save_all=True, append_images=sheets[1:], resolution=72)
+    return buffer.getvalue()
+
+
+async def test_the_main_agent_looks_at_several_images_and_the_pages_of_a_pdf_in_one_call(code_runner):
+    code_runner.files.update({
+        "chart.png": image("PNG"), "photo.jpg": image("JPEG"), "scan.pdf": scan(3), "long.pdf": scan(MAX_VIEWED + 1),
+        "poster.pdf": scan(1, (4000, 1000)),
+    })
+    view = next(each for each in coding_tools(code_runner, "t1", lambda: "k1") if each.name == "view_image")
+    call = lambda **args: view.ainvoke({"type": "tool_call", "id": "v1", "name": "view_image", "args": args})
+
+    def shown(message) -> list[tuple[str, tuple[int, int], str]]:
+        names = [block["text"] for block in message.content[::2]]
+        pictures = [block for block in message.content[1::2]]
+        return [(name, Image.open(io.BytesIO(base64.b64decode(picture["base64"]))).size, picture["mime_type"])
+                for name, picture in zip(names, pictures, strict=True)]
+
+    both = shown(await call(paths=["chart.png", "photo.jpg"]))
+    assert [(name, kind) for name, _, kind in both] == [("chart.png", "image/png"), ("photo.jpg", "image/jpeg")]
+    # A page is drawn at twice 72 dpi, as ocr reads it; one that would pass the longest side a model takes, smaller.
+    assert shown(await call(paths=["scan.pdf"], pages=[1, 3])) == [
+        ("scan.pdf, page 1", (600, 400), "image/png"), ("scan.pdf, page 3", (600, 400), "image/png"),
+    ]
+    assert len(shown(await call(paths=["scan.pdf", "chart.png"]))) == 4
+    assert shown(await call(paths=["poster.pdf"])) == [("poster.pdf, page 1", (MAX_IMAGE_SIDE, MAX_IMAGE_SIDE // 4), "image/png")]
+    for args, why in [
+        ({"paths": ["long.pdf"]}, f"has {MAX_VIEWED + 1} pages; this call has room for {MAX_VIEWED} more images"),
+        ({"paths": ["scan.pdf"], "pages": [4]}, "has 3 pages, not page 4"),
+        ({"paths": ["chart.png"], "pages": [1]}, "is not a PDF"),
+        ({"paths": ["scan.pdf", "chart.png"], "pages": [1]}, "pages goes with one PDF"),
+    ]:
+        refused = await call(**args)
+        assert refused.status == "error" and why in refused.content, args
+
+
 async def test_the_main_agent_keeps_only_its_latest_images(settings, computer, code_runner, monkeypatch):
     code_runner.files["chart.png"] = image("PNG")
-    looks = [AIMessage(content="", tool_calls=[tool_call(f"v{n}", "view_image", path="chart.png")]) for n in range(8)]
+    looks = [AIMessage(content="", tool_calls=[tool_call(f"v{n}", "view_image", paths=["chart.png"])]) for n in range(8)]
     _, main_model = use_script(monkeypatch, [], main=[*looks, AIMessage("A teal square.")])
 
     await run_turn(settings, "What is in chart.png?", max_steps=20, computer=computer, code_runner=code_runner)
