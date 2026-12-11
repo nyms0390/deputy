@@ -91,6 +91,20 @@ class HttpCodeRunner:
             raise CodeRunnerError(f"HTTP {response.status_code}: {response.text[:200]}")
         return response.content
 
+    async def listing(self, thread: str, path: str, limit: int) -> tuple[bool, list[tuple[str, int]]]:
+        try:
+            response = await self._client.get("/files/list", params={"thread": thread, "path": path, "limit": limit})
+        except httpx.HTTPError as error:
+            raise CodeRunnerError(f"{type(error).__name__}: {error}") from error
+        if response.status_code == 404:
+            raise FileNotFoundError(path)
+        if response.status_code == 400:
+            raise ValueError(response.json().get("error", "refused"))
+        if response.status_code != 200:
+            raise CodeRunnerError(f"HTTP {response.status_code}: {response.text[:200]}")
+        found = response.json()
+        return bool(found["folder"]), [(file["path"], int(file["bytes"])) for file in found["files"]]
+
     async def close(self) -> None:
         await self._client.aclose()
 

@@ -780,6 +780,16 @@ class FakeCodeRunner:
         data = self.files[path]
         return data.encode() if isinstance(data, str) else data
 
+    async def listing(self, thread, path, limit):
+        path = path.removeprefix(f"/workspace/{thread}/").rstrip("/")
+        if path in self.files:
+            return False, [(path.rsplit("/", 1)[-1], len(await self.read(thread, path)))]
+        beneath = sorted(name for name in self.files if path == "." or name.startswith(path + "/"))
+        if not beneath:
+            raise FileNotFoundError(path)
+        start = 0 if path == "." else len(path) + 1
+        return True, [(name[start:], len(await self.read(thread, name))) for name in beneath[:limit]]
+
     async def has(self, thread, path, source=None):
         self.asked.append(path)
         return path in self.files and (source is None or self.sources.get(path, "") >= source)

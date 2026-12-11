@@ -14,6 +14,7 @@ POST /write {thread, path, content}         -> {path, bytes}
 PUT /files?thread=&path=[&source=], the file -> {path, bytes, written}; keeps the same or a newer source run
 HEAD /files?thread=&path=[&source=]         -> 200 when that revision or newer is there, else 404
 GET /files?thread=&path=                    -> the file's bytes; 404 when missing
+GET /files/list?thread=&path=&limit=        -> {folder, files: [{path, bytes}]}: the file, or those beneath a folder
 POST /stop  {task}                          -> {stopped}
 POST /delete {thread}                       -> {deleted}; false when it had no folder
 GET /status                                -> {ok: true}
@@ -277,6 +278,34 @@ def stop(task: str) -> bool:
     return True
 
 
+def listing(thread: str, path: str, limit: int) -> dict:
+    """The regular files at a path of the working folder: the file itself, or those beneath a folder, each by its path
+    from that folder, in name order and at most `limit`. Symlinks are neither listed nor entered, as `read` takes none."""
+    if not isinstance(thread, str) or not ID.fullmatch(thread):
+        raise Refused("thread must be a conversation id")
+    base = WORKSPACE / thread
+    if isinstance(path, str):
+        path = path.removeprefix(f"{base}/")
+    if not base.is_dir():
+        raise FileNotFoundError(path)
+    target = inside(base, path)
+    if target.is_file():
+        return {"folder": False, "files": [{"path": target.name, "bytes": target.stat().st_size}]}
+    if not target.is_dir():
+        raise FileNotFoundError(path)
+    files = []
+    for folder_path, folders, names in os.walk(target):  # not through symlinks to folders
+        folders.sort()
+        for name in sorted(names):
+            file = Path(folder_path, name)
+            if file.is_symlink() or not file.is_file():
+                continue
+            if len(files) >= limit:
+                return {"folder": True, "files": files}
+            files.append({"path": file.relative_to(target).as_posix(), "bytes": file.stat().st_size})
+    return {"folder": True, "files": files}
+
+
 def read(thread: str, path: str) -> bytes:
     """Read a regular file, without following symlinks or creating a missing conversation.
 
@@ -329,7 +358,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         url = urlsplit(self.path)
-        if url.path == "/files":
+        if url.path == "/files/list":
+            query = parse_qs(url.query)
+            try:
+                limit = int(query.get("limit", ["1000"])[0])
+                self._send(200, listing(query.get("thread", [None])[0], query.get("path", [None])[0], limit))
+            except FileNotFoundError:
+                self._send(404, {"error": "no such file or folder"})
+            except ValueError as error:
+                self._send(400, {"error": str(error)})
+        elif url.path == "/files":
             query = parse_qs(url.query)
             try:
                 data = read(query.get("thread", [None])[0], query.get("path", [None])[0])

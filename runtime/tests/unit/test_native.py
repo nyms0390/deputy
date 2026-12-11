@@ -48,6 +48,7 @@ class Host:
         self.fail: HostError | None = None
         self.result = RAN
         self.listed = LISTED[:1]
+        self.capabilities = ["describe", "exec.run"]  # as a host before it had the file calls
 
     async def call(self, method, target=None, args=None, *, timeout=5):
         self.calls.append((method, target, args))
@@ -55,7 +56,8 @@ class Host:
             raise self.fail
         if method == "exec.run":
             return self.result
-        return {"target": TARGET, "controlOwner": "human" if method == "control.takeover" else "agent"}
+        return {"target": TARGET, "controlOwner": "human" if method == "control.takeover" else "agent",
+                "capabilities": self.capabilities}
 
     async def call_tool(self, name, target, args, *, timeout):
         self.calls.append((name, target, args))
@@ -471,6 +473,17 @@ class Disk(Host):
         return path if re.match(r"[A-Za-z]:\\", path) else f"{self.HOME}\\{path}"
 
     async def call(self, method, target=None, args=None, *, timeout=5):
+        if method in ("file.read", "file.write") and not self.fail:
+            self.calls.append((method, target, args))
+            path = args["path"]
+            if method == "file.read":
+                if path not in self.files:
+                    raise HostError("file_error", f"Cannot read {path}: not found", sent=False)
+                data = self.files[path][args["offset"]:args["offset"] + args["length"]]
+                return {"size": len(self.files[path]), "offset": args["offset"], "bytes": len(data),
+                        "data": base64.b64encode(data).decode()}
+            self.files[path] = (self.files[path] if args["append"] else b"") + base64.b64decode(args["data"])
+            return {"size": len(self.files[path]), "bytes": len(base64.b64decode(args["data"]))}
         if method != "exec.run" or self.fail:
             return await super().call(method, target, args, timeout=timeout)
         self.calls.append((method, target, args))
@@ -481,17 +494,25 @@ class Disk(Host):
 
     def run(self, command: str) -> str:
         unquoted = lambda text: text.replace("''", "'")
-        if named := re.match(r"\$p = \S+GetUnresolvedProviderPathFromPSPath\('((?:[^']|'')*)'\); (.*)", command):
-            path, rest = self.full(unquoted(named[1])), named[2]
-            if rest.startswith("$i = Get-Item"):
-                if path in self.folders:
-                    raise OSError("It is a folder, not a file.")
-                if path not in self.files:
+        if listed := re.match(r"& \{ foreach \(\$q in @\((.*?)\)\) \{ \$p = .* \| Select-Object -First (\d+)$", command):
+            lines = []
+            for quoted in re.findall(r"'((?:[^']|'')*)'", listed[1]):
+                path = self.full(unquoted(quoted))
+                if path in self.files:
+                    lines.append(f"{len(self.files[path])}|{path.rsplit(chr(92), 1)[-1]}|{path}")
+                elif path in self.folders:
+                    top = path.rsplit("\\", 1)[-1]
+                    lines += [f"{len(data)}|{top}{name[len(path):]}|{name}"
+                              for name, data in sorted(self.files.items()) if name.startswith(path + "\\")]
+                else:
                     raise OSError(f"Cannot find path '{path}' because it does not exist.")
-                return f"{len(self.files[path])}|{path}"
+            return "\r\n".join(lines[:int(listed[2])])
+        if named := re.match(r"\$p = \S+GetUnresolvedProviderPathFromPSPath\('((?:[^']|'')*)'\); (.*)", command):
+            path = self.full(unquoted(named[1]))
             if path in self.folders:
                 raise OSError("It is a folder: give the file name too.")
-            self.files[path] = b""
+            if "CreateDirectory" in named[2]:
+                self.files[path] = b""
             return path
         if read := re.match(r"\$f = \[IO.File\]::OpenRead\('((?:[^']|'')*)'\); try \{ \$f.Position = (\d+); \$b = New-Object byte\[\] (\d+);", command):
             data, start, count = self.files[unquoted(read[1])], int(read[2]), int(read[3])
@@ -521,7 +542,7 @@ async def test_a_file_is_copied_whole_from_the_computer_to_the_working_folder_an
     host = Disk(**{"Downloads\\it's 2025.pdf": report})
     copy = await copies(host, control, executor, code_runner)
 
-    there = await copy["copy_to_folder"](path="Downloads\\it's 2025.pdf")
+    there = await copy["copy_to_folder"](paths=["Downloads\\it's 2025.pdf"])
 
     assert there.status == "success", there.content
     assert there.content == ("Copied C:\\Users\\me\\Downloads\\it's 2025.pdf (0.1 MB) to /workspace/t1/it's 2025.pdf "
@@ -530,13 +551,38 @@ async def test_a_file_is_copied_whole_from_the_computer_to_the_working_folder_an
     assert host.sent().count("exec.run") == 1 + -(-len(report) // READ_BYTES)  # its size, then its pieces
     host.calls.clear()
 
-    back = await copy["copy_from_folder"](path="it's 2025.pdf", to="C:\\Reports\\copy.pdf")
+    back = await copy["copy_from_folder"](paths=["it's 2025.pdf"], to="C:\\Reports\\copy.pdf")
 
     assert back.status == "success", back.content
     assert back.content == "Copied it's 2025.pdf (0.1 MB) to C:\\Reports\\copy.pdf on this computer."
     assert host.files["C:\\Reports\\copy.pdf"] == report
     assert host.sent().count("exec.run") == 2 + -(-len(report) // WRITE_BYTES)  # made empty, its pieces, its size
     assert not executor.approved and executor.unshown  # the screen follows before the next model call
+
+
+async def test_a_host_with_file_calls_moves_a_file_itself_with_no_command_for_each_piece(
+    executor, control, code_runner, monkeypatch,
+):
+    monkeypatch.setattr("computer_use.tools.native.FILE_BYTES", 40_000)
+    report = bytes(range(256)) * 400  # 102,400 bytes: three pieces each way
+    host = Disk(**{"report.pdf": report, "empty.txt": b""})
+    host.capabilities = ["describe", "exec.run", "file.read", "file.write"]
+    copy = await copies(host, control, executor, code_runner)
+
+    there = await copy["copy_to_folder"](paths=["report.pdf", "empty.txt"])
+
+    assert there.status == "success", there.content
+    assert code_runner.files == {"report.pdf": report, "empty.txt": b""}
+    assert host.sent().count("exec.run") == 1 and host.sent().count("file.read") == 3  # the listing, then the pieces
+    host.calls.clear()
+
+    back = await copy["copy_from_folder"](paths=["report.pdf", "empty.txt"], to="D:\\out")
+
+    assert back.status == "success", back.content
+    assert host.files["D:\\out\\report.pdf"] == report and host.files["D:\\out\\empty.txt"] == b""
+    assert host.sent().count("exec.run") == 2 and host.sent().count("file.write") == 4  # each path, then the pieces
+    assert [args["append"] for method, _, args in host.calls if method == "file.write"] == [False, True, True, False]
+
 
 
 async def test_a_copy_that_cannot_be_made_says_why_and_leaves_nothing(executor, control, code_runner, monkeypatch):
@@ -546,32 +592,74 @@ async def test_a_copy_that_cannot_be_made_says_why_and_leaves_nothing(executor, 
     monkeypatch.setattr("computer_use.tools.native.MAX_COPY_BYTES", 1000)
     code_runner.files.update({"big.csv": b"y" * 2000, "small.csv": b"1,2"})
 
-    missing = await copy["copy_to_folder"](path="gone.txt")
-    folder = await copy["copy_to_folder"](path="Desktop")
-    large = await copy["copy_to_folder"](path="big.bin")
-    absent = await copy["copy_from_folder"](path="none.csv", to="none.csv")
-    heavy = await copy["copy_from_folder"](path="big.csv", to="big.csv")
-    onto = await copy["copy_from_folder"](path="small.csv", to="Desktop")
+    missing = await copy["copy_to_folder"](paths=["gone.txt"])
+    folder = await copy["copy_to_folder"](paths=["Desktop"])
+    large = await copy["copy_to_folder"](paths=["big.bin"])
+    absent = await copy["copy_from_folder"](paths=["none.csv"], to="none.csv")
+    heavy = await copy["copy_from_folder"](paths=["big.csv"], to="big.csv")
+    onto = await copy["copy_from_folder"](paths=["small.csv"], to="Desktop")
 
     assert [each.status for each in (missing, folder, large, absent, heavy, onto)] == ["error"] * 6
-    assert "does not exist" in missing.content and "It is a folder, not a file." in folder.content
-    assert large.content.startswith("Not copied: C:\\Users\\me\\big.bin is 0.0 MB; a copy takes up to")
+    assert "does not exist" in missing.content and folder.content == "Not copied: there are no files there."
+    assert large.content.startswith("Not copied: C:\\Users\\me\\big.bin is 0.0 MB; a call takes up to")
     assert absent.content == "Not copied: there is no none.csv in the working folder."
     assert heavy.content.startswith("Not copied: big.csv is 0.0 MB")
     assert "It is a folder: give the file name too." in onto.content
     assert set(code_runner.files) == {"big.csv", "small.csv"} and set(host.files) == {"C:\\Users\\me\\big.bin", "C:\\Users\\me\\notes.txt"}
 
 
+async def test_several_files_and_a_folder_are_copied_in_one_call_each_way(executor, control, code_runner):
+    host = Disk(**{"Reports\\q1.xlsx": b"one", "Reports\\2025\\q2.xlsx": b"two!", "notes.txt": b"notes"})
+    host.folders |= {"C:\\Users\\me\\Reports", "C:\\Users\\me\\Reports\\2025"}
+    copy = await copies(host, control, executor, code_runner)
+
+    there = await copy["copy_to_folder"](paths=["Reports", "notes.txt"], to="in")
+
+    assert there.status == "success", there.content
+    assert there.content == ("Copied 3 files (0.0 MB) to the working folder:\n/workspace/t1/in/Reports/2025/q2.xlsx\n"
+                             "/workspace/t1/in/Reports/q1.xlsx\n/workspace/t1/in/notes.txt")
+    assert code_runner.files == {"in/Reports/2025/q2.xlsx": b"two!", "in/Reports/q1.xlsx": b"one", "in/notes.txt": b"notes"}
+
+    back = await copy["copy_from_folder"](paths=["in/Reports", "in/notes.txt"], to="D:\\out")
+
+    assert back.status == "success", back.content
+    assert back.content == ("Copied 3 files (0.0 MB) to this computer:\nD:\\out\\Reports\\2025\\q2.xlsx\n"
+                            "D:\\out\\Reports\\q1.xlsx\nD:\\out\\notes.txt")
+    assert host.files["D:\\out\\Reports\\2025\\q2.xlsx"] == b"two!" and host.files["D:\\out\\notes.txt"] == b"notes"
+
+
+async def test_a_call_copies_nothing_when_the_files_are_too_many_too_large_or_land_on_one_path(
+    executor, control, code_runner, monkeypatch,
+):
+    host = Disk(**{"A\\same.txt": b"a" * 600, "B\\same.txt": b"b" * 700, "C\\1.txt": b"1", "C\\2.txt": b"2", "C\\3.txt": b"3"})
+    host.folders |= {"C:\\Users\\me\\A", "C:\\Users\\me\\B", "C:\\Users\\me\\C"}
+    copy = await copies(host, control, executor, code_runner)
+    monkeypatch.setattr("computer_use.tools.native.MAX_COPY_BYTES", 1000)
+    monkeypatch.setattr("computer_use.tools.native.MAX_COPY_FILES", 2)
+
+    heavy = await copy["copy_to_folder"](paths=["A", "B"])
+    many = await copy["copy_to_folder"](paths=["C"])
+    same = await copy["copy_to_folder"](paths=["C\\1.txt", "C:\\Users\\me\\C\\1.txt"])
+    code_runner.files.update({"c/1.txt": b"1", "c/2.txt": b"2", "c/3.txt": b"3"})
+    out = await copy["copy_from_folder"](paths=["c"], to="Desktop")
+
+    assert [each.status for each in (heavy, many, same, out)] == ["error"] * 4
+    assert heavy.content.startswith("Not copied: they are 2 files, 0.0 MB in all, the largest C:\\Users\\me\\B\\same.txt")
+    assert many.content.startswith("Not copied: that is more than 2 files; a call takes up to 2 files,")
+    assert "same name" in same.content and many.content == out.content
+    assert set(code_runner.files) == {"c/1.txt", "c/2.txt", "c/3.txt"} and len(host.files) == 5
+
+
 async def test_no_copy_is_made_while_the_user_has_the_desktop_and_an_approval_covers_one(executor, control, code_runner):
     host = Disk(**{"notes.txt": b"notes"})
     copy = await copies(host, control, executor, code_runner)
     executor.approve_next()
-    assert (await copy["copy_to_folder"](path="notes.txt")).status == "success"
+    assert (await copy["copy_to_folder"](paths=["notes.txt"])).status == "success"
     assert not executor.approved
     control.write("user", "took over")
     host.calls.clear()
 
-    held = await copy["copy_to_folder"](path="notes.txt", to="again.txt")
+    held = await copy["copy_to_folder"](paths=["notes.txt"], to="again.txt")
 
     assert held.status == "error" and "the user has control" in held.content
     assert "exec.run" not in host.sent() and "again.txt" not in code_runner.files

@@ -40,6 +40,9 @@ class CodeRunner(Protocol):
     async def has(self, thread: str, path: str, source: str | None = None) -> bool: ...  # from this run or a later one
     async def put(self, thread: str, path: str, data: bytes, source: str | None = None) -> bool: ...  # whether written
     async def read(self, thread: str, path: str) -> bytes: ...  # FileNotFoundError when missing
+    # Whether the path is a folder, and its files' (path, bytes): the file itself by its name, or up to `limit` of those
+    # beneath the folder by their paths from it. FileNotFoundError when missing.
+    async def listing(self, thread: str, path: str, limit: int) -> tuple[bool, list[tuple[str, int]]]: ...
     async def stop(self, task: str) -> None: ...  # the task's command running, if any
     async def delete(self, thread: str) -> None: ...  # the conversation's working folder and its files, if any
     async def close(self) -> None: ...
