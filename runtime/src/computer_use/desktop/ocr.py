@@ -37,3 +37,4 @@ class TextReader(Protocol):
     async def status(self) -> Status: ...  # whether the service answers and has its models loaded, for the settings page
     async def lines(self, png: bytes) -> list[Line]: ...  # exact text, line by line
     async def blocks(self, png: bytes) -> list[Block]: ...  # layout: tables, reading order, structure
+    async def html(self, png: bytes) -> str: ...  # the layout as an HTML fragment, without headers, footers, page numbers
