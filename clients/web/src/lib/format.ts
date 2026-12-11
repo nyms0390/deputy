@@ -50,6 +50,30 @@ const keys = (text: unknown) =>
     )
     .join("+")
 
+// A path as the working folder holds it: without the folder's own path, which an agent may write in front.
+function inFolder(path: string): string {
+  return path.replace(/^\/workspace\/[^/]+\//, "")
+}
+
+// A call as the agent made it, an argument a line, its pages as ranges; arguments left out are not shown.
+function callLines(args: Args): string {
+  return Object.entries(args)
+    .filter(([, value]) => value !== null && value !== undefined)
+    .map(
+      ([name, value]) =>
+        `${name}: ${
+          typeof value === "string"
+            ? value
+            : name === "pages"
+              ? pageRanges(value)
+              : name === "paths" && Array.isArray(value)
+                ? value.join(", ")
+                : JSON.stringify(value)
+        }`
+    )
+    .join("\n")
+}
+
 // Page numbers as ranges: [1, 2, 3, 7] as "1–3, 7".
 function pageRanges(pages: unknown): string {
   if (!Array.isArray(pages)) return ""
@@ -155,18 +179,23 @@ export function describeAction(
         icon: PencilIcon,
         label: say.code.write(String(args.path ?? "")),
       }
-    case "view_image":
+    // Several files, or the pages of a PDF; a call recorded before it took several has one path.
+    case "view_image": {
+      const paths = Array.isArray(args.paths)
+        ? args.paths.map((path) => inFolder(String(path)))
+        : [inFolder(String(args.path ?? ""))]
       return {
         icon: ScreenshotIcon,
-        label: say.code.view(String(args.path ?? "")),
+        label: say.code.view(paths.join(", "), pageRanges(args.pages)),
       }
+    }
     // OCR (tools/ocr.py): of a file in the working folder, by its pages and where the text went, or of the screen.
     case "ocr":
       return typeof args.path === "string"
         ? {
             icon: DocumentIcon,
             label: say.code.ocr(
-              args.path,
+              inFolder(args.path),
               pageRanges(args.pages),
               typeof args.save_to === "string" ? args.save_to : ""
             ),
@@ -231,7 +260,7 @@ function afterFirstLine(text: string) {
   return end < 0 ? "" : text.slice(end + 1)
 }
 
-/** Command output, written file or text read for the code and OCR steps. Omit exit code 0;
+/** Command output, written file, text read or the call made for the code, OCR and image steps. Omit exit code 0;
  * keep nonzero codes at the start. A failed command's first line is its error, shown apart, so only what it printed
  * after follows. Other steps have no code details. */
 export function stepCode(
@@ -254,24 +283,15 @@ export function stepCode(
     // The call as the agent made it, its pages as ranges, then the text read, or what was written when it saved the text to a file.
     case "ocr":
       return {
-        code: Object.entries(args)
-          .filter(([, value]) => value !== null && value !== undefined)
-          .map(
-            ([name, value]) =>
-              `${name}: ${
-                typeof value === "string"
-                  ? value
-                  : name === "pages"
-                    ? pageRanges(value)
-                    : JSON.stringify(value)
-              }`
-          )
-          .join("\n"),
+        code: callLines(args),
         output: (failed
           ? afterFirstLine(output ?? "")
           : (output ?? "")
         ).trimEnd(),
       }
+    // The call as the agent made it: the images themselves are the step's pictures.
+    case "view_image":
+      return { code: callLines(args), output: "" }
     default:
       return null
   }

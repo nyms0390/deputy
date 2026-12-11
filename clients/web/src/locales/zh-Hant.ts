@@ -238,7 +238,8 @@ export const zhHant = {
     code: {
       run: "執行指令",
       write: (path: string) => `寫入 ${path}`,
-      view: (path: string) => `查看 ${path}`,
+      view: (paths: string, pages: string) =>
+        `查看 ${paths}${pages ? `，第 ${pages} 頁` : ""}`,
       ocr: (path: string, pages: string, saved: string) =>
         `辨識 ${path} 的文字${pages ? `，第 ${pages} 頁` : ""}${saved ? `，存到 ${saved}` : ""}`,
     },

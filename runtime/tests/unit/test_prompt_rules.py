@@ -34,6 +34,7 @@ SYSTEM_PROMPTS = {
 # Rule 4: numbers a text may spell out, as they are no limit kept in a constant; any other comes from its constant.
 SPELLED = {
     "tools/coding.py bash": {"3"},  # Python 3
+    "tools/coding.py view_image": {"1"},  # page numbering starts at 1
     "prompts/main.py STEP_ID": {"1", "2"},  # example ids
     "prompts/main.py STEP_TITLE": {"7"},  # lengths to aim for, which nothing enforces
     "prompts/main.py TITLE": {"5"},

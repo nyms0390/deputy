@@ -218,7 +218,7 @@ export const en: Messages = {
     code: {
       run: "Run a command",
       write: (path) => `Write ${path}`,
-      view: (path) => `View ${path}`,
+      view: (paths, pages) => `View ${paths}${pages ? `, pages ${pages}` : ""}`,
       ocr: (path, pages, saved) =>
         `Read text in ${path}${pages ? `, pages ${pages}` : ""}${saved ? `, saved to ${saved}` : ""}`,
     },
