@@ -878,3 +878,39 @@ async def test_work_handed_over_while_tasks_run_spreads_it_and_is_not_a_retry(
     ended = [id for id, state in task_states(settings, result.run) if state == "ended"]
     long = next(e["id"] for e in events_of(settings, result.run) if e["type"] == "task" and e["brief"] == "Sum the long file.")
     assert sorted(ended) == ["t1", "t2", "t3", "t4"] and ended[-1] == long
+
+
+def test_what_bash_says_the_environment_has_is_what_the_image_installs(code_runner):
+    bash = next(tool for tool in coding_tools(code_runner, "t1", lambda: "k1") if tool.name == "bash")
+    image = (Path(__file__).parents[3] / "code-runner" / "Dockerfile").read_text()
+    # The name the description gives each library or command, and the package the image installs it from.
+    packages = {
+        "numpy": "numpy==", "pandas": "pandas==", "openpyxl": "openpyxl==", "xlrd": "xlrd==",
+        "python-docx": "python-docx==", "python-pptx": "python-pptx==", "pypdfium2": "pypdfium2==",
+        "olefile": "olefile==", "oxmsg": "python-oxmsg==", "Pillow": "pillow==", "pillow_heif": "pillow-heif==",
+        "7z command": " 7zip ", "Noto fonts": " fonts-noto-cjk ", "LibreOffice": " libreoffice-writer-nogui ",
+    }
+    for said, package in packages.items():
+        assert said in bash.description and package in image, said
+
+
+@pytest.mark.skipif(not landlocked(), reason="needs Landlock, as the runner's kernel has")
+def test_a_command_makes_only_sockets_in_the_shared_tmp(server):
+    script = (
+        "import os, socket\n"
+        "path = f'/tmp/cu-test-{os.getpid()}.sock'\n"
+        "socket.socket(socket.AF_UNIX).bind(path); os.unlink(path); print('socket')\n"
+        "for attempt in (lambda: open(path + '.txt', 'w'), lambda: os.listdir('/tmp'), lambda: os.mkdir(path + '.d')):\n"
+        "    try: attempt(); print('allowed')\n"
+        "    except PermissionError: print('refused')\n"
+    )
+    server.write("t1", "probe.py", script)
+    assert server.run("t1", "k1", "python3 probe.py", 20)["output"] == "socket\nrefused\nrefused\nrefused\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the runner is Linux")
+def test_a_commands_home_and_temporary_folder_are_its_working_folder_as_bash_says(server, tmp_path, code_runner):
+    bash = next(tool for tool in coding_tools(code_runner, "t1", lambda: "k1") if tool.name == "bash")
+    assert "only in this folder, which is also their HOME and TMPDIR; nothing can be written in /tmp" in bash.description
+    script = "echo $HOME; echo $TMPDIR; python3 -c 'import tempfile; print(tempfile.gettempdir())'"
+    assert server.run("t1", "k1", script, 10)["output"] == f"{tmp_path / 't1'}\n" * 3

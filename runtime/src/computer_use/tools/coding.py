@@ -100,10 +100,13 @@ def coding_tools(
 
     @tool(description=(
         f"Run commands with bash in your working folder, {folder}, in a Linux environment of your own. It has Python 3 "
-        "with numpy, pandas, openpyxl, python-docx, python-pptx, pypdfium2, Pillow and pillow_heif (HEIC opens after "
-        "pillow_heif.register_heif_opener()), and no font with Chinese characters. It is offline, and cannot reach the "
+        "with numpy, pandas, openpyxl, xlrd (.xls), python-docx, python-pptx, pypdfium2, olefile, oxmsg (Outlook .msg), "
+        "Pillow and pillow_heif (HEIC opens after pillow_heif.register_heif_opener()), the 7z command, LibreOffice "
+        "(soffice --headless --convert-to docx, pptx, xlsx or pdf: it reads .doc and .ppt, and turns an Office file "
+        "into PDF pages), and Noto fonts for Chinese, Japanese and Korean. It is offline, and cannot reach the "
         "user's computers or their files. The folder's files stay for later turns of the conversation; what the user attached "
-        f"is in {folder}/{ATTACHMENTS_DIR}. Each call starts afresh in the folder: files stay, variables and cd do not. "
+        f"is in {folder}/{ATTACHMENTS_DIR}. Commands write files only in this folder, which is also their HOME and "
+        "TMPDIR; nothing can be written in /tmp. Each call starts afresh in the folder: files stay, variables and cd do not. "
         "Returns the exit code and what the commands printed, stdout and stderr together, cut in the middle when long. "
         "Commands still running when the timeout ends are stopped. A file in the folder that your reply links in "
         f"Markdown by its full path, such as [primes.txt](sandbox:{folder}/primes.txt), is one the user downloads from "
