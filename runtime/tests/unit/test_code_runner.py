@@ -471,6 +471,37 @@ def test_a_folder_whose_record_is_broken_or_gone_starts_its_idle_days_anew(serve
     assert all(time.time() - server.load(thread)["used"] < 60 for thread in ("broken", "gone"))
 
 
+def test_a_listing_names_a_file_or_the_files_beneath_a_folder_and_none_through_a_symlink(server, tmp_path):
+    server.write("t1", "out/a.csv", "12")
+    server.write("t1", "out/deep/b.csv", "345")
+    server.write("t1", "top.txt", "t")
+    (tmp_path / "t1" / "out" / "link").symlink_to("/etc/hostname")
+    (tmp_path / "t1" / "out" / "etc").symlink_to("/etc")
+
+    assert server.listing("t1", "out", 10) == {"folder": True, "files": [
+        {"path": "a.csv", "bytes": 2}, {"path": "deep/b.csv", "bytes": 3}]}
+    assert server.listing("t1", "/workspace/t1/out/a.csv".replace("/workspace", str(tmp_path)), 10) == {
+        "folder": False, "files": [{"path": "a.csv", "bytes": 2}]}
+    assert len(server.listing("t1", ".", 2)["files"]) == 2
+    with pytest.raises(FileNotFoundError):
+        server.listing("t1", "gone", 10)
+    with pytest.raises(FileNotFoundError):
+        server.listing("t9", "out", 10)
+    with pytest.raises(ValueError):
+        server.listing("t1", "../t2/out", 10)
+    assert not (tmp_path / "t9").exists()
+
+
+async def test_the_runtime_reads_a_listing_from_the_code_runner():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/files/list" and dict(request.url.params) == {"thread": "t1", "path": "out", "limit": "5"}
+        return httpx.Response(200, json={"folder": True, "files": [{"path": "a.csv", "bytes": 2}]})
+
+    assert await runner_with(handler).listing("t1", "out", 5) == (True, [("a.csv", 2)])
+    with pytest.raises(FileNotFoundError):
+        await runner_with(lambda request: httpx.Response(404, json={"error": "no"})).listing("t1", "gone", 5)
+
+
 def test_a_full_disk_still_lets_a_command_free_space_and_a_file_download(server, monkeypatch):
     server.write("t1", "big.bin", "x")
     server.write("t1", "report.csv", "kept")

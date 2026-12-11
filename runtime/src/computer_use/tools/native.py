@@ -48,12 +48,17 @@ def command_tools(commands: Commands) -> list[BaseTool]:
     return [run_command]
 
 
-# The largest file copied between a computer and the working folder.
+# The most one copy call moves between a computer and the working folder, in bytes and in files.
 MAX_COPY_BYTES = 20 * 2**20
+MAX_COPY_FILES = 100
 # A copy goes through the host's commands in pieces: one command returns the last 64 KiB it printed and takes 32,000
 # characters, so a piece read is 48,000 characters of base64 and a piece written 28,000.
 READ_BYTES = 36_000
 WRITE_BYTES = 21_000
+MAX_COMMAND = 32_000
+# A host that has file.read and file.write moves a file itself, this much a call at most (its own limit): no process
+# for each piece.
+FILE_BYTES = 512 * 1024
 COPY_SECONDS = 60  # for each piece
 
 
@@ -63,6 +68,10 @@ class CopyFailed(Exception):
     def __init__(self, result: ActionResult):
         super().__init__(result.text)
         self.result = result
+
+
+def stopped(why: str) -> CopyFailed:
+    return CopyFailed(ActionResult(False, f"Not copied: {why}"))
 
 
 def quoted(text: str) -> str:
@@ -77,122 +86,244 @@ async def powershell(commands: Commands, command: str) -> str:
         raise CopyFailed(result)
     output = (result.get("output") or "").strip()
     if result.get("state") != "succeeded" or result.get("exitCode") != 0 or result.get("error"):
-        raise CopyFailed(ActionResult(False, f"Not copied: the computer answered: {result.get('error') or output or result.get('state')}"))
+        raise stopped(f"the computer answered: {result.get('error') or output or result.get('state')}")
     return output
+
+
+async def host_call(commands: Commands, method: str, args: dict) -> dict:
+    """What a file call of the host's returned; CopyFailed when it was not sent or failed."""
+    result = await commands.host(method, args, COPY_SECONDS)
+    if isinstance(result, ActionResult):
+        raise CopyFailed(result)
+    return result
 
 
 # The full path of a path as PowerShell reads it, from the user's profile folder when it is relative.
 FULL_PATH = "$p = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath({path}); "
+# One line for each file at the paths, hidden ones too: its size, its name (from its folder's name down, for a file
+# beneath a folder that was named) and its full path. One more than a call takes at most, to tell when there are more.
+LISTED = (
+    "& {{ foreach ($q in @({paths})) {{ " + FULL_PATH.format(path="$q")
+    + "$i = Get-Item -LiteralPath $p -Force -ErrorAction Stop; "
+    + 'if (-not $i.PSIsContainer) {{ "$($i.Length)|$($i.Name)|$($i.FullName)" }} '
+    + "elseif (-not $i.Parent) {{ throw 'It is a whole drive: name a folder on it.' }} "
+    + "else {{ $r = $i.FullName.TrimEnd('\\'); "
+    + "Get-ChildItem -LiteralPath $r -Recurse -File -Force -ErrorAction Stop | "
+    + 'ForEach-Object {{ "$($_.Length)|$($i.Name)\\$($_.FullName.Substring($r.Length + 1))|$($_.FullName)" }} }} '
+    + "}} }} | Select-Object -First {most}"
+)
 
 
 def megabytes(count: int) -> str:
     return f"{count / 2**20:.1f} MB"
 
 
+def within(files: list[tuple[int, str]], limit: str) -> None:
+    """CopyFailed unless a call takes these (bytes, name): some, no more than MAX_COPY_FILES or MAX_COPY_BYTES in all."""
+    if not files:
+        raise stopped("there are no files there.")
+    if len(files) > MAX_COPY_FILES:
+        raise stopped(f"that is more than {MAX_COPY_FILES} files; a call takes up to {MAX_COPY_FILES} files, {limit} in all.")
+    total = sum(size for size, _ in files)
+    if total > MAX_COPY_BYTES and len(files) == 1:
+        raise stopped(f"{files[0][1]} is {megabytes(total)}; a call takes up to {limit}.")
+    if total > MAX_COPY_BYTES:
+        size, largest = max(files)
+        raise stopped(f"they are {len(files)} files, {megabytes(total)} in all, the largest {largest} "
+                      f"({megabytes(size)}); a call takes up to {limit}.")
+
+
+def told(done: list[str], total: int, where: str) -> str:
+    """What a copy of several files says: how many, how much, and where each is."""
+    return f"Copied {len(done)} files ({megabytes(total)}) to {where}:\n" + "\n".join(done)
+
+
 def file_tools(commands: Commands, runner: CodeRunner, thread: str, source: str) -> list[BaseTool]:
-    """Copies of one file between this Windows computer and the conversation's folder on the code runner, which the
-    main agent's code tools work in. `source`: the task's log, which the folder keeps the file under."""
+    """Copies of files between this Windows computer and the conversation's folder on the code runner, which the main
+    agent's code tools work in. `source`: the task's log, which the folder keeps the files under."""
     limit = megabytes(MAX_COPY_BYTES)
     folder = f"/workspace/{thread}"
 
+    async def fetched(full: str, size: int) -> bytes:
+        """The file's bytes, read off the computer in pieces."""
+        data = bytearray()
+        while commands.offers("file.read") and len(data) < size:
+            piece = await host_call(commands, "file.read", {"path": full, "offset": len(data), "length": FILE_BYTES})
+            try:
+                read = base64.b64decode(piece["data"], validate=True)
+            except (KeyError, TypeError, binascii.Error):
+                raise stopped(f"a piece of {full} came back unreadable.") from None
+            if not read:
+                raise stopped(f"{full} changed while it was read.")
+            data += read
+        while len(data) < size:
+            piece = await powershell(commands, (
+                f"$f = [IO.File]::OpenRead({quoted(full)}); "
+                f"try {{ $f.Position = {len(data)}; $b = New-Object byte[] {READ_BYTES}; "
+                f"$n = $f.Read($b, 0, {READ_BYTES}); [Convert]::ToBase64String($b, 0, $n) }} finally {{ $f.Close() }}"
+            ))
+            try:
+                read = base64.b64decode("".join(piece.split()), validate=True)
+            except binascii.Error:
+                raise stopped(f"a piece of {full} came back unreadable.") from None
+            if not read:  # shorter than it was: it changed meanwhile
+                raise stopped(f"{full} changed while it was read.")
+            data += read
+        return bytes(data[:size])
+
+    async def stored(to: str, data: bytes) -> str:
+        """The full path the bytes were written to on the computer, in pieces, its folder made when missing."""
+        named = (FULL_PATH.format(path=quoted(to))
+                 + "if (Test-Path -LiteralPath $p -PathType Container) { throw 'It is a folder: give the file name too.' }; ")
+        if commands.offers("file.write"):
+            full = await powershell(commands, named + "$p")
+            written = None
+            for start in range(0, max(len(data), 1), FILE_BYTES):
+                piece = base64.b64encode(data[start:start + FILE_BYTES]).decode()
+                written = await host_call(commands, "file.write", {"path": full, "data": piece, "append": start > 0})
+            if written.get("size") != len(data):
+                raise CopyFailed(ActionResult(False, f"Not copied whole: {full} holds {written.get('size')} of {len(data)} bytes."))
+            return full
+        full = await powershell(commands, (
+            named + "$null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)); "
+            + "[IO.File]::WriteAllBytes($p, (New-Object byte[] 0)); $p"
+        ))
+        for start in range(0, len(data), WRITE_BYTES):
+            piece = base64.b64encode(data[start:start + WRITE_BYTES]).decode()
+            await powershell(commands, (
+                f"$b = [Convert]::FromBase64String('{piece}'); "
+                f"$f = [IO.File]::Open({quoted(full)}, [IO.FileMode]::Append); "
+                "try { $f.Write($b, 0, $b.Length) } finally { $f.Close() }"
+            ))
+        written = await powershell(commands, f"(Get-Item -LiteralPath {quoted(full)}).Length")
+        if written != str(len(data)):
+            raise CopyFailed(ActionResult(False, f"Not copied whole: {full} holds {written} of {len(data)} bytes."))
+        return full
+
+    def partly(failed: CopyFailed, done: list[str]) -> ActionResult:
+        """The failure, with the files copied before it: they stay where they were put."""
+        if not done:
+            return failed.result
+        return replace(failed.result, text=f"{failed.result.text}\nCopied before that:\n" + "\n".join(done))
+
     @tool(description=(
-        "Copy a file from this computer into the conversation's working folder: a folder outside this computer, where "
-        f"the main agent runs code on files and from which the user can download them. Takes a file up to {limit}. "
-        "Returns the copy's path in the folder and its size. The same rules apply as to mouse and keyboard: set "
-        "needs_confirmation as you would for the same change made by hand."
+        "Copy files from this computer into the conversation's working folder: a folder outside this computer, where "
+        "the main agent runs code on files and from which the user can download them. A folder is copied with every "
+        f"file beneath it, hidden ones too, under its own name. Takes up to {MAX_COPY_FILES} files a call, {limit} in "
+        "all, and copies none when they are more. Returns each copy's path in the folder. The same rules apply as to "
+        "mouse and keyboard: set needs_confirmation as you would for the same change made by hand."
     ))
     async def copy_to_folder(
-        path: Annotated[str, Field(min_length=1, description="The file on this computer; from the user's profile folder when relative.")],
-        to: Annotated[str | None, Field(description="Its path in the working folder; its own name there when omitted.")] = None,
+        paths: Annotated[list[str], Field(min_length=1, max_length=MAX_COPY_FILES, description=(
+            "Files and folders on this computer; from the user's profile folder when relative."
+        ))],
+        to: Annotated[str | None, Field(description=(
+            "For one file, its path in the working folder; for several or a folder, the folder there they go under. "
+            "Omitted, each keeps its own name at the top of the working folder."
+        ))] = None,
         *,
         call_id: CallId,
         needs_confirmation: NeedsConfirmationArg,
         consequence: ConsequenceArg = None,
     ) -> ToolMessage:
+        done: list[str] = []
         try:
-            found = await powershell(commands, (
-                FULL_PATH.format(path=quoted(path))
-                + "$i = Get-Item -LiteralPath $p -ErrorAction Stop; "
-                + "if ($i.PSIsContainer) { throw 'It is a folder, not a file.' }; "
-                + '"$($i.Length)|$($i.FullName)"'
-            ))
-            length, _, full = found.partition("|")
-            if not length.isdigit() or not full:
-                raise CopyFailed(ActionResult(False, f"Not copied: the computer answered: {found}"))
-            size = int(length)
-            if size > MAX_COPY_BYTES:
-                raise CopyFailed(ActionResult(False, f"Not copied: {full} is {megabytes(size)}; a copy takes up to {limit}."))
-            data = bytearray()
-            while len(data) < size:
-                piece = await powershell(commands, (
-                    f"$f = [IO.File]::OpenRead({quoted(full)}); "
-                    f"try {{ $f.Position = {len(data)}; $b = New-Object byte[] {READ_BYTES}; "
-                    f"$n = $f.Read($b, 0, {READ_BYTES}); [Convert]::ToBase64String($b, 0, $n) }} finally {{ $f.Close() }}"
-                ))
+            command = LISTED.format(paths=", ".join(quoted(path) for path in paths), most=MAX_COPY_FILES + 1)
+            if len(command) > MAX_COMMAND:
+                raise stopped("the paths are too long for one call; name fewer.")
+            files = []
+            for line in (await powershell(commands, command)).splitlines():
+                length, name, full = (line.strip().split("|", 2) + ["", ""])[:3]
+                if not length.isdigit() or not name or not full:
+                    raise stopped(f"the computer answered: {line}")
+                files.append((int(length), name.replace("\\", "/"), full))
+            within([(size, full) for size, _, full in files], limit)
+            one = len(paths) == 1 and len(files) == 1 and "/" not in files[0][1]
+            names = [to if one and to else posixpath.join(to or "", name) for _, name, _ in files]
+            if len(set(names)) < len(names):
+                raise stopped("two of them have the same name and would land on one path; copy them in separate calls.")
+            for (size, _, full), name in zip(files, names):
+                data = await fetched(full, size)
                 try:
-                    read = base64.b64decode("".join(piece.split()), validate=True)
-                except binascii.Error:
-                    raise CopyFailed(ActionResult(False, f"Not copied: a piece of {full} came back unreadable.")) from None
-                if not read:  # shorter than it was: it changed meanwhile
-                    raise CopyFailed(ActionResult(False, f"Not copied: {full} changed while it was read."))
-                data += read
-            name = to or full.replace("\\", "/").rsplit("/", 1)[-1]
-            try:
-                await runner.put(thread, name, bytes(data[:size]), source)
-            except ValueError as refused:
-                raise CopyFailed(ActionResult(False, f"Not copied: {refused}.")) from None
-            except CodeRunnerError as error:
-                raise CopyFailed(ActionResult(False, f"Not copied: the working folder could not be used: {error}")) from None
-            there = name if name.startswith("/") else posixpath.join(folder, name)
-            result = ActionResult(True, f"Copied {full} ({megabytes(size)}) to {there} in the working folder.")
+                    await runner.put(thread, name, data, source)
+                except ValueError as refused:
+                    raise stopped(f"{refused}.") from None
+                except CodeRunnerError as error:
+                    raise stopped(f"the working folder could not be used: {error}") from None
+                done.append(name if name.startswith("/") else posixpath.join(folder, name))
+            if one:
+                size, _, full = files[0]
+                result = ActionResult(True, f"Copied {full} ({megabytes(size)}) to {done[0]} in the working folder.")
+            else:
+                result = ActionResult(True, told(done, sum(size for size, _, _ in files), "the working folder"))
         except CopyFailed as failed:
-            result = failed.result
+            result = partly(failed, done)
         finally:
             commands.done()
         return reply(result, call_id, "copy_to_folder")
 
     @tool(description=(
-        "Copy a file from the conversation's working folder onto this computer, replacing any file at that path. "
-        f"Takes a file up to {limit}. Returns the copy's full path on this computer and its size. The same rules apply "
-        "as to mouse and keyboard: set needs_confirmation as you would for the same change made by hand."
+        "Copy files from the conversation's working folder onto this computer, replacing any file at the same path and "
+        "making folders that are missing. A folder is copied with every file beneath it, under its own name. Takes up "
+        f"to {MAX_COPY_FILES} files a call, {limit} in all, and copies none when they are more. Returns each copy's "
+        "full path on this computer. The same rules apply as to mouse and keyboard: set needs_confirmation as you "
+        "would for the same change made by hand."
     ))
     async def copy_from_folder(
-        path: Annotated[str, Field(min_length=1, description="The file's path in the working folder.")],
-        to: Annotated[str, Field(min_length=1, description="Where it goes on this computer, with its file name; from the user's profile folder when relative.")],
+        paths: Annotated[list[str], Field(min_length=1, max_length=MAX_COPY_FILES, description=(
+            "Files and folders in the working folder."
+        ))],
+        to: Annotated[str, Field(min_length=1, description=(
+            "For one file, where it goes on this computer, with its file name; for several or a folder, the folder "
+            "here they go under. From the user's profile folder when relative."
+        ))],
         *,
         call_id: CallId,
         needs_confirmation: NeedsConfirmationArg,
         consequence: ConsequenceArg = None,
     ) -> ToolMessage:
+        done: list[str] = []
         try:
-            try:
-                data = await runner.read(thread, path)
-            except FileNotFoundError:
-                raise CopyFailed(ActionResult(False, f"Not copied: there is no {path} in the working folder.")) from None
-            except ValueError as refused:
-                raise CopyFailed(ActionResult(False, f"Not copied: {refused}.")) from None
-            except CodeRunnerError as error:
-                raise CopyFailed(ActionResult(False, f"Not copied: the working folder could not be used: {error}")) from None
-            if len(data) > MAX_COPY_BYTES:
-                raise CopyFailed(ActionResult(False, f"Not copied: {path} is {megabytes(len(data))}; a copy takes up to {limit}."))
-            full = await powershell(commands, (
-                FULL_PATH.format(path=quoted(to))
-                + "if (Test-Path -LiteralPath $p -PathType Container) { throw 'It is a folder: give the file name too.' }; "
-                + "[IO.File]::WriteAllBytes($p, (New-Object byte[] 0)); $p"
-            ))
-            for start in range(0, len(data), WRITE_BYTES):
-                piece = base64.b64encode(data[start:start + WRITE_BYTES]).decode()
-                await powershell(commands, (
-                    f"$b = [Convert]::FromBase64String('{piece}'); "
-                    f"$f = [IO.File]::Open({quoted(full)}, [IO.FileMode]::Append); "
-                    "try { $f.Write($b, 0, $b.Length) } finally { $f.Close() }"
-                ))
-            written = await powershell(commands, f"(Get-Item -LiteralPath {quoted(full)}).Length")
-            if written != str(len(data)):
-                raise CopyFailed(ActionResult(False, f"Not copied whole: {full} holds {written} of {len(data)} bytes."))
-            result = ActionResult(True, f"Copied {path} ({megabytes(len(data))}) to {full} on this computer.")
+            files, one = [], False  # (bytes, its path in the working folder, its name beneath `to`)
+            for path in paths:
+                try:
+                    is_folder, found = await runner.listing(thread, path, MAX_COPY_FILES + 1)
+                except FileNotFoundError:
+                    raise stopped(f"there is no {path} in the working folder.") from None
+                except ValueError as refused:
+                    raise stopped(f"{refused}.") from None
+                except CodeRunnerError as error:
+                    raise stopped(f"the working folder could not be used: {error}") from None
+                top = posixpath.basename(posixpath.normpath(path)).removeprefix(".")
+                for name, size in found:
+                    files.append((size, posixpath.join(path, name), posixpath.join(top, name)) if is_folder
+                                 else (size, path, name))
+                one = len(paths) == 1 and not is_folder
+                if len(files) > MAX_COPY_FILES:
+                    break
+            within([(size, path) for size, path, _ in files], limit)
+            names = [name for _, _, name in files]
+            if len(set(names)) < len(names):
+                raise stopped("two of them have the same name and would land on one path; copy them in separate calls.")
+            for size, path, name in files:
+                try:
+                    data = await runner.read(thread, path)
+                except FileNotFoundError:
+                    raise stopped(f"there is no {path} in the working folder.") from None
+                except ValueError as refused:
+                    raise stopped(f"{refused}.") from None
+                except CodeRunnerError as error:
+                    raise stopped(f"the working folder could not be used: {error}") from None
+                if len(data) > MAX_COPY_BYTES:  # it grew since it was listed
+                    raise stopped(f"{path} is {megabytes(len(data))}; a call takes up to {limit}.")
+                done.append(await stored(to if one else to.rstrip("\\/") + "\\" + name.replace("/", "\\"), data))
+            if one:
+                size, path, _ = files[0]
+                result = ActionResult(True, f"Copied {path} ({megabytes(size)}) to {done[0]} on this computer.")
+            else:
+                result = ActionResult(True, told(done, sum(size for size, _, _ in files), "this computer"))
         except CopyFailed as failed:
-            result = failed.result
+            result = partly(failed, done)
         finally:
             commands.done()
         return reply(result, call_id, "copy_from_folder")

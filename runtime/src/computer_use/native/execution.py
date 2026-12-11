@@ -65,18 +65,25 @@ class Commands:
         """A command the runtime runs for a tool of its own (tools.native's file copies): its result as the host
         returned it, with no screen after it; or why it was not sent or its outcome is unknown. The caller ends its
         tool call with `done`."""
+        return await self.host("exec.run", {"command": command, "timeoutMs": timeout * 1000}, timeout)
+
+    def offers(self, method: str) -> bool:
+        """Whether the host said it has the method when the lease was taken; older hosts lack the file calls."""
+        return method in self.lease.capabilities
+
+    async def host(self, method: str, args: dict, timeout: int) -> dict | ActionResult:
+        """A call of the host's the runtime makes for a tool of its own, as `quiet` makes a command."""
         if held := await self.executor.held():
             return held
         target = self.lease.target
         if target is None:
             return ActionResult(False, f"Not executed: Windows tools are unavailable right now ({self.lease.problem}).")
-        args = {"command": command, "timeoutMs": timeout * 1000}
         try:
-            return await self.lease.channel.call("exec.run", target, args, timeout=timeout + REPLY_MARGIN_SECONDS)
+            return await self.lease.channel.call(method, target, args, timeout=timeout + REPLY_MARGIN_SECONDS)
         except HostError as error:
             if not error.sent:
                 return ActionResult(False, f"Not executed: {error}")
-            return ActionResult(False, f"Outcome unknown: the command may have run ({error}).")
+            return ActionResult(False, f"Outcome unknown: the call may have run ({error}).")
 
     def done(self) -> None:
         """A tool call made of quiet commands has ended: its approval is spent, and the screen is shown before the
