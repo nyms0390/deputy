@@ -1,7 +1,9 @@
-"""TextReader over a PaddleOCR inference server: PP-OCR for text lines, PaddleOCR-VL for layout.
+"""TextReader over a PaddleOCR inference server: PP-OCR for text lines, PaddleOCR-VL for layout and HTML.
 
-Each endpoint takes one image as a multipart upload and answers with a list of pages, each `{"res": {...}}`: text
-lines in `rec_texts`, `rec_scores` and `rec_boxes`, layout blocks in `parsing_res_list`."""
+Each endpoint takes one image as a multipart upload. The raw ones answer with a list of pages, each `{"res": {...}}`:
+text lines in `rec_texts`, `rec_scores` and `rec_boxes`, layout blocks in `parsing_res_list`. The HTML one answers
+with an HTML fragment that the server renders from the same layout blocks, leaving out headers, footers and page
+numbers."""
 
 import logging
 import math
@@ -15,6 +17,7 @@ from computer_use.desktop.ocr import Block, Box, Line, OcrError
 
 TEXT_PATH = "/infer/v6/raw"
 LAYOUT_PATH = "/infer/vl/raw"
+HTML_PATH = "/infer/vl/html"
 # The server runs one request per model at a time and queues the rest; layout on a full screen takes seconds.
 TIMEOUT_SECONDS = 120
 # The server's request log tells callers apart by this header.
@@ -66,32 +69,43 @@ class PaddleOcrReader:
     async def blocks(self, png: bytes) -> list[Block]:
         return await self._read(LAYOUT_PATH, png, _blocks)
 
-    async def _read[T](self, path: str, png: bytes, parse: Callable[[list[dict]], list[T]]) -> list[T]:
-        """The image read at `path`; a failure is also logged, with the cause the model is not told."""
+    async def html(self, png: bytes) -> str:
+        return await self._read(HTML_PATH, png, None)
+
+    async def _read[T](self, path: str, png: bytes, parse: Callable[[list[dict]], T] | None) -> T | str:
+        """The image read at `path`, parsed from its pages, or the answer's text without `parse`; a failure is also
+        logged, with the cause the model is not told."""
         try:
-            return parse(await self._pages(path, png))
+            response = await self._post(path, png)
+            return response.text if parse is None else parse(_pages(response))
         except OcrError as error:
             cause = f" ({type(error.__cause__).__name__}: {error.__cause__})" if error.__cause__ else ""
             logger.warning("OCR request to %s%s failed: %s%s", self.url.rstrip("/"), path, error, cause)
             raise
 
-    async def _pages(self, path: str, png: bytes) -> list[dict]:
+    async def _post(self, path: str, png: bytes) -> httpx.Response:
         try:
             response = await self._http.post(path, files={"file": ("screen.png", png, "image/png")})
         except httpx.HTTPError as error:
             raise OcrError(f"the OCR service could not be reached ({type(error).__name__})") from error
         if response.status_code in (429, 503):
             raise OcrError(f"the OCR service is busy or its model is not loaded (HTTP {response.status_code})")
+        if response.status_code == 404:  # a server from before this endpoint
+            raise OcrError(f"the OCR service at this address does not offer {path} (HTTP 404)")
         if response.status_code != 200:
             raise OcrError(f"the OCR service refused the image (HTTP {response.status_code})")
-        try:
-            pages = response.json()
-        except ValueError:
-            raise OcrError("the OCR service answered with something other than JSON") from None
-        if not isinstance(pages, list) or not all(isinstance(page, dict) and isinstance(page.get("res"), dict)
-                                                  for page in pages):
-            raise OcrError("the OCR service answered without a list of page results")
-        return [page["res"] for page in pages]
+        return response
+
+
+def _pages(response: httpx.Response) -> list[dict]:
+    try:
+        pages = response.json()
+    except ValueError:
+        raise OcrError("the OCR service answered with something other than JSON") from None
+    if not isinstance(pages, list) or not all(isinstance(page, dict) and isinstance(page.get("res"), dict)
+                                              for page in pages):
+        raise OcrError("the OCR service answered without a list of page results")
+    return [page["res"] for page in pages]
 
 
 def _lines(pages: list[dict]) -> list[Line]:

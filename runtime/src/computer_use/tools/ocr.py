@@ -1,8 +1,9 @@
 """Model-facing OCR through a text reader, as one tool for each agent: exact text lines or layout, read off the
-desktop for the computer agent, and off PDFs, images and Office files' pictures in the working folder for the main
-agent."""
+desktop for the computer agent, and those or HTML off PDFs, images and Office files' pictures in the working folder for
+the main agent."""
 
 import asyncio
+import html
 import io
 import json
 import re
@@ -36,9 +37,14 @@ OFFICE_MEDIA = re.compile(r"(word|xl|ppt)/media/[^/]+$")
 MAX_PICTURE_BYTES = 50 * 2**20
 
 
-ModeArg = Annotated[Literal["text", "layout"], Field(description=(
-    "text: each line's exact characters, from a text model. layout: titles, paragraphs and tables (tables as HTML) "
-    "in reading order, from a slower document model"
+MODES = ("text: each line's exact characters, from a text model. layout: titles, paragraphs and tables (tables as "
+         "HTML) in reading order, from a slower document model")
+ModeArg = Annotated[Literal["text", "layout"], Field(description=MODES)]
+
+
+FileModeArg = Annotated[Literal["text", "layout", "html"], Field(description=(
+    f"{MODES}. html: what layout finds as HTML headings, paragraphs and tables, leaving out page headers, footers, "
+    "page numbers and footnotes; with save_to, one HTML document"
 ))]
 
 
@@ -115,7 +121,7 @@ PagesArg = Annotated[list[int] | None, Field(description=(
     "save_to; omit for all of them when there are no more"
 ))]
 SaveArg = Annotated[str | None, Field(description=(
-    "A text file in your working folder that gets the result in place of the reply, which then says only what was "
+    "A file in your working folder that gets the result in place of the reply, which then says only what was "
     "written; a file already there is replaced"
 ))]
 
@@ -130,14 +136,14 @@ def file_ocr_tools(
     async def ocr(
         path: Annotated[str, Field(description="A PDF, an image, or a Word, Excel or PowerPoint file in your working folder.")],
         pages: PagesArg = None,
-        mode: ModeArg = "text",
+        mode: FileModeArg = "text",
         save_to: SaveArg = None,
     ) -> str:
         """Read the pages of a PDF, an image, or the pictures embedded in a .docx, .xlsx or .pptx file with an OCR
         model.
 
         Use it for scanned pages and pictures of text, which extracting a file's text misses or garbles. Use mode text
-        for exact characters and mode layout for tables and structure. An Office file's pictures are numbered in the
+        for exact characters, mode layout for tables and structure, and mode html for the pages as HTML. An Office file's pictures are numbered in the
         order of their names in the file, not where they appear in it. Lines marked unsure scored low, so check them,
         such as with view_image, before relying on their characters.
         """
@@ -151,20 +157,29 @@ def file_ocr_tools(
             raise ToolException(f"Not executed: {refused}.")
         except CodeRunnerError as error:
             raise ToolException(f"Not executed: the code runner could not be used: {error}")
+        document = mode == "html" and bool(save_to)
         parts, failed = [], ""
         for name, png in await asyncio.to_thread(file_images, path, data, pages, bool(save_to)):
             if isinstance(png, str):  # why this picture is not read
-                parts.append(f"{name}: {png}")
+                parts.append(f"<!-- {_comment(f'{name}: {png}')} -->" if document else f"{name}: {png}")
                 continue
             try:
-                found = page_text(await reader.lines(png)) if mode == "text" else page_layout(await reader.blocks(png))
+                if mode == "text":
+                    found = page_text(await reader.lines(png))
+                elif mode == "layout":
+                    found = page_layout(await reader.blocks(png))
+                else:
+                    found = (await reader.html(png)).strip()
             except OcrError as error:
                 failed = f"OCR failed on {name}: {error}."
                 if save_to and parts:  # what was read before it is kept
                     break
                 raise ToolException(failed)
-            parts.append(f"{name}:\n{found}")
-        text = "\n\n".join(parts)
+            if document:
+                parts.append(f"<!-- {_comment(name)} -->\n{found}".rstrip())
+            else:
+                parts.append(f"{name}:\n{found or 'No text found.'}")
+        text = html_document(path, parts) if document else "\n\n".join(parts)
         if not save_to:
             return text
         try:
@@ -173,9 +188,14 @@ def file_ocr_tools(
             raise ToolException(f"Not saved: {refused}.")
         except CodeRunnerError as error:
             raise ToolException(f"Not saved: the code runner could not be used: {error}")
-        first = parts[0].split(":", 1)[0]
-        said = (f"{wrote} It holds what was read of {len(parts)} of {path}'s pages or pictures, each under a line "
-                f'with its name, the first "{first}:".')
+        if document:
+            first = parts[0].split(" -->", 1)[0]
+            said = (f"{wrote} It is an HTML document of what was read of {len(parts)} of {path}'s pages or pictures, "
+                    f'each after a comment with its name, the first "{first} -->".')
+        else:
+            first = parts[0].split(":", 1)[0]
+            said = (f"{wrote} It holds what was read of {len(parts)} of {path}'s pages or pictures, each under a line "
+                    f'with its name, the first "{first}:".')
         return f"{said}\n{failed} Nothing after it was read." if failed else said
 
     ocr.handle_tool_error = True
@@ -257,3 +277,14 @@ def page_layout(blocks: list[Block]) -> str:
     if not blocks:
         return "No layout found."
     return "\n".join(f"[{block.label}]\n{block.text}" for block in blocks)
+
+
+def _comment(text: str) -> str:
+    """Text that stays inside an HTML comment: it cannot close one."""
+    return text.replace("--", "- -")
+
+
+def html_document(path: str, parts: list[str]) -> str:
+    body = "\n\n".join(parts)
+    return (f'<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>{html.escape(path)}</title>\n</head>\n'
+            f"<body>\n{body}\n</body>\n</html>\n")
