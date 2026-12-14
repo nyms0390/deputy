@@ -14,6 +14,10 @@ wheels/
 !.env.example
 !.env.*.example
 
+# Certificates and keys at any depth: a deployment's own, such as a company CA
+*.crt
+*.pem
+
 # macOS
 .DS_Store
 
