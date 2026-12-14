@@ -24,6 +24,7 @@ class Lease:
         self.control = control
         self.target: dict | None = None  # the session and lease commands are sent for; None while not held
         self.problem = "not started yet"  # why it is not held, in words for the agent
+        self.capabilities: frozenset[str] = frozenset()  # the methods the host said it has, when last described
         self._task: asyncio.Task | None = None
         self._checked: tuple[float, Status] | None = None
         self._check: asyncio.Future[Status] | None = None  # the describe under way, shared by all who ask meanwhile
@@ -49,6 +50,12 @@ class Lease:
 
     async def start(self) -> None:
         await self.step()
+        if self.target is None:
+            # What the host has is asked apart from the lease: a task builds its tools right after this, and a lease
+            # not held yet (the user has the desktop) says nothing about the host's methods.
+            with contextlib.suppress(HostError, AttributeError):
+                described = await self.channel.call("describe", timeout=BEAT_TIMEOUT_SECONDS)
+                self.capabilities = frozenset(described.get("capabilities") or ())
         self._task = asyncio.create_task(self._run())
 
     async def close(self) -> None:
@@ -74,6 +81,7 @@ class Lease:
             if self.target is None:
                 described = await self.channel.call("describe", timeout=BEAT_TIMEOUT_SECONDS)
                 resumed = await self.channel.call("control.resume", described["target"], timeout=BEAT_TIMEOUT_SECONDS)
+                self.capabilities = frozenset(described.get("capabilities") or ())
                 self.target, self.problem = resumed["target"], ""
             else:
                 await self.channel.call("control.heartbeat", self.target, timeout=BEAT_TIMEOUT_SECONDS)
