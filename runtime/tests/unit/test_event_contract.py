@@ -1,11 +1,12 @@
 """The runtime emits the same v7 event contract the web projects, without reading prose: a turn's log, its task's
 and the next turn's."""
 
+import base64
 import json
 from pathlib import Path
 from typing import get_args
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from computer_use.files.media import MEDIA_TYPES
 from computer_use.tools.desktop import desktop_tools, reply
@@ -18,7 +19,7 @@ from computer_use.storage import supported
 from computer_use_cli.render import line
 from conftest import control_file
 from conftest import read_events, run_dir
-from conftest import fixture_png, new_log
+from conftest import fixture_png, new_log, run_file
 
 
 def test_cli_and_runtime_show_the_same_action_arguments():
@@ -155,3 +156,22 @@ async def test_a_partially_executed_batch_is_not_reported_as_wholly_held_back(ex
     assert len(computer.calls) == 1
     assert result.status == "error" and result.artifact == {"reason": None}
     assert "Stopped at action 2 of 2" in str(result.content)
+
+
+async def test_an_action_with_several_images_lists_them_all(settings):
+    """view_image's files and pages are each a picture of the step; the first stays its screen."""
+    log = await new_log(settings.data_dir)
+    log.start("Look", "thread", settings.computer_model, settings.main_model, [], session="session")
+    images = [{"type": "image", "base64": base64.b64encode(fixture_png(code)).decode(), "mime_type": "image/png"}
+              for code in ("1", "2")]
+    result = ToolMessage(content=[{"type": "text", "text": "a.png"}, images[0], {"type": "text", "text": "b.png"},
+                                  images[1]], tool_call_id="look", name="view_image")
+    await log.action({"id": "look", "name": "view_image", "args": {"paths": ["a.png", "b.png"]}}, result, "main")
+    written = read_events(run_dir(settings, log.run))[-1]
+    assert len(written["screenshots"]) == 2 and written["screenshot"] == written["screenshots"][0]
+    assert [run_file(settings, log.run, name).read_bytes() for name in written["screenshots"]] == [
+        fixture_png("1"), fixture_png("2")]
+
+    await log.action({"id": "one", "name": "view_image", "args": {"paths": ["a.png"]}},
+                     ToolMessage(content=[images[0]], tool_call_id="one", name="view_image"), "main")
+    assert "screenshots" not in read_events(run_dir(settings, log.run))[-1]
