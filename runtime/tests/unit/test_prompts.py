@@ -44,6 +44,7 @@ RENDERS = [
     (computer.unchanged, (3,)),
     (computer.desktop_busy, (None,)),
     (computer.desktop_busy, (75.0,)),
+    (computer.desktop_held, (900.0,)),
     (notes.message_rounds, (3,)),
     (computer.desktop_offline, ("no RDP session",)),
     (computer.several_computers, ([("Office PC", "office"), ("Lab", "lab")],)),

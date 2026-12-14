@@ -6,9 +6,10 @@ import {
   useSyncExternalStore,
 } from "react"
 
-import { api } from "@/lib/api"
+import { api, ApiError } from "@/lib/api"
 
-type LiveState = "connecting" | "live" | "retrying"
+// "taken": another user has the computer, shared between users; asked again like any retry, so it comes in once they leave.
+type LiveState = "connecting" | "live" | "retrying" | "taken"
 
 // How long to wait for ICE candidates (the TURN server's included) before sending the offer anyway, and
 // before trying again after a connection fails.
@@ -94,12 +95,12 @@ export function useLive(
       iceServers: ice,
       iceTransportPolicy: ice.length ? "relay" : "all",
     })
-    const retry = () => {
+    const retry = (state: LiveState = "retrying") => {
       if (closed) return
       closed = true
       channel.current = null
       peer.close()
-      setState("retrying")
+      setState(state)
       timer = window.setTimeout(
         () => setAttempt((count) => count + 1),
         RETRY_MS
@@ -118,8 +119,8 @@ export function useLive(
         setState("live")
     }
     input.onopen = ready
-    input.onclose = retry
-    input.onerror = retry
+    input.onclose = () => retry()
+    input.onerror = () => retry()
     input.onmessage = (event) => {
       const message = JSON.parse(event.data)
       if (message.type === "pointer")
@@ -150,7 +151,11 @@ export function useLive(
       const answer = await api.live(on, peer.localDescription!.sdp)
       if (!closed) await peer.setRemoteDescription(answer)
     }
-    connect().catch(retry)
+    connect().catch((error) =>
+      retry(
+        error instanceof ApiError && error.status === 409 ? "taken" : "retrying"
+      )
+    )
 
     return () => {
       closed = true

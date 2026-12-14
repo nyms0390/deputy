@@ -333,3 +333,11 @@ class FileDesktopStore:
             return index is not None
 
         return await _edit(self._path(user), _rows, remove)
+
+    async def shared(self) -> list[tuple[str, DesktopSpec]]:
+        return [(path.parent.name, spec_of(each)) for path in sorted(self.users.glob("*/desktops.json"))
+                for each in _rows(path) if each.get("shared")]
+
+    async def owners(self, id: str) -> list[str]:
+        return [path.parent.name for path in sorted(self.users.glob("*/desktops.json"))
+                if any(each.get("id") == id for each in _rows(path))]

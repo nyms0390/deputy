@@ -52,6 +52,32 @@ async def test_pointing_a_desktop_elsewhere_drops_its_secrets(desktops, change):
     assert await desktops.secrets("local", "office-pc") == Secrets("", "")
 
 
+async def test_a_shared_desktop_is_every_users_to_use_and_its_owners_to_change(desktops):
+    shared = await desktops.save("alice", replace(PC, shared=True), Secrets(password="sample-pass"))
+
+    assert await desktops.list("bob") == [shared] and await desktops.get("bob", "office-pc") == shared
+    assert await desktops.secrets("bob", "office-pc") == Secrets("sample-pass", "")  # sealed to alice, opened as hers
+    with pytest.raises(ValueError, match="theirs to change"):
+        await desktops.save("bob", replace(PC, name="Mine now"))
+    assert await desktops.delete("bob", "office-pc") is False
+    assert await desktops.list("alice") == [shared]
+
+    await desktops.save("alice", PC)  # hers alone again
+    assert await desktops.list("bob") == [] and await desktops.secrets("bob", "office-pc") == Secrets("", "")
+
+
+async def test_a_desktop_is_not_shared_under_an_id_another_user_saved(desktops):
+    await desktops.save("bob", PC)  # his alone: under one id the two would share a session and a run lock
+    with pytest.raises(ValueError, match="under this id"):
+        await desktops.save("alice", replace(PC, shared=True))
+    assert await desktops.list("alice") == [] and await desktops.owners("office-pc") == ["bob"]
+
+    await desktops.save("alice", PC)  # each their own, neither shared
+    assert sorted(await desktops.owners("office-pc")) == ["alice", "bob"]
+    with pytest.raises(ValueError, match="under this id"):
+        await desktops.save("alice", replace(PC, shared=True))
+
+
 async def test_a_deleted_desktop_is_gone(desktops):
     await desktops.save("local", PC)
     assert await desktops.delete("local", "office-pc") is True

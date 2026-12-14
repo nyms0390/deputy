@@ -175,7 +175,7 @@ class Client:
 
     def save_desktop(self, id: str, fields: dict) -> dict:
         """Add or replace a saved computer: name, kind ("rdp" or "x11"), address, for RDP username, domain and
-        password, and tools_url; a missing password or tools_url keeps the saved one."""
+        password, tools_url and shared; a missing password, tools_url or shared keeps the saved one."""
         return self._json("PUT", f"/api/desktops/{urllib.parse.quote(id, safe='')}", fields)
 
     def connect(self, id: str) -> dict:

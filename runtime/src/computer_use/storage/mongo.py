@@ -426,3 +426,9 @@ class MongoDesktopStore:
 
     async def delete(self, user: str, id: str) -> bool:
         return (await self.desktops.delete_one(_of(user, id=id))).deleted_count == 1
+
+    async def shared(self) -> list[tuple[str, DesktopSpec]]:
+        return [(doc["user"], spec_of(doc)) async for doc in self.desktops.find({"shared": True}, {"_id": 0}).sort("saved")]
+
+    async def owners(self, id: str) -> list[str]:
+        return [doc["user"] async for doc in self.desktops.find({"id": id}, {"_id": 0, "user": 1})]

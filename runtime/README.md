@@ -57,6 +57,13 @@ the key, computers save without them. Changing a computer's address or user drop
   `computer-use save-desktop linux --name Linux --kind x11 --address :99`. Only its display is shared with the runtime;
   its own network does not reach the runtime or the database. A second one beside it takes another display:
   `docker compose run -d -e DISPLAY=:98 linux-desktop`, saved at address `:98`.
+- **A computer for every user:** "Share with everyone" in a computer's form, or `computer-use save-desktop <id> …
+  --shared`, offers a saved computer to all users, who see it among their own. One user has it at a time: from their
+  first task on it, or from connecting or watching it, until they disconnect it or leave it unused for 15 minutes;
+  working in the live view counts as using it. Meanwhile it is in use to the others. Only the user who saved it
+  changes or deletes it, and it signs in with the account they saved. It is not shared under an id another user
+  saved a computer with. Its Windows session is not reset between users: the next one finds the windows the last
+  one left.
 - **RDP sign-in refused:** the runtime stops trying, so the account is not locked. Fix the computer's user or password
   and connect it again.
 - **RDP certificate changed on purpose** (the status shows `ERRCONNECT_TLS_CONNECT_FAILED`): remove the one first

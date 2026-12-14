@@ -16,7 +16,7 @@ from computer_use.agent.subagent import Result, Subagent, TaskContext
 from computer_use.agent.trajectory import Trajectory
 from computer_use.computers import ComputerError
 from computer_use.config import Approvals
-from computer_use.desktop.control import DesktopBusy, RunLock, release_input
+from computer_use.desktop.control import HOLD_IDLE_SECONDS, DesktopBusy, RunLock, release_input
 from computer_use.desktop.executor import STOP_REPEATS, ActionResult, Executor
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
@@ -29,7 +29,7 @@ from computer_use.native import HostError
 from computer_use.native.execution import Commands
 from computer_use.prompts import notes
 from computer_use.prompts.computer import (
-    ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_offline, limits,
+    ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_held, desktop_offline, limits,
     no_such_computer, several_computers, stopped, system_prompt, typed_on,
 )
 from computer_use.prompts.review import review_context
@@ -255,18 +255,24 @@ class DesktopPicker:
 @dataclass
 class DesktopResource:
     """A desktop as a task holds it while it runs: a hand-over takes its run lock, connects it unless it is connected
-    as saved, and starts the task once it is up; the task keeps the lock until it ends."""
+    as saved, and starts the task once it is up; the task keeps the lock until it ends. One shared between users is
+    first taken for this user (its HoldFile), and stays theirs for a while after the task."""
 
     desktops: Desktops
     user: str  # whose saved desktop it is
     id: str
     desktop: Desktop | None = field(default=None, init=False)  # as it got ready, for the task
     lock: RunLock | None = field(default=None, init=False)  # held from acquire to release
+    shared: bool = field(default=False, init=False)  # as acquire found it saved
 
     def in_use(self, task: str, since: float) -> Refusal:
         return computer_in_use(task, time.time() - since), "computerInUse"
 
     async def acquire(self, run: str) -> Refusal | None:
+        spec = await self.desktops.store.get(self.user, self.id)
+        self.shared = spec is not None and spec.shared
+        if self.shared and self.desktops.hold(self.id).take(self.user).user != self.user:
+            return desktop_held(HOLD_IDLE_SECONDS), "desktopBusy"
         lock = self.desktops.lock(self.id)
         try:
             lock.acquire(run)
@@ -305,6 +311,8 @@ class DesktopResource:
     def release(self) -> None:
         lock, self.lock = self.lock, None
         if lock is not None and lock.held:
+            if self.shared:  # theirs from the task's end, not its start
+                self.desktops.hold(self.id).take(self.user)
             lock.release()
 
 

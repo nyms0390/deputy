@@ -11,6 +11,7 @@ import logging
 import os
 import time
 from collections import deque
+from collections.abc import Callable
 
 from aiortc import MediaStreamTrack, RTCConfiguration, RTCDataChannel, RTCPeerConnection, RTCSessionDescription
 from aiortc import rtcrtpsender
@@ -19,13 +20,15 @@ from av import CodecContext, VideoFrame
 from PIL import Image
 
 from computer_use.computers import Computer, ComputerClosed, Point
-from computer_use.desktop.control import Control, release_input
+from computer_use.desktop.control import HOLD_FRESH_SECONDS, Control, release_input
 from computer_use.desktop.keys import normalize_key
 
 logger = logging.getLogger(__name__)
 
 # Capture on screen changes, capped by ownership mode; a fixed polling tick adds latency.
 WATCH_FPS = 30
+# How often a shared desktop's connection looks up whether its viewer still has the desktop.
+LOST_SECONDS = 5
 CONTROL_FPS = 60
 # Resend a still screen often for a moment after it changes, which keeps sparse updates moving through browser
 # playback and lets the encoder sharpen the picture, then rarely: every resend is a full encode.
@@ -133,8 +136,11 @@ class ScreenShare:
         self.peers: set[RTCPeerConnection] = set()
         self._tasks: set[asyncio.Task] = set()
 
-    async def answer(self, offer: str, computer: Computer, control: Control) -> str:
-        """Accept the page's SDP offer for `computer` and return the answer, with every local candidate in it."""
+    async def answer(self, offer: str, computer: Computer, control: Control,
+                     used: Callable[[], object] | None = None, lost: Callable[[], bool] | None = None) -> str:
+        """Accept the page's SDP offer for `computer` and return the answer, with every local candidate in it. For a
+        desktop shared between users, `used` is called as the viewer's input arrives, at most once in
+        HOLD_FRESH_SECONDS, and the connection closes once `lost` says the desktop is another user's."""
         # No ICE servers: aiortc would otherwise ask Google's STUN server. The browser brings the TURN server.
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         self.peers.add(peer)
@@ -147,8 +153,11 @@ class ScreenShare:
 
         @peer.on("datachannel")
         def on_channel(channel: RTCDataChannel) -> None:
-            self._take_input(channel, computer, control)
+            self._take_input(channel, computer, control, used)
             self._report_pointer(channel, computer, control)
+
+        if lost is not None:
+            self._close_once(peer, lost)
 
         await peer.setRemoteDescription(RTCSessionDescription(sdp=offer, type="offer"))
         for transceiver in peer.getTransceivers():
@@ -157,11 +166,28 @@ class ScreenShare:
         await peer.setLocalDescription(await peer.createAnswer())
         return peer.localDescription.sdp
 
-    def _take_input(self, channel: RTCDataChannel, computer: Computer, control: Control) -> None:
+    def _close_once(self, peer: RTCPeerConnection, lost: Callable[[], bool]) -> None:
+        """Close the connection once `lost`, looked up every LOST_SECONDS: its viewer no longer has the desktop."""
+
+        async def watch() -> None:
+            while peer.connectionState not in ("failed", "closed"):
+                await asyncio.sleep(LOST_SECONDS)
+                if lost():
+                    self.peers.discard(peer)
+                    await peer.close()
+                    return
+
+        watcher = asyncio.ensure_future(watch())
+        self._tasks.add(watcher)
+        watcher.add_done_callback(self._tasks.discard)
+
+    def _take_input(self, channel: RTCDataChannel, computer: Computer, control: Control,
+                    used: Callable[[], object] | None = None) -> None:
         """Apply a channel's events in order. Pointer moves arrive faster than they can be applied, so a move
         still waiting is replaced by the next one."""
         waiting: deque[dict] = deque()
         ready = asyncio.Event()
+        told = -HOLD_FRESH_SECONDS  # when `used` last heard of input, on the monotonic clock
 
         def on_message(message: str | bytes) -> None:
             try:
@@ -173,6 +199,10 @@ class ScreenShare:
             state = control.read()
             if not state.allows_input("user"):
                 return
+            nonlocal told
+            if used is not None and time.monotonic() - told >= HOLD_FRESH_SECONDS:
+                told = time.monotonic()
+                used()
             event["_control_since"] = state.since
             if event.get("type") == "move" and waiting and waiting[-1].get("type") == "move":
                 waiting[-1] = event

@@ -184,6 +184,13 @@ def desktop_busy(seconds: float | None) -> str:
     return f"another conversation has been using the computer for {held_for(seconds)}. Nothing was done."
 
 
+def desktop_held(idle_seconds: float) -> str:
+    """When another user has a computer shared between users, by a task or by using it themselves; `idle_seconds`
+    is how long they may leave it unused and keep it (HOLD_IDLE_SECONDS)."""
+    return (f"another user has this computer. It is theirs until they disconnect it or leave it unused for "
+            f"{held_for(idle_seconds)}. Nothing was done.")
+
+
 def computers_named(computers: list[tuple[str, str]]) -> str:
     """After a message that names saved computers, by (name, id): which they are. A fact: the main agent judges whether
     the work needs a computer, and which."""

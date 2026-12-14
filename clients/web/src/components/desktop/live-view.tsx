@@ -628,9 +628,11 @@ export function LiveView({
                     // After a moment, so a quick connection shows no spinner at all; once shown, it stays through retries.
                     <span className="flex flex-col items-center gap-2 transition-opacity delay-300 duration-200 ease-(--ease-out) starting:opacity-0">
                       <Spinner className="size-5" />
-                      {state === "retrying"
-                        ? t.connection.reconnecting
-                        : t.liveView.connecting}
+                      {state === "taken"
+                        ? t.liveView.inUse
+                        : state === "retrying"
+                          ? t.connection.reconnecting
+                          : t.liveView.connecting}
                     </span>
                   )}
                 </div>
