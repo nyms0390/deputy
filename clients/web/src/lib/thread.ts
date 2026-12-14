@@ -596,7 +596,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
               add(remembered, index)
             }
           }
-          if (OWN_TOOLS.has(event.tool))
+          if (OWN_TOOLS.has(event.tool)) {
             add(
               {
                 kind: "step",
@@ -605,6 +605,8 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
               },
               index
             )
+            pushShots(thread, event, messages)
+          }
           if (event.tool !== START_TASK) break
           if (event.reason) {
             // Turned away before it started (e.g. another task had the computer): never ran.
@@ -651,12 +653,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
           })
         }
         open.set(work, null)
-        if (event.screenshot) {
-          thread.screenshots.push({
-            name: event.screenshot,
-            label: `#${event.n} ${describeAction(event.tool, event.args, messages.actions).label}`,
-          })
-        }
+        pushShots(thread, event, messages)
         break
       }
       case "confirm": {
@@ -829,6 +826,17 @@ export const stepTool = (step: Step) => ({
 })
 
 /** A step that failed: an error, not an action held back on purpose (which has its reason). */
+/** An action's images join the run's screenshots, which the viewer steps through, under the step's words. */
+function pushShots(thread: Thread, event: ActionEvent, messages: Messages) {
+  const label = `#${event.n} ${describeAction(event.tool, event.args, messages.actions).label}`
+  for (const name of actionShots(event))
+    thread.screenshots.push({ name, label })
+}
+
+/** An action's images, in order: several where its result had several, else its screen, if any. */
+export const actionShots = (action: ActionEvent | undefined): string[] =>
+  action?.screenshots ?? (action?.screenshot ? [action.screenshot] : [])
+
 export const stepFailed = (step: Step) =>
   step.action?.status === "error" && !step.action.reason
 

@@ -275,7 +275,9 @@ class Trajectory:
             n = self.actions
         record = await self._record(result, self._named(agent, call["name"]))
         content = record["data"]["content"]
-        screenshot = next((block["file"] for block in content if is_screenshot(block)), None) if isinstance(content, list) else None
+        # A result can carry several images (view_image's files and pages): the first is the step's screen, as other
+        # readers take it, and all of them are listed when there is more than one.
+        shots = [block["file"] for block in content if is_screenshot(block)] if isinstance(content, list) else []
         artifact = result.artifact if isinstance(result.artifact, dict) else {}
         self._event(
             "action", agent,
@@ -287,6 +289,7 @@ class Trajectory:
             reason=artifact.get("reason"),
             **({"answer": artifact["answer"]} if "answer" in artifact else {}),
             result=text_of(result),
-            screenshot=screenshot,
+            screenshot=shots[0] if shots else None,
+            **({"screenshots": shots} if len(shots) > 1 else {}),
             message=record,
         )

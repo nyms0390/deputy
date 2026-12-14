@@ -180,6 +180,11 @@ export function mergeSession(
       typeof shown.screenshot === "string"
     )
       shown = { ...shown, screenshot: `${log}/${shown.screenshot}` }
+    if (log !== first && "screenshots" in shown && shown.screenshots)
+      shown = {
+        ...shown,
+        screenshots: shown.screenshots.map((name) => `${log}/${name}`),
+      }
     if (logs[order.get(log)!].streamed?.has(at)) streamed.add(events.length)
     events.push(shown)
   }

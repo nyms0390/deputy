@@ -20,7 +20,13 @@ import { screenshotUrl, type ActionReason } from "@/lib/api"
 import { describeAction, describeActions, stepCode } from "@/lib/format"
 import { useT } from "@/lib/i18n"
 import type { Messages } from "@/locales/zh-Hant"
-import { stepFailed, stepTool, type Phase, type Step } from "@/lib/thread"
+import {
+  actionShots,
+  stepFailed,
+  stepTool,
+  type Phase,
+  type Step,
+} from "@/lib/thread"
 import {
   CheckCircleIcon,
   ChevronRightIcon,
@@ -137,7 +143,10 @@ export function StepLine({
           : approval.autoReview && !approval.reviewed
             ? t.run.confirm.reviewing
             : null
-  const shot = step.action?.screenshot ?? null
+  const shots = actionShots(step.action)
+  const shot = shots[0] ?? null
+  // Opened, a step shows its pictures: all of them where it has several, or its one screen when no thumbnail does.
+  const shown = full && shots.length < 2 ? [] : shots
   const Mark = skipped
     ? NoSignIcon
     : failed
@@ -147,8 +156,7 @@ export function StepLine({
         : Icon
   const details = [asked, skipped, error].filter(Boolean)
   // A step with nothing more to show does not open.
-  const opens =
-    details.length > 0 || (shot !== null && !full) || Boolean(code?.code)
+  const opens = details.length > 0 || shown.length > 0 || Boolean(code?.code)
   const open = chosen ?? failed
 
   return (
@@ -220,23 +228,28 @@ export function StepLine({
             )}
           </div>
         )}
-        {shot && !full && (
-          <button
-            type="button"
-            onClick={() => onOpenShot(shot)}
-            aria-label={t.run.enlarge(label)}
-            className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <img
-              src={screenshotUrl(run, shot, 400)}
-              alt=""
-              width={200}
-              height={125}
-              loading="lazy"
-              decoding="async"
-              className="aspect-[16/10] w-50 rounded-lg border bg-muted object-cover transition-opacity hover:opacity-85"
-            />
-          </button>
+        {shown.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {shown.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => onOpenShot(name)}
+                aria-label={t.run.enlarge(label)}
+                className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                <img
+                  src={screenshotUrl(run, name, 400)}
+                  alt=""
+                  width={200}
+                  height={125}
+                  loading="lazy"
+                  decoding="async"
+                  className="aspect-[16/10] w-50 rounded-lg border bg-muted object-cover transition-opacity hover:opacity-85"
+                />
+              </button>
+            ))}
+          </div>
         )}
       </TraceLineContent>
     </Collapsible>

@@ -318,7 +318,8 @@ export type RunEvent = { time: number; task?: string } & (
       result: string
       reason?: ActionReason | null
       answer?: string // of a question to the main agent: its words alone (tools/plan.py)
-      screenshot: string | null
+      screenshot: string | null // its first image: the screen it left
+      screenshots?: string[] // every image of a result that has several, such as view_image's files and pages
     }
   | {
       type: "confirm" // the agent asked the user to approve a step

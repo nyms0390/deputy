@@ -4,6 +4,7 @@ import type { Pending, RunEvent } from "@/lib/api"
 import records from "../../../../runtime/tests/fixtures/events-v7.json"
 import { mergeSession } from "@/lib/logs"
 import {
+  actionShots,
   awaitingDesktop,
   buildThread,
   citedMemories,
@@ -281,6 +282,30 @@ describe("v4 event projection", () => {
       text: "The user has control. This is only free text.",
     })
     expect(workedFor(item.task, 109, waitingFor(item.task))).toBe(3)
+  })
+
+  it("lists every image of a step that has several, in order", () => {
+    const thread = buildThread([
+      ...fixture.slice(0, 3),
+      {
+        type: "action",
+        agent: "main",
+        n: 1,
+        id: "look",
+        tool: "view_image",
+        args: { paths: ["a.pdf"], pages: [3, 4] },
+        status: "success",
+        result: "",
+        screenshot: "001-view_image.png",
+        screenshots: ["001-view_image.png", "001-view_image-2.png"],
+        time: 102,
+      },
+    ])
+    expect(thread.screenshots.map((shot) => shot.name)).toEqual([
+      "001-view_image.png",
+      "001-view_image-2.png",
+    ])
+    expect(actionShots(undefined)).toEqual([])
   })
 
   it("marks an unstarted handoff as held from its reason, regardless of result text", () => {
