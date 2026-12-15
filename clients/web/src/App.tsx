@@ -62,7 +62,13 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { usePresence } from "@/hooks/use-presence"
 import { useStoredWidth } from "@/hooks/use-stored-width"
 import { ResizeHandle } from "@/components/resize-handle"
-import { runningOf, shownDesktop, waitingOf, waitingSession } from "@/lib/api"
+import {
+  runningOf,
+  shownDesktop,
+  waitingOf,
+  waitingSession,
+  workingDesktop,
+} from "@/lib/api"
 import { conversationOf, nameOf } from "@/lib/conversations"
 import { ComputerNames, mentioned, plainMentions } from "@/lib/mentions"
 import { connectionOf, greeting } from "@/lib/format"
@@ -80,6 +86,7 @@ import {
 } from "@/components/icons"
 import {
   COMPUTER,
+  followWork,
   markedTile,
   selectTab,
   setPanelOpen,
@@ -174,6 +181,14 @@ export default function App() {
   const panel = usePanel()
   // The computer the panel shows: its live view, and what takes it over when no other is named.
   const shown = status && shownDesktop(status, panel.desktop, thread)
+  // A task of this conversation that begins on a computer brings its tab forward, over one chosen before.
+  const working = status && workingDesktop(status, thread)
+  const workingId = working?.id ?? null
+  const workingLog = working?.active ?? null
+  useEffect(() => {
+    if (workingId !== null && workingLog !== null)
+      followWork(workingId, workingLog)
+  }, [workingId, workingLog])
   // The computers an @ in the composer may name; one whose connection failed is greyed there.
   const { saved: savedOrNone, reload: reloadSaved } = useSavedComputers()
   const saved = useMemo(() => savedOrNone ?? [], [savedOrNone])

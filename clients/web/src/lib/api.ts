@@ -128,11 +128,19 @@ export function shownDesktop(
 ): DesktopStatus | null {
   const picked = status.desktops.find((each) => each.id === chosen)
   if (picked) return picked
+  return workingDesktop(status, thread) ?? status.desktops[0] ?? null
+}
+
+/** The connected computer the session of conversation `thread` works on now; null while it uses none. */
+export function workingDesktop(
+  status: Status,
+  thread: string | null
+): DesktopStatus | null {
   const session = thread === null ? null : runningOf(status, { thread })
   const logs = session
     ? [session.run, ...(session.turn ? [session.turn] : []), ...session.tasks]
     : []
-  return desktopFor(status, logs) ?? status.desktops[0] ?? null
+  return desktopFor(status, logs)
 }
 
 const onDesktop = (desktop: string, path: string) =>
