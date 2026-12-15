@@ -197,6 +197,14 @@ describe("a computer's connection", () => {
   const up = { computer: { connected: true, detail: "up", final: false } }
   const down = { computer: { connected: false, detail: "gone", final: false } }
 
+  it("is in use, not connected, while another user has it", () => {
+    expect(connectionOf({ ...up, in_use: true })).toMatchObject({
+      connected: false,
+      inUse: true,
+    })
+    expect(problemOf(up, false)).toBeNull()
+  })
+
   it("is the computer's own, and no problem while it is reached", () => {
     expect(connectionOf(up).connected).toBe(true)
     expect(connectionOf(down).connected).toBe(false)

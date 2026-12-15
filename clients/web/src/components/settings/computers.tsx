@@ -11,6 +11,7 @@ import {
   PlusIcon,
   TerminalIcon,
   TrashIcon,
+  UndoIcon,
 } from "@/components/icons"
 import { showError } from "@/components/notice"
 import {
@@ -62,6 +63,9 @@ import { useT } from "@/lib/i18n"
 
 type State = "connected" | "connecting" | "failed"
 
+// How often the open page asks for the list again: who has a shared computer is not in the polled status.
+const LIST_POLL_MS = 3000
+
 /** The computers the user saved, each connected or not, to add, edit, connect, disconnect or delete; and the runtime's
  * other connection, the code runner. Secrets go in and never come back: a saved one shows as saved. */
 export function Computers({
@@ -86,6 +90,8 @@ export function Computers({
   const [waiting, setWaiting] = useState<string | null>(null) // connecting, until the status shows it
   const [leaving, setLeaving] = useState<string | null>(null) // disconnecting, until the status no longer does
   const [deleting, setDeleting] = useState<SavedComputer | null>(null) // asked about first
+  // A shared computer being taken back while another user's task runs on it: asked about first, as it stops that task.
+  const [takingBack, setTakingBack] = useState<SavedComputer | null>(null)
   // Why connecting a computer failed, by id, on its row until it is tried again: a refused sign-in shows there too.
   const [errors, setErrors] = useState<Record<string, string>>({})
   const forget = (...ids: string[]) =>
@@ -95,8 +101,13 @@ export function Computers({
       )
     )
 
-  // Loaded again as the page opens, and once the runtime answers again after being out of reach.
+  // Loaded again as the page opens, and once the runtime answers again after being out of reach; and while it is
+  // open, every few seconds, as which shared ones another user has changes without this page.
   useEffect(load, [load, offline])
+  useEffect(() => {
+    const timer = window.setInterval(load, LIST_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [load])
 
   /** What went wrong, in a line of the page's own, then the runtime's words for it. */
   async function act(failed: string, work: () => Promise<unknown>) {
@@ -152,6 +163,22 @@ export function Computers({
       load()
     }
     setDeleting(null)
+  }
+  /** Take a shared computer back from the user who has it; asks first if that stops their task (`stop` once asked). */
+  async function takeBack(computer: SavedComputer, stop = false) {
+    try {
+      await api.takeBackComputer(computer.id, stop)
+    } catch (error) {
+      if (!stop && error instanceof ApiError && error.reason === "desktop") {
+        setTakingBack(computer)
+        return
+      }
+      showError(
+        `${words.takeBackFailed}（${error instanceof Error ? error.message : error}）`
+      )
+    }
+    setTakingBack(null)
+    load()
   }
   async function save(id: string, fields: ComputerFields) {
     if (await act(words.saveFailed, () => api.saveComputer(id, fields))) {
@@ -210,6 +237,7 @@ export function Computers({
                 onDisconnect={() => void disconnect(computer.id)}
                 onEdit={() => edit(computer)}
                 onDelete={() => setDeleting(computer)}
+                onTakeBack={() => void takeBack(computer)}
               />
             ))}
           </Rows>
@@ -266,13 +294,24 @@ export function Computers({
             )}
         </p>
       </ActionDialog>
+      <ActionDialog
+        open={takingBack !== null}
+        onOpenChange={(open) => !open && setTakingBack(null)}
+        title={words.takeBackAsk(takingBack?.name ?? "")}
+        action={words.takeBack}
+        onAction={() => takingBack && void takeBack(takingBack, true)}
+        destructive
+        className="sm:max-w-md"
+      >
+        <p className="text-sm text-muted-foreground">{words.takeBackDetail}</p>
+      </ActionDialog>
     </>
   )
 }
 
 /** A saved computer: its name and how it is reached, how its connection stands, and why it does not work when it does
  * not (its session, its connect request, or its Windows Tools host). One not connected, or that could not connect, has
- * 連線 at hand; the rest is in its menu. */
+ * 連線 at hand; the rest is in its menu, with 收回 for the user who saved one another user has. */
 function ComputerRow({
   computer,
   live,
@@ -282,6 +321,7 @@ function ComputerRow({
   onDisconnect,
   onEdit,
   onDelete,
+  onTakeBack,
 }: {
   computer: SavedComputer
   live: DesktopStatus | undefined // as the status lists it, while it is connected
@@ -291,20 +331,24 @@ function ComputerRow({
   onDisconnect: () => void
   onEdit: () => void
   onDelete: () => void
+  onTakeBack: () => void
 }) {
   const t = useT()
   const words = t.settings.computer
-  const state: State | null = connecting
-    ? "connecting"
-    : !live
-      ? error
-        ? "failed"
-        : null
-      : live.computer.connected
-        ? "connected"
-        : live.computer.final
+  // One another user has shows that alone: its session is theirs, connected or not.
+  const state: State | null = computer.in_use
+    ? null
+    : connecting
+      ? "connecting"
+      : !live
+        ? error
           ? "failed"
-          : "connecting"
+          : null
+        : live.computer.connected
+          ? "connected"
+          : live.computer.final
+            ? "failed"
+            : "connecting"
   const connected =
     state === "connected" || (state === "connecting" && !connecting)
   // Its state is shown while it is connected or on the way; else 連線 is, the state fading out as it was.
@@ -348,7 +392,7 @@ function ComputerRow({
                 aria-hidden
                 className="size-2 shrink-0 rounded-full bg-muted-foreground"
               />
-              {words.inUse}
+              {computer.held_by ? words.inUseBy(computer.held_by) : words.inUse}
             </span>
           ) : (
             <Button
@@ -386,6 +430,12 @@ function ComputerRow({
             )}
             {!computer.theirs && (
               <>
+                {computer.in_use && (
+                  <DropdownMenuItem onClick={onTakeBack}>
+                    <UndoIcon />
+                    {words.takeBack}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={onEdit}>
                   <PencilIcon />
                   {t.settings.editMemory}

@@ -57,6 +57,7 @@ export type Task = {
   started: number
   ended: number | null // null while it runs
   outcome: "running" | "done" | "stopped" | "failed"
+  stoppedBy?: string // "owner": the user who saved its computer took it back
   entries: TaskEntry[]
   result: string // what the agent doing it said last, once it ended
   // The time it waited for the user rather than worked: for a step's answer, for the desktop back. `waitingSince`:
@@ -397,11 +398,9 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
           started.task.record = event.record ?? null
           running.set(event.id, started.task)
         } else {
-          end(
-            running.get(event.id) ?? null,
-            event.state === "ended" ? "done" : event.state,
-            event.time
-          )
+          const work = running.get(event.id) ?? null
+          if (work?.outcome === "running" && event.by) work.stoppedBy = event.by
+          end(work, event.state === "ended" ? "done" : event.state, event.time)
           thread.thinking = true // the runtime tells the main agent how it ended
         }
         break

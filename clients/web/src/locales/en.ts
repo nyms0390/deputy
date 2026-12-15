@@ -189,6 +189,7 @@ export const en: Messages = {
     reconnecting: "Connection lost, reconnecting…",
     connected: "Desktop connected",
     disconnected: "Desktop not connected",
+    inUse: "Another user is using this computer",
   },
 
   actions: {
@@ -289,6 +290,7 @@ export const en: Messages = {
       working: "Working",
       failed: "Didn't finish",
       stopped: "Stopped",
+      takenBack: "Stopped: the computer's owner took it back",
       paused: "You're in control; the agent is paused",
       operated: (time) => `You had control for ${time}`,
       tookOver: "You took over the desktop",
@@ -530,6 +532,13 @@ export const en: Messages = {
       shareHint:
         "Everyone who signs in can use it, one person at a time. Only you can change or delete it.",
       inUse: "In use",
+      // What the user who saved a shared computer sees while another user has it: who.
+      inUseBy: (user: string) => `In use by ${user}`,
+      takeBack: "Take back",
+      takeBackAsk: (name: string) => `Take back “${name}”?`,
+      takeBackDetail:
+        "A task of another user is running on this computer. Taking it back stops that task.",
+      takeBackFailed: "Couldn't take the computer back",
       disconnect: "Disconnect",
       more: (name: string) => `Options for ${name}`,
     },

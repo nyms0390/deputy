@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage
 
 from computer_use import adapters
 from computer_use.adapters import build_stores
-from computer_use.agent.background import Background
+from computer_use.agent.background import OWNER, Background
 from computer_use.agent.computer_agent import DesktopPicker, DesktopResource
 from computer_use.agent.inbox import Inbox
 from computer_use.computers import ComputerError, Status
@@ -24,6 +24,7 @@ from computer_use.desktop.control import HOLD_IDLE_SECONDS
 from computer_use import desktops as desktops_module
 from computer_use.desktops import Desktops, wait_connected
 from computer_use.prompts.computer import computers_named, desktop_held
+from computer_use.runner import Runner
 from computer_use.server import create_app
 from computer_use.storage import MAIN
 from computer_use.storage.desktops import DesktopSpec, SealError, Secrets
@@ -308,6 +309,55 @@ async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who
         assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200
         assert (await api.get("/api/desktops/lab/screen", headers=alice)).status_code == 409
         assert (await api.post("/api/desktops/lab/disconnect", headers=bob)).status_code == 200
+
+
+async def test_the_user_who_saved_a_shared_desktop_takes_it_back(settings, monkeypatch, made, caplog):
+    alice, bob = {"X-Forwarded-User": "alice@example.com"}, {"X-Forwarded-User": "bob@example.com"}
+    stopped = []
+
+    def stopper(runner, run: str, by: str):
+        async def stop() -> bool:
+            stopped.append((run, by))
+            lock.release()  # as the stopped task lets go of it
+            return True
+        return stop if run == "20261215-120000" else None
+
+    monkeypatch.setattr(Runner, "stopper", stopper)
+    lock = Desktops(settings.sessions_dir, settings.data_dir / "desktops", None, None, None).lock("lab")
+    async with served(settings.model_copy(update={"auth": "proxy"}), monkeypatch, made) as api:
+        await api.put("/api/desktops/lab", json={"name": "Lab", "kind": "x11", "address": ":7", "shared": True},
+                      headers=alice)
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200
+        assert (await api.get("/api/desktops", headers=alice)).json()["held_by"] == {"lab": "bob@example.com"}
+        assert (await api.get("/api/desktops", headers=bob)).json()["held_by"] == {}
+        # Her status says only that it is in use; his is the computer's.
+        assert [each["in_use"] for each in (await api.get("/api/status", headers=alice)).json()["desktops"]] == [True]
+        assert [each["in_use"] for each in (await api.get("/api/status", headers=bob)).json()["desktops"]] == [False]
+        refused = await api.post("/api/desktops/lab/take-back", json={}, headers=bob)
+        assert refused.status_code == 403  # only the user who saved it
+
+        # Idle: taken at once, and the screen is hers.
+        taken = await api.post("/api/desktops/lab/take-back", json={}, headers=alice)
+        assert taken.json() == {"taken": "lab", "stopped": False}
+        assert (await api.get("/api/desktops/lab/screen", headers=alice)).status_code == 200
+        assert (await api.get("/api/desktops/lab/screen", headers=bob)).status_code == 409
+        assert (await api.post("/api/desktops/lab/disconnect", headers=alice)).status_code == 200
+
+        # A task of his runs on it: asked first, then stopped, and on record.
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200
+        lock.acquire("20261215-130000")  # not this process's: it can't be stopped from here
+        assert (await api.post("/api/desktops/lab/take-back", json={}, headers=alice)).json()["reason"] == "desktop"
+        refused = await api.post("/api/desktops/lab/take-back", json={"stop": True}, headers=alice)
+        assert refused.status_code == 409 and stopped == []
+        assert (await api.get("/api/desktops", headers=alice)).json()["held_by"] == {"lab": "bob@example.com"}
+        lock.name("20261215-120000")
+        with caplog.at_level("WARNING"):
+            taken = await api.post("/api/desktops/lab/take-back", json={"stop": True}, headers=alice)
+        assert taken.json() == {"taken": "lab", "stopped": True} and stopped == [("20261215-120000", OWNER)]
+        assert "alice@example.com took shared computer lab back from bob@example.com" in caplog.text
+        assert (await api.get("/api/desktops", headers=bob)).json()["in_use"] == ["lab"]
+        assert (await api.get("/api/desktops", headers=alice)).json()["in_use"] == []
+        await api.post("/api/desktops/lab/disconnect", headers=alice)
 
 
 async def test_the_api_does_not_connect_disconnect_or_delete_a_desktop_under_a_run(api, settings):

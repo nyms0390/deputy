@@ -220,6 +220,14 @@ class Runner:
                 return await each.session.background.stop_for_user(run)
         return False
 
+    def stopper(self, run: str, by: str) -> Callable[[], Awaitable[bool]] | None:
+        """How to stop the task logging to `run` for `by` (background.STOPPED_BY), if it runs here: the others of its
+        session go on."""
+        for each in list(self.runs.values()):
+            if each.session is not None and run in each.tasks:
+                return lambda: each.session.background.stop_for_user(run, by)
+        return None
+
     async def stop(self, run: str | None = None) -> None:
         """Cancels a run, or every run; each log ends as cancelled."""
         tasks = [
