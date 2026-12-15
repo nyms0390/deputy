@@ -101,7 +101,11 @@ function ComputerGlyph({
           aria-hidden
           className={cn(
             "absolute top-0 right-0 size-2 rounded-full",
-            connection.connected ? "bg-success" : "bg-destructive"
+            connection.inUse
+              ? "bg-muted-foreground"
+              : connection.connected
+                ? "bg-success"
+                : "bg-destructive"
           )}
         />
       )}

@@ -169,6 +169,7 @@ export function mergeSession(
           title: task.title ?? "",
           record: log,
           time: event.time,
+          ...(event.by && { by: event.by }),
         })
       else lastTurnEnd = event
       continue

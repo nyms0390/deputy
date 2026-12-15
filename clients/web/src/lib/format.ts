@@ -410,13 +410,15 @@ export const formatCost = (cost: Cost) =>
       (cost.search ?? 0)
   )
 
-/** Whether a computer is reached, and that in a few words. */
-export type Connection = { connected: boolean; label: string }
+/** Whether a computer is reached, and that in a few words; `inUse` while another user has it, shared. */
+export type Connection = { connected: boolean; label: string; inUse?: boolean }
 
 export function connectionOf({
   computer,
-}: Pick<DesktopStatus, "computer">): Connection {
+  in_use,
+}: Pick<DesktopStatus, "computer" | "in_use">): Connection {
   const say = t().connection
+  if (in_use) return { connected: false, label: say.inUse, inUse: true }
   return {
     connected: computer.connected,
     label: computer.connected ? say.connected : say.disconnected,

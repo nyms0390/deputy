@@ -61,6 +61,7 @@ RENDERS = [
     (notes.task_running, ("t1", "computer", 75, "open Notepad", STEPS)),
     (notes.task_stopped, ("t1", "computer", "open Notepad")),
     (notes.stopped_by_user, ("t2", "coding", "add 2 and 2")),
+    (notes.taken_back, ("t2", "computer", "open Notepad")),
     (notes.bad_plan, (12,)),
     (notes.plan_left, (["2"],)),
     (notes.steps_finished, (["9"],)),

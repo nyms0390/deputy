@@ -26,6 +26,10 @@ ROUNDS_PER_STEP = 2
 FAILURE_CHARS = 1000
 # Who stopped a task the user stopped on its own, as its log's end says.
 USER = "user"
+# Who stopped a task when the user who saved its computer, shared between users, took it back.
+OWNER = "owner"
+# What the main agent hears of a task stopped on its own, by who stopped it.
+STOPPED_BY = {USER: notes.stopped_by_user, OWNER: notes.taken_back}
 
 
 # Why a hand-over is turned away: in the main agent's words, and as a code the page reads.
@@ -169,13 +173,14 @@ class Background:
         self._changed.set()  # first: what follows logs, and the main agent must hear of this whatever becomes of that
         self.on_task(job, outcome)
 
-    async def stop_for_user(self, record: str) -> bool:
-        """Stop the task logging to `record` for the user and tell the main agent at its next call; False if none."""
+    async def stop_for_user(self, record: str, by: str = USER) -> bool:
+        """Stop the task logging to `record` for the user, or for `by` (STOPPED_BY), and tell the main agent at its
+        next call; False if none."""
         job = next((each for each in self.jobs.values() if each.record == record), None)
         if job is None:
             return False
-        await self.stop(job.id, USER)
-        self.told.append(runtime_message(notes.stopped_by_user(job.id, job.agent, job.brief), "task_stopped",
+        await self.stop(job.id, by)
+        self.told.append(runtime_message(STOPPED_BY[by](job.id, job.agent, job.brief), "task_stopped",
                                          id=job.id, agent=job.agent, record=job.record))
         return True
 

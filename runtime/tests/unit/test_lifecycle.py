@@ -7,7 +7,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 import computer_use.agent.background as background
-from computer_use.agent.background import from_user
+from computer_use.agent.background import OWNER, USER, from_user
 from computer_use.storage.files import FileRuns
 from computer_use.agent.inbox import Inbox
 from computer_use.prompts import notes
@@ -369,8 +369,9 @@ async def test_each_stopped_task_is_told_once_though_every_session_numbers_its_t
 
     code_runner.answer = answer
 
-    async def stopped_by_user(message: str, task: str, thread: str | None = None) -> ScriptedModel:
-        """A session whose main agent hands `task` over as t1, which the user stops; what its main agent heard."""
+    async def stopped_by_user(message: str, task: str, thread: str | None = None, by: str = USER) -> ScriptedModel:
+        """A session whose main agent hands `task` over as t1, which the user stops (or `by`, such as the user who
+        saved its computer taking it back); what its main agent heard."""
         running.clear()
         _, main_model = use_script(monkeypatch, [], main=[
             AIMessage(content="", tool_calls=[tool_call("m1", "start_task", agent="helper", title="Sum", task=task)]),
@@ -380,17 +381,18 @@ async def test_each_stopped_task_is_told_once_though_every_session_numbers_its_t
                                            code_runner=code_runner, thread=thread, opened=opened.append))
         await running.wait()
         (job,) = opened[-1].background.jobs.values()
-        assert await opened[-1].background.stop_for_user(job.record)
+        assert await opened[-1].background.stop_for_user(job.record, by)
         await run
         return main_model
 
     await stopped_by_user("add 2 and 2", "Add 2 and 2.")
-    second = await stopped_by_user("add 3 and 3", "Add 3 and 3.", thread=first_run(settings))
+    second = await stopped_by_user("add 3 and 3", "Add 3 and 3.", thread=first_run(settings), by=OWNER)
     _, main_model = use_script(monkeypatch, [], main=[AIMessage("You stopped both.")])
     await run_turn(settings, "what happened?", max_steps=10, computer=computer, code_runner=code_runner,
                    thread=first_run(settings))
 
     assert runtime_notes(second.received[0]) == [f"{notes.FROM_RUNTIME} {notes.stopped_by_user('t1', 'helper', 'Add 2 and 2.')}"]
     assert runtime_notes(main_model.received[0]) == [  # the first heard in the second session, the second now
-        f"{notes.FROM_RUNTIME} {notes.stopped_by_user('t1', 'helper', task)}" for task in ("Add 2 and 2.", "Add 3 and 3.")
+        f"{notes.FROM_RUNTIME} {notes.stopped_by_user('t1', 'helper', 'Add 2 and 2.')}",
+        f"{notes.FROM_RUNTIME} {notes.taken_back('t1', 'helper', 'Add 3 and 3.')}",
     ]

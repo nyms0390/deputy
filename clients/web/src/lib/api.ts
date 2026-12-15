@@ -80,6 +80,7 @@ export type DesktopStatus = {
   control: { owner: Owner; since: number; reason: string }
   active: string | null // the log of the task using it
   approval: Approval | null // the step that task waits for the user to approve
+  in_use?: boolean // shared, and another user has it now: none of its task is told
   /** Commands on the Windows machine itself; null when no host is set. */
   windows_tools: { connected: boolean; detail: string } | null
 }
@@ -97,6 +98,7 @@ export type SavedComputer = {
   shared: boolean // every user may use it, one at a time
   theirs?: boolean // another user shared it: not the viewer's to change
   in_use?: boolean // another user has it now
+  held_by?: string // who has it now, told only to the user who saved it
 }
 
 /** What saving a computer sends: a secret left out is kept, an empty one removed. */
@@ -303,6 +305,7 @@ export type RunEvent = { time: number; task?: string } & (
       brief: string
       title: string // what the user sees for it: a few words, beside the brief the agent reads
       record?: string // the task's own log, where its work is
+      by?: string // who stopped it, as its log's end says
     }
   | {
       type: "model"
@@ -357,6 +360,7 @@ export type RunEvent = { time: number; task?: string } & (
       searches?: number // web searches the providers ran, billed per search on top of tokens (cost.search)
       error?: string // why a run that ended in "error" failed: the exception, for the report
       error_code?: ErrorCode // the same, as a code
+      by?: string // who stopped a task: "user", or "owner" when the user who saved its computer took it back
     }
 )
 
@@ -556,9 +560,12 @@ export const api = {
     }),
   // The user's saved computers; which are connected, the status says.
   computers: () =>
-    request<{ items: SavedComputer[]; theirs?: string[]; in_use?: string[] }>(
-      "/api/desktops"
-    ),
+    request<{
+      items: SavedComputer[]
+      theirs?: string[]
+      in_use?: string[]
+      held_by?: Record<string, string>
+    }>("/api/desktops"),
   saveComputer: (id: string, fields: ComputerFields) =>
     request<SavedComputer>(`/api/desktops/${id}`, {
       method: "PUT",
@@ -571,6 +578,12 @@ export const api = {
     post<{ connected: string }>(`/api/desktops/${id}/connect`),
   disconnectComputer: (id: string) =>
     post<{ disconnected: string }>(`/api/desktops/${id}/disconnect`),
+  // The user who saved a shared computer takes it from whoever has it. A task running on it is stopped only with
+  // `stop`; without, the answer is a 409 with reason "desktop".
+  takeBackComputer: (id: string, stop = false) =>
+    post<{ taken: string; stopped: boolean }>(`/api/desktops/${id}/take-back`, {
+      stop,
+    }),
 }
 
 /** A conversation a search found: by its name, or by its words, with the snippet around the match (null for a name

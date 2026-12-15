@@ -1,6 +1,7 @@
 """The API's routes for the user's saved desktops (secrets go in, never out) and, for each connected one, its screen,
 live view, control and the answer to a step of it awaiting approval."""
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 
@@ -21,14 +22,18 @@ MAX_NOTE = 1000
 IN_USE = "another user is using this computer"
 ANSWERED_FROM = ("web", "cli")
 
+logger = logging.getLogger(__name__)
+
 
 def desktop_routes(
     desktops: Desktops, share: ScreenShare, me: Callable[[Request], str],
     awaiting: Callable[[Request, Desktop], Awaitable[Approval | None]],
+    stopper: Callable[[str], Callable[[], Awaitable[bool]] | None],
 ) -> list[Route]:
-    """`awaiting` says which step of a desktop the asker may answer, if the run with it is theirs. Connecting,
-    disconnecting and deleting a desktop take its run lock. Connecting, watching or controlling one shared between
-    users takes it for the asker, and is refused while another user has it."""
+    """`awaiting` says which step of a desktop the asker may answer, if the run with it is theirs; `stopper`, how to
+    stop a task's run when its computer is taken back, if it runs in this process. Connecting, disconnecting and
+    deleting a desktop take its run lock. Connecting, watching or controlling one shared between users takes it for
+    the asker, and is refused while another user has it; the user who saved it can take it back."""
 
     def id_of(request: Request) -> str:
         """The desktop the path names, as a saved one's id can be: it names folders."""
@@ -50,21 +55,29 @@ def desktop_routes(
     async def taken(request: Request, id: str) -> bool:
         """Whether another user has the asker's desktop `id`, shared between users; else it is the asker's from now."""
         spec = await desktops.store.get(me(request), id)
-        return spec is not None and spec.shared and desktops.hold(id).take(me(request)).user != me(request)
+        return spec is not None and spec.shared and desktops.hold(id).take(me(request), name(request)).user != me(request)
+
+    def name(request: Request) -> str:
+        """Who the asker signed in as, which the user who saved a shared desktop sees while they have it."""
+        return request.state.identity.name
 
     # --- saved desktops ---
 
     async def listed(request: Request) -> JSONResponse:
         items = await desktops.store.list(me(request))
+        held = {each.id: hold for each in items
+                if each.shared and (hold := desktops.hold(each.id).read()) and hold.user != me(request)}
         return JSONResponse({
             "items": [asdict(each) for each in items],
             "connected": [each.spec.id for each in await desktops.connected_of(me(request))],
             # Shared ones another user has: not the asker's to use until they leave them.
-            "in_use": [each.id for each in items
-                       if each.shared and (hold := desktops.hold(each.id).read()) and hold.user != me(request)],
+            "in_use": list(held),
             # Shared ones another user saved: theirs to change.
             "theirs": [each.id for each in items
                        if each.shared and me(request) not in await desktops.store.owners(each.id)],
+            # Who has each the asker saved and another user has, once known: the one they would take it back from.
+            "held_by": {id: hold.name for id, hold in held.items()
+                        if hold.name and me(request) in await desktops.store.owners(id)},
         })
 
     async def save(request: Request) -> JSONResponse:
@@ -132,6 +145,39 @@ def desktop_routes(
         desktops.hold(id).clear()  # disconnecting a shared one gives it up
         return JSONResponse({"disconnected": id})
 
+    async def take_back(request: Request) -> JSONResponse:
+        """The user who saved a shared desktop takes it from the user who has it: their live view closes, and a task of
+        theirs running on it is stopped, only when asked to (`stop`): else 409 with reason "desktop"."""
+        id, user = id_of(request), me(request)
+        spec = await desktops.store.get(user, id)
+        if spec is None:
+            raise HTTPException(404, "no such computer")
+        if not spec.shared or user not in await desktops.store.owners(id):
+            raise HTTPException(403, "only the user who saved a shared computer takes it back")
+        stop = (await body(request)).get("stop", False)
+        if not isinstance(stop, bool):
+            raise HTTPException(400, "stop is true or false")
+        hold = desktops.hold(id)
+        before = hold.read()
+        if before is None or before.user == user:
+            hold.take(user, name(request))
+            return JSONResponse({"taken": id, "stopped": False})
+        holder = desktops.lock(id).holder()
+        stopping = None
+        if holder is not None:
+            if not stop:
+                return busy(DesktopBusy(holder.get("run"), holder.get("since")))
+            stopping = stopper(holder["run"]) if holder.get("run") else None
+            if stopping is None:  # starting, or run by another process such as the eval's
+                return JSONResponse({"error": "the task on this computer can't be stopped from here; try again soon",
+                                     "reason": "desktop", "run": holder.get("run")}, 409)
+        hold.give(user, name(request))  # first, so the task's end does not keep it for them, nor can they start another
+        stopped = stopping is not None and await stopping()
+        # One user overriding another: on record in the runtime's log.
+        logger.warning("%s took shared computer %s back from %s%s", name(request), id, before.name or before.user,
+                       f", stopping task run {holder['run']}" if stopped else "")
+        return JSONResponse({"taken": id, "stopped": stopped})
+
     # --- a connected desktop ---
 
     async def screen(request: Request) -> Response:
@@ -148,11 +194,11 @@ def desktop_routes(
         offer = (await body(request)).get("sdp")
         if not isinstance(offer, str):
             raise HTTPException(400, "expected an SDP offer")
-        user, used, lost = me(request), None, None
+        user, signed_in, used, lost = me(request), name(request), None, None
         spec = await desktops.store.get(user, desktop.spec.id)
         if spec is not None and spec.shared:  # theirs while they use it; the view closes once another user has it
             hold = desktops.hold(spec.id)
-            used = lambda: hold.take(user)  # noqa: E731
+            used = lambda: hold.take(user, signed_in)  # noqa: E731
             lost = lambda: (now := hold.read()) is not None and now.user != user  # noqa: E731
         answer = await share.answer(offer, desktop.computer, desktop.control, used, lost)
         return JSONResponse({"type": "answer", "sdp": answer})
@@ -194,6 +240,7 @@ def desktop_routes(
         Route("/api/desktops/{desktop}", delete, methods=["DELETE"]),
         Route("/api/desktops/{desktop}/connect", connect, methods=["POST"]),
         Route("/api/desktops/{desktop}/disconnect", disconnect, methods=["POST"]),
+        Route("/api/desktops/{desktop}/take-back", take_back, methods=["POST"]),
         Route("/api/desktops/{desktop}/screen", screen),
         Route("/api/desktops/{desktop}/live", live, methods=["POST"]),
         Route("/api/desktops/{desktop}/control", set_control, methods=["POST"]),

@@ -181,6 +181,12 @@ def stopped_by_user(id: str, agent: str, brief: str) -> str:
     return f"The user stopped the background task {id} ({agent} agent) before it ended. You asked: {brief}"
 
 
+def taken_back(id: str, agent: str, brief: str) -> str:
+    """A computer task stopped because the user who saved its computer, shared between users, took it back."""
+    return (f"The user who saved the computer of background task {id} ({agent} agent) took that computer back, which "
+            f"stopped the task before it ended. You asked: {brief}")
+
+
 def task_stopped(id: str, agent: str, brief: str) -> str:
     """A task the run's stop ended before it did."""
     return f"The run was stopped, and the background task {id} ({agent} agent) with it, before it ended. You asked: {brief}"

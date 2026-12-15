@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 
-from computer_use.agent.background import USER, Background, Job, Pick, runtime_message
+from computer_use.agent.background import STOPPED_BY, Background, Job, Pick, runtime_message
 from computer_use.agent.handover import SessionMemory, task_tool
 from computer_use.agent.blackboard import Blackboard
 from computer_use.agent.history import Earlier, load_conversation
@@ -176,7 +176,7 @@ class Session:
                 closing = Trajectory(log.store, task["run"])
                 closing.end("stopped", "")
                 await log.store.flush(task["run"])
-            told = notes.stopped_by_user if task["by"] == USER else notes.task_stopped
+            told = STOPPED_BY.get(task["by"], notes.task_stopped)
             note = runtime_message(told(task["id"], task["agent"], task["goal"]), "task_stopped",
                                    id=task["id"], agent=task["agent"], record=task["run"])
             await log.input(note, "stopped", MAIN)

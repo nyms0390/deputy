@@ -62,7 +62,9 @@ the key, computers save without them. Changing a computer's address or user drop
   first task on it, or from connecting or watching it, until they disconnect it or leave it unused for 15 minutes;
   working in the live view counts as using it. Meanwhile it is in use to the others. Only the user who saved it
   changes or deletes it, and it signs in with the account they saved. It is not shared under an id another user
-  saved a computer with. Its Windows session is not reset between users: the next one finds the windows the last
+  saved a computer with. That user sees who has it ("In use by …") and can take it back from the computer's menu:
+  the other user's live view closes, and a task of theirs running on it is stopped after a confirmation; their page
+  and their main agent are told the computer was taken back, and the runtime's log records who took it from whom. Its Windows session is not reset between users: the next one finds the windows the last
   one left.
 - **RDP sign-in refused:** the runtime stops trying, so the account is not locked. Fix the computer's user or password
   and connect it again.

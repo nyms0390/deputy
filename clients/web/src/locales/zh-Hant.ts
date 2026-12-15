@@ -209,6 +209,7 @@ export const zhHant = {
     reconnecting: "連線中斷，重新連線中…",
     connected: "桌面已連線",
     disconnected: "桌面未連線",
+    inUse: "其他使用者正在使用這台電腦",
   },
 
   actions: {
@@ -308,6 +309,7 @@ export const zhHant = {
       working: "正在工作",
       failed: "沒有完成",
       stopped: "已停止",
+      takenBack: "已停止：電腦的擁有者收回了電腦",
       // The user has the desktop, the agent waiting for it; once it is back, how long they had it.
       paused: "你控制中，agent 已暫停",
       operated: (time: string) => `你操作了 ${time}`,
@@ -555,6 +557,12 @@ export const zhHant = {
       share: "與所有人共用",
       shareHint: "登入的每個人都能使用，一次一人。只有你能修改或刪除。",
       inUse: "使用中",
+      // What the user who saved a shared computer sees while another user has it: who.
+      inUseBy: (user: string) => `${user} 使用中`,
+      takeBack: "收回",
+      takeBackAsk: (name: string) => `要收回「${name}」嗎？`,
+      takeBackDetail: "其他使用者的任務正在這台電腦上執行。收回會停止該任務。",
+      takeBackFailed: "無法收回電腦",
       disconnect: "中斷連線",
       more: (name: string) => `${name} 的選項`,
     },

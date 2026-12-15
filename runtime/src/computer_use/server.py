@@ -23,6 +23,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from computer_use.agent.background import OWNER
 from computer_use.agent.main_agent import SUBAGENTS, run_turn
 from computer_use.auth import Authenticate, build_authenticator
 from computer_use.agent.models import MAIN_AGENT, efforts, named, offered, starting, unavailable
@@ -237,7 +238,10 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
         )
 
     async def desktop_status(request: Request, desktop: Desktop) -> dict:
-        """A connected desktop as the page shows it: how it is reached, who has it, and what of it waits for the user."""
+        """A connected desktop as the page shows it: how it is reached, who has it, and what of it waits for the user.
+        One shared between users that another user has says only that (`in_use`): its task and steps are theirs."""
+        held = desktop.spec.shared and (hold := desktops.hold(desktop.spec.id).read()) is not None \
+            and hold.user != me(request)
         try:
             status = asdict(await desktop.computer.status())
         except Exception as error:  # e.g. no display: the server runs, the desktop is unreachable
@@ -249,8 +253,9 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             # final: not connected, and waiting will not soon change that (a refused sign-in, no answer)
             "computer": {"connected": status["connected"], "detail": status["detail"], "final": status["final"]},
             "control": asdict(desktop.control.read()),
-            "active": active(desktop),
-            "approval": asdict(pending) if (pending := await awaiting(request, desktop)) else None,
+            "active": None if held else active(desktop),
+            "approval": None if held else asdict(pending) if (pending := await awaiting(request, desktop)) else None,
+            "in_use": held,
             # Its Windows Tools host's; None when it has none.
             "windows_tools": asdict(await desktop.tools.status()) if desktop.tools else None,
         }
@@ -653,7 +658,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
         routes=[
             *authenticator.routes,
             *memory_routes(memory, me),
-            *desktop_routes(desktops, share, me, awaiting),
+            *desktop_routes(desktops, share, me, awaiting, lambda run: runner.stopper(run, OWNER)),
             Route("/api/session", session),
             Route("/api/status", status),
             Route("/api/conversations", list_conversations),

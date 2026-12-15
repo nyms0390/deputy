@@ -181,6 +181,7 @@ class Hold:
     user: str
     since: float  # when they took the desktop
     active: float  # when they last used it
+    name: str = ""  # who they signed in as, once a request of theirs said: what the user who saved it is shown
 
     @property
     def until(self) -> float:
@@ -204,16 +205,27 @@ class HoldFile:
             return None
         return hold if time.time() < hold.until or self.lock.holder() is not None else None
 
-    def take(self, user: str) -> Hold:
-        """`user` uses the desktop: it is theirs from now, or still. Returns the hold that stands, which is another
-        user's when they have it."""
+    def take(self, user: str, name: str = "") -> Hold:
+        """`user` uses the desktop: it is theirs from now, or still; `name` is who they signed in as, if known.
+        Returns the hold that stands, which is another user's when they have it."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.with_suffix(".lock").open("a") as file:  # two users may reach for a free desktop at once
             fcntl.flock(file, fcntl.LOCK_EX)
             hold, now = self.read(), time.time()
-            if hold is not None and (hold.user != user or now - hold.active < HOLD_FRESH_SECONDS):
+            if hold is not None and (hold.user != user or now - hold.active < HOLD_FRESH_SECONDS
+                                     and name in ("", hold.name)):
                 return hold
-            hold = Hold(user, hold.since if hold else now, now)
+            hold = Hold(user, hold.since if hold else now, now, name or (hold.name if hold else ""))
+            atomic_write(self.path, json.dumps(asdict(hold)).encode())
+            return hold
+
+    def give(self, user: str, name: str = "") -> Hold:
+        """The desktop is `user`'s from now, whoever had it: the user who saved it takes it back."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.with_suffix(".lock").open("a") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            now = time.time()
+            hold = Hold(user, now, now, name)
             atomic_write(self.path, json.dumps(asdict(hold)).encode())
             return hold
 
