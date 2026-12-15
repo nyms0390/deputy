@@ -27,7 +27,7 @@ results and refusals the runtime writes into an agent's conversation. They apply
     tools can reach, the others that need it are told too.
 11. **Evidence.** Follow [prompt-or-model-change](prompt-or-model-change.md): an eval A/B, 3+ trials a task, with the
     weakest model the deployment offers among them, since a smaller model can need what a larger one does not. Only
-    the user waives the A/B, change by change.
+    the user waives the A/B, change by change; each waiver is recorded in [ab-waivers](ab-waivers.md).
 
 `runtime/tests/unit/test_prompt_rules.py` checks the rules a test can: rule 3 (a system prompt repeats no other text),
 rule 4 (no number retyped), rule 6 (each system prompt's word budget), rule 7 (no provider named) and rule 9 (the

@@ -1,0 +1,15 @@
+# Eval A/B waivers
+
+Prompt rule 11 needs an eval A/B for every change to model-facing text, unless the user waives it for that change.
+Each waiver is recorded here, so a review can find it in the repository and not only on a pull request. A change's
+own commit message should still say so when it is written.
+
+| Pull request | Model-facing text | Waived |
+| --- | --- | --- |
+| #21 | Removes the game skill and `press_while` | 2026-12-10 |
+| #22 | bash's description: the file formats it reads, and that commands write only in the working folder | 2026-12-11 |
+| #23 | ocr's `pages` and `save_to` argument descriptions | 2026-12-14 (recorded late; the commit fe3cafa names none) |
+| #25 | view_image's description and its `paths` and `pages` arguments | 2026-12-11 (the commit f636e6b says no A/B was run) |
+| #26 | copy_to_folder and copy_from_folder: descriptions and `paths` | 2026-12-11 |
+| #27 | ocr's `html` mode | 2026-12-14 |
+| #30 | The note a task hears when another user has a shared computer | 2026-12-15 |
