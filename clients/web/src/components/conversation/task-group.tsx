@@ -134,7 +134,9 @@ export function TaskGroup({
         : stopped
           ? task.stoppedBy === "owner"
             ? t.run.work.takenBack
-            : t.run.work.stopped
+            : task.stoppedBy === "limit"
+              ? t.run.work.holdRanOut
+              : t.run.work.stopped
           : ""
   const parts = phasesOf(task.entries)
   // The part under way, open while it is; the others say only what they did, till the user opens one.

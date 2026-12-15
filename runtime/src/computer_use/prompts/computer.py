@@ -155,6 +155,12 @@ def desktop_offline(detail: str) -> str:
     return f"the computer is not connected ({detail}). Nothing was done."
 
 
+def desktop_not_reset(cause: str) -> str:
+    """When the shared computer a task would start on could not be cleared of the last user's work, which it is
+    before another user has it (desktops.Desktops.reset_due); tried again at the next start."""
+    return f"the computer could not be cleared of the last user's work ({cause}), so it is not used. Nothing was done."
+
+
 def no_such_computer(id: str) -> str:
     """When a task's hand-over names a computer the user has not saved."""
     return f"there is no saved computer {id!r}. Nothing was done."
@@ -184,11 +190,13 @@ def desktop_busy(seconds: float | None) -> str:
     return f"another conversation has been using the computer for {held_for(seconds)}. Nothing was done."
 
 
-def desktop_held(idle_seconds: float) -> str:
+def desktop_held(idle_seconds: float, limit_seconds: float = 0) -> str:
     """When another user has a computer shared between users, by a task or by using it themselves; `idle_seconds`
-    is how long they may leave it unused and keep it (HOLD_IDLE_SECONDS)."""
+    is how long they may leave it unused and keep it (HOLD_IDLE_SECONDS), `limit_seconds` how long they may keep it at
+    most (0: no limit)."""
+    limit = f", or once they have had it for {held_for(limit_seconds)}" if limit_seconds else ""
     return (f"another user has this computer. It is theirs until they disconnect it or leave it unused for "
-            f"{held_for(idle_seconds)}. Nothing was done.")
+            f"{held_for(idle_seconds)}{limit}. Nothing was done.")
 
 
 def computers_named(computers: list[tuple[str, str]]) -> str:

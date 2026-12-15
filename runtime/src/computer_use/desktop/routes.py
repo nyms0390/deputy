@@ -13,7 +13,7 @@ from starlette.routing import Route
 from computer_use.computers import ComputerError
 from computer_use.desktop.control import Approval, ControlSyncError, DesktopBusy, hand_over
 from computer_use.desktop.webrtc import ScreenShare
-from computer_use.desktops import Desktop, Desktops, wait_connected
+from computer_use.desktops import Desktop, Desktops, Stopper, wait_connected
 from computer_use.native.mcp import Connection
 from computer_use.routes import body
 from computer_use.storage.desktops import DESKTOP_ID, DesktopSpec, SealError, Secrets
@@ -29,9 +29,11 @@ def desktop_routes(
     desktops: Desktops, share: ScreenShare, me: Callable[[Request], str],
     awaiting: Callable[[Request, Desktop], Awaitable[Approval | None]],
     stopper: Callable[[str], Callable[[], Awaitable[bool]] | None],
+    limit_stopper: Stopper = lambda run: None,
 ) -> list[Route]:
     """`awaiting` says which step of a desktop the asker may answer, if the run with it is theirs; `stopper`, how to
-    stop a task's run when its computer is taken back, if it runs in this process. Connecting, disconnecting and
+    stop a task's run when its computer is taken back, if it runs in this process, and `limit_stopper` when its user's
+    time with it ran out. A shared desktop whose hold ended is released before anyone may use it. Connecting, disconnecting and
     deleting a desktop take its run lock. Connecting, watching or controlling one shared between users takes it for
     the asker, and is refused while another user has it; the user who saved it can take it back."""
 
@@ -55,7 +57,10 @@ def desktop_routes(
     async def taken(request: Request, id: str) -> bool:
         """Whether another user has the asker's desktop `id`, shared between users; else it is the asker's from now."""
         spec = await desktops.store.get(me(request), id)
-        return spec is not None and spec.shared and desktops.hold(id).take(me(request), name(request)).user != me(request)
+        if spec is None or not spec.shared:
+            return False
+        await desktops.release(id, limit_stopper)
+        return desktops.hold(id).take(me(request), name(request)).user != me(request)
 
     def name(request: Request) -> str:
         """Who the asker signed in as, which the user who saved a shared desktop sees while they have it."""
@@ -121,6 +126,10 @@ def desktop_routes(
             return JSONResponse({"error": IN_USE}, 409)
         try:
             with desktops.lock(id):
+                if (problem := await desktops.reset_due(id, me(request))) is not None:  # a shared one's last user's work
+                    desktops.hold(id).clear()
+                    return JSONResponse({"error": f"this computer could not be cleared of the last user's work: "
+                                                  f"{problem}", "reason": "not_reset"}, 503)
                 desktop = await desktops.connect(me(request), id)
                 status = await wait_connected(desktop)  # signed in, or why not
         except DesktopBusy as error:
@@ -137,12 +146,20 @@ def desktop_routes(
             raise HTTPException(404, "no such computer")
         if await taken(request, id):
             return JSONResponse({"error": IN_USE}, 409)
+        spec = await desktops.store.get(me(request), id)
+        if spec is not None and spec.shared:  # disconnecting a shared one gives it up: it is released for the next user
+            if (holder := desktops.lock(id).holder()) is not None:
+                return busy(DesktopBusy(holder.get("run"), holder.get("since")))
+            hold = desktops.hold(id)
+            hold.end()
+            if not await desktops.release(id) and hold.ended() is not None:  # a task took it meanwhile
+                return busy(DesktopBusy(None))
+            return JSONResponse({"disconnected": id})
         try:
             with desktops.lock(id):
                 await desktops.disconnect(id)
         except DesktopBusy as error:
             return busy(error)
-        desktops.hold(id).clear()  # disconnecting a shared one gives it up
         return JSONResponse({"disconnected": id})
 
     async def take_back(request: Request) -> JSONResponse:
@@ -157,6 +174,7 @@ def desktop_routes(
         stop = (await body(request)).get("stop", False)
         if not isinstance(stop, bool):
             raise HTTPException(400, "stop is true or false")
+        await desktops.release(id, limit_stopper)  # a hold that ended is nobody's to take back
         hold = desktops.hold(id)
         before = hold.read()
         if before is None or before.user == user:

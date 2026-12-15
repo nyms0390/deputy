@@ -21,13 +21,14 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from computer_use.computers import OS, Computer, ComputerError, Status
-from computer_use.desktop.control import ApprovalFile, Control, ControlFile, HoldFile, RunLock
+from computer_use.desktop.control import ApprovalFile, Control, ControlFile, DesktopBusy, HoldFile, RunLock
 from computer_use.desktop.executor import RECONNECT_SIGN_IN_SECONDS
+from computer_use.native import HostError
 from computer_use.native.lease import Lease
 from computer_use.storage.desktops import DESKTOP_ID, DesktopSpec, DesktopStore, Secrets
 
@@ -38,6 +39,11 @@ CONNECT_POLL_SECONDS = 0.25
 # How long a look at the sessions folder stands for: the live view asks many times a second.
 LOOK_SECONDS = 1.0
 STOP_SECONDS = 5
+# The longest the reset script may run on a computer shared between users.
+RESET_SECONDS = 300
+# Left in a shared computer's state folder when it was released with a reset script set, naming who had it: the next
+# user to take it runs the script first, unless it is that same user.
+RESET_DUE = "reset-due"
 CONTROL_FILE = "control.json"
 APPROVAL_FILE = "approval.json"
 
@@ -70,6 +76,8 @@ class Desktop:
 
 BuildComputer = Callable[[DesktopSpec, Path], Computer]  # from a spec and its session's folder
 BuildTools = Callable[[Secrets, Control], Lease | None]  # its Windows Tools host, from its secrets
+# How to stop the task logging to a run, when a hold's limit ends it, if it runs in this process.
+Stopper = Callable[[str], Callable[[], Awaitable[bool]] | None]
 
 
 @dataclass(frozen=True)
@@ -120,13 +128,16 @@ class Desktops:
     """The user's saved desktops (`store`) and the connected ones, by id."""
 
     def __init__(self, folder: Path, state: Path, store: DesktopStore, build_computer: BuildComputer,
-                 build_tools: BuildTools, launcher: Sequence[str] = ("rdp-session",)):
+                 build_tools: BuildTools, launcher: Sequence[str] = ("rdp-session",), hold_limit: float = 0,
+                 reset_script: Path | None = None):
         self.folder = folder  # a folder per live session, removed as it ends
         self.state = state  # a folder per desktop, kept until the user deletes it
         self.store = store
         self.build_computer = build_computer
         self.build_tools = build_tools
         self.launcher = tuple(launcher)
+        self.hold_limit = hold_limit  # how long one user may keep a shared desktop, in seconds; 0 for no limit
+        self.reset_script = reset_script  # PowerShell run on a shared desktop as it is released, read each time; None for none
         self._desktops: dict[str, tuple[_Session, Desktop]] = {}  # by id: the session it was built for, and it
         self._looked = 0.0  # when the sessions folder was last looked at
         self._looking = asyncio.Lock()  # one look at a time, so callers meanwhile get what it finds
@@ -140,7 +151,7 @@ class Desktops:
 
     def hold(self, id: str) -> HoldFile:
         """Which user has desktop `id`, when it is one shared between users."""
-        return HoldFile(self.state / _checked(id) / "hold.json", self.lock(id))
+        return HoldFile(self.state / _checked(id) / "hold.json", self.lock(id), self.hold_limit)
 
     # --- which desktops are connected ---
 
@@ -274,6 +285,99 @@ class Desktops:
         shutil.rmtree(folder, ignore_errors=True)
         self._launched = [each for each in self._launched if each.poll() is None]
         await self._refresh()
+
+    # --- releasing a shared desktop ---
+
+    async def release(self, id: str, stop: Stopper = lambda run: None) -> bool:
+        """Release shared desktop `id` once its hold ended: stop the task still on it if its time is up (`stop`),
+        disconnect it, and only then let the next user take it; with a reset script, the next sign-in runs it first
+        (`reset_due`). Whether it was released; False when no hold ended, or a task still runs on it that `stop`
+        cannot stop here (it is tried again later)."""
+        hold = self.hold(id)
+        if (ended := hold.ended()) is None:
+            return False
+        holder = self.lock(id).holder()
+        if holder is not None:  # only a hold whose limit ran out ends with a task on it
+            stopping = stop(holder["run"]) if holder.get("run") else None
+            if stopping is None or not await stopping():
+                return False
+        try:
+            with self.lock(id):
+                if hold.stored() != ended:  # released or given meanwhile, by another server or request
+                    return False
+                ControlFile(self.state / id / CONTROL_FILE).write("agent", "released")  # no takeover outlives its user
+                if self.reset_script is not None:
+                    (self.state / id / RESET_DUE).write_text(ended.user, encoding="utf-8")
+                if any(spec.id == id for _, _, spec in self._find()):
+                    await self.disconnect(id)
+                hold.clear()
+        except DesktopBusy:  # a task started first, or another server is releasing it
+            return False
+        logger.info("shared computer %s released", id)
+        return True
+
+    async def reset_due(self, id: str, user: str) -> str | None:
+        """Run the reset script on shared desktop `id`, which `user` is taking, if another user had it when it was last
+        released: their files are not left to `user`, and a user who comes back finds their own. Why it could not run,
+        if it could not: the reset stays due, for the next try, and the desktop is not to be used meanwhile."""
+        due = self.state / id / RESET_DUE
+        try:
+            released = due.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        if released != user and (problem := await self._reset(id)) is not None:
+            return problem
+        due.unlink(missing_ok=True)
+        return None
+
+    async def _reset(self, id: str) -> str | None:
+        """Run the reset script on shared desktop `id` through its Windows Tools host, as the user signed in there; why
+        it did not run to its end, if it did not, also logged."""
+        problem = await self._run_reset(id)
+        if problem is not None:
+            logger.warning("shared computer %s not reset: %s", id, problem)
+        else:
+            logger.info("shared computer %s reset", id)
+        return problem
+
+    async def _run_reset(self, id: str) -> str | None:
+        if self.reset_script is None:
+            return None
+        try:
+            script = self.reset_script.read_text(encoding="utf-8-sig")
+        except OSError as error:
+            return f"the reset script cannot be read: {error}"
+        owner, spec = next(((owner, spec) for owner, spec in await self.store.shared() if spec.id == id), (None, None))
+        if spec is None or not spec.has_tools:
+            return "it has no Windows Tools URL"
+        lease = await self._tools(owner, spec, ControlFile(self.state / id / CONTROL_FILE))
+        if lease is None:
+            return "its Windows Tools URL cannot be used"
+        try:
+            await lease.start()  # its session may be locked or disconnected: the host runs commands all the same
+            if lease.target is None:
+                return f"its Windows Tools host: {lease.problem}"
+            args = {"command": script, "timeoutMs": RESET_SECONDS * 1000}
+            try:
+                result = await lease.channel.call("exec.run", lease.target, args, timeout=RESET_SECONDS + 15)
+            except HostError as error:
+                return f"the reset script got no answer: {error}"
+            if result.get("state") in ("timed_out", "cancelled") or result.get("exitCode") or result.get("error"):
+                said = (result.get("error") or result.get("output") or "").strip()[-500:]
+                return f"the reset script ended {result.get('state')}, exit code {result.get('exitCode')}: {said}"
+            return None
+        finally:
+            await lease.close()
+
+    async def release_all(self, stop: Stopper = lambda run: None) -> int:
+        """Release each shared desktop whose hold ended; how many."""
+        released = 0
+        for _, spec in await self.store.shared():
+            try:
+                released += await self.release(spec.id, stop)
+            except Exception:  # one desktop's fault must not keep the others held
+                logger.warning("could not release shared computer %s", spec.id, exc_info=True)
+        return released
 
     async def delete(self, user: str, id: str) -> bool:
         """Delete the saved desktop and its state (its lock, control and pending approval), so a new one saved with

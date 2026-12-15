@@ -9,6 +9,7 @@ NoteCode = Literal[
 ActionReason = Literal[
     "userControl", "userActed", "screenChanged", "disconnected", "declined", "tookControl", "batched",
     "unexplained", "earlierFailed", "desktopBusy", "taskLimit", "computerInUse", "tooManyTasks", "noTask",
+    "desktopNotReset",
 ]
 
 CONFIRM_FIELDS = ("needs_confirmation", "consequence")

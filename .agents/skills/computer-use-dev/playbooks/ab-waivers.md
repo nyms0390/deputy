@@ -13,3 +13,4 @@ own commit message should still say so when it is written.
 | #26 | copy_to_folder and copy_from_folder: descriptions and `paths` | 2026-12-11 |
 | #27 | ocr's `html` mode | 2026-12-14 |
 | #30 | The note a task hears when another user has a shared computer | 2026-12-15 |
+| #34 | notes.hold_ran_out; desktop_held's time-limit clause; computer.desktop_not_reset (refusal when the clean-up after the last user could not run) | 2026-12-15, 2026-12-16 |

@@ -291,6 +291,7 @@ export const en: Messages = {
       failed: "Didn't finish",
       stopped: "Stopped",
       takenBack: "Stopped: the computer's owner took it back",
+      holdRanOut: "Stopped: the time one user may keep this shared computer ran out",
       paused: "You're in control; the agent is paused",
       operated: (time) => `You had control for ${time}`,
       tookOver: "You took over the desktop",
@@ -332,6 +333,7 @@ export const en: Messages = {
       taskLimit: "Not run: the same work goes to the computer twice at most",
       computerInUse: "Not run: another task is using the computer",
       tooManyTasks: "Not run: six tasks are already running",
+      desktopNotReset: "Not run: the shared computer could not be cleared of the last user's work",
     },
     usage: "Usage",
     about: {

@@ -310,6 +310,7 @@ export const zhHant = {
       failed: "沒有完成",
       stopped: "已停止",
       takenBack: "已停止：電腦的擁有者收回了電腦",
+      holdRanOut: "已停止：每位使用者使用這台共用電腦的時間已到",
       // The user has the desktop, the agent waiting for it; once it is back, how long they had it.
       paused: "你控制中，agent 已暫停",
       operated: (time: string) => `你操作了 ${time}`,
@@ -358,6 +359,8 @@ export const zhHant = {
       computerInUse: "沒有執行：另一件工作正在用電腦",
       // A task handed over while the most tasks at once already ran (agent/handover.py).
       tooManyTasks: "沒有執行：已經有六件工作在進行",
+      // A shared computer whose clean-up after its last user could not run (desktops.py reset_due).
+      desktopNotReset: "沒有執行：無法清除共用電腦上一位使用者留下的資料",
     },
     // The details menu under a run's last reply: how long the run took and what it cost; an item opens a dialog of each
     // agent's model, and its tokens and cost of each kind.
