@@ -7,7 +7,8 @@ user returns control to the agent.
 Each desktop has its own (desktops.py). Its RunLock allows one task on it across
 all processes, such as the web page's server and the eval's (eval/README.md). Its
 ApprovalFile holds one pending call for the user to answer, from the web page or
-the command line."""
+the command line. A desktop shared between users also has a HoldFile: the user who
+has it between their tasks, until they leave it idle."""
 
 import asyncio
 import contextlib
@@ -166,6 +167,58 @@ class ApprovalFile:
             if approval.decision is not None:
                 return approval
             await asyncio.sleep(APPROVAL_POLL_SECONDS)
+
+
+# How long a shared desktop stays its user's after they last used it. Long enough to read a task's result and send
+# the next message; a guess, not yet measured against real use.
+HOLD_IDLE_SECONDS = 15 * 60
+# A hold this fresh is not written again: the live view asks often.
+HOLD_FRESH_SECONDS = 60
+
+
+@dataclass(frozen=True)
+class Hold:
+    user: str
+    since: float  # when they took the desktop
+    active: float  # when they last used it
+
+    @property
+    def until(self) -> float:
+        return self.active + HOLD_IDLE_SECONDS
+
+
+class HoldFile:
+    """Which user has a shared desktop, tasks or none: taken by using it, kept by using it again and while a task
+    runs on it (`lock`), and over once it was left idle for HOLD_IDLE_SECONDS or they disconnect it. A file like
+    control, so every server sees the same."""
+
+    def __init__(self, path: Path, lock: "RunLock"):
+        self.path = path
+        self.lock = lock
+
+    def read(self) -> Hold | None:
+        """Who has the desktop now; None when nobody does, or their hold ran out."""
+        try:
+            hold = Hold(**json.loads(self.path.read_text()))
+        except (FileNotFoundError, ValueError, TypeError):
+            return None
+        return hold if time.time() < hold.until or self.lock.holder() is not None else None
+
+    def take(self, user: str) -> Hold:
+        """`user` uses the desktop: it is theirs from now, or still. Returns the hold that stands, which is another
+        user's when they have it."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.with_suffix(".lock").open("a") as file:  # two users may reach for a free desktop at once
+            fcntl.flock(file, fcntl.LOCK_EX)
+            hold, now = self.read(), time.time()
+            if hold is not None and (hold.user != user or now - hold.active < HOLD_FRESH_SECONDS):
+                return hold
+            hold = Hold(user, hold.since if hold else now, now)
+            atomic_write(self.path, json.dumps(asdict(hold)).encode())
+            return hold
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
 async def hand_over(control: Control, computer: Computer, owner: Owner, reason: str) -> ControlState:

@@ -23,6 +23,7 @@ import {
 } from "@/components/settings/layout"
 import { FOLD } from "@/components/sidebar/motion"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import {
   Collapsible,
   CollapsibleContent,
@@ -325,6 +326,7 @@ function ComputerRow({
           <div className="truncate">{computer.name}</div>
           <div className="mt-0.5 truncate text-xs text-muted-foreground">
             {words.kinds[computer.kind]} · {computer.address}
+            {computer.shared && ` · ${words.shared}`}
           </div>
         </div>
         {/* 連線 and the state it leads to cross-fade in one cell, as wide as the wider, so nothing beside them moves;
@@ -340,19 +342,30 @@ function ComputerRow({
           >
             <StateLabel state={shown} />
           </span>
-          <Button
-            variant="outline"
-            size="xs"
-            inert={on}
-            onClick={onConnect}
-            className={cn(SWAP, on && "scale-95 opacity-0")}
-          >
-            {words.connect}
-          </Button>
+          {computer.in_use ? (
+            <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-muted-foreground">
+              <span
+                aria-hidden
+                className="size-2 shrink-0 rounded-full bg-muted-foreground"
+              />
+              {words.inUse}
+            </span>
+          ) : (
+            <Button
+              variant="outline"
+              size="xs"
+              inert={on}
+              onClick={onConnect}
+              className={cn(SWAP, on && "scale-95 opacity-0")}
+            >
+              {words.connect}
+            </Button>
+          )}
         </div>
         {/* Its icon ends where the rows' words do. */}
         <DropdownMenu>
           <DropdownMenuTrigger
+            disabled={computer.theirs && !connected}
             render={
               <Button
                 variant="ghost"
@@ -371,18 +384,22 @@ function ComputerRow({
                 {words.disconnect}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={onEdit}>
-              <PencilIcon />
-              {t.settings.editMemory}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              variant="destructive"
-              disabled={connecting}
-              onClick={onDelete}
-            >
-              <TrashIcon />
-              {t.settings.deleteMemory}
-            </DropdownMenuItem>
+            {!computer.theirs && (
+              <>
+                <DropdownMenuItem onClick={onEdit}>
+                  <PencilIcon />
+                  {t.settings.editMemory}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={connecting}
+                  onClick={onDelete}
+                >
+                  <TrashIcon />
+                  {t.settings.deleteMemory}
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -453,6 +470,7 @@ function ComputerForm({
     password: "",
     tools_url: "",
   })
+  const [shared, setShared] = useState(computer?.shared ?? false)
   const [busy, setBusy] = useState(false)
   const windows = draft.kind === "rdp"
   const host = TOOL_HOSTS[draft.kind]
@@ -470,6 +488,7 @@ function ComputerForm({
     const { password, tools_url, ...fields } = draft
     await onSave({
       ...fields,
+      shared,
       ...(windows ? {} : { username: "", domain: "" }),
       ...(windows && password ? { password } : {}),
       ...(host && tools_url ? { tools_url } : {}),
@@ -544,6 +563,15 @@ function ComputerForm({
           )}
         </section>
       )}
+      <label className="flex cursor-pointer items-center gap-6">
+        <span className="min-w-0 flex-1">
+          <span className="block">{words.share}</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            {words.shareHint}
+          </span>
+        </span>
+        <Switch checked={shared} onCheckedChange={setShared} />
+      </label>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel}>
           {t.common.cancel}

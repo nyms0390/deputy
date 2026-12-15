@@ -1353,6 +1353,35 @@ async def test_live_view_input_is_dropped_while_the_agent_has_control(computer, 
     assert computer.calls == []
 
 
+async def test_live_view_input_on_a_shared_desktop_keeps_it_and_the_view_closes_once_it_is_lost(
+        computer, control, monkeypatch):
+    share, channel, used = ScreenShare(), PageChannel(), []
+    control.write("agent")
+    share._take_input(channel, computer, control, lambda: used.append(1))
+    channel.emit("message", json.dumps({"type": "move", "x": 1, "y": 2}))
+    assert used == []  # watching the agent work is not using it
+
+    control.write("user")
+    for _ in range(3):  # told of the first, not of each: a pointer move arrives many times a second
+        channel.emit("message", json.dumps({"type": "move", "x": 1, "y": 2}))
+    assert used == [1]
+    channel.emit("close")
+
+    monkeypatch.setattr(webrtc, "LOST_SECONDS", 0.01)
+    peer, lost = RTCPeerConnection(), [False]
+    share.peers.add(peer)
+    share._close_once(peer, lambda: lost[0])
+    await asyncio.sleep(0.05)
+    assert peer.connectionState != "closed" and peer in share.peers
+    lost[0] = True
+    for _ in range(100):
+        if peer.connectionState == "closed":
+            break
+        await asyncio.sleep(0.01)
+    assert peer.connectionState == "closed" and peer not in share.peers
+    await share.close()
+
+
 async def test_live_text_bursts_are_merged_without_crossing_a_key_or_pointer_event(computer, control):
     share, channel = ScreenShare(), PageChannel()
     control.write("user")

@@ -14,7 +14,16 @@ const state = store<Saved>({ saved: null, failed: false })
 /** Load the user's saved computers again; the list keeps what it had if the runtime cannot be reached. */
 function reload() {
   api.computers().then(
-    ({ items }) => state.set({ saved: items, failed: false }),
+    // Which are another user's, and which another user has now, are lists beside the items: each row carries its own.
+    ({ items, theirs = [], in_use = [] }) =>
+      state.set({
+        saved: items.map((each) => ({
+          ...each,
+          theirs: theirs.includes(each.id),
+          in_use: in_use.includes(each.id),
+        })),
+        failed: false,
+      }),
     () => state.set({ ...state.get(), failed: true })
   )
 }

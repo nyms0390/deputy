@@ -18,6 +18,7 @@ from computer_use.routes import body
 from computer_use.storage.desktops import DESKTOP_ID, DesktopSpec, SealError, Secrets
 
 MAX_NOTE = 1000
+IN_USE = "another user is using this computer"
 ANSWERED_FROM = ("web", "cli")
 
 
@@ -26,7 +27,8 @@ def desktop_routes(
     awaiting: Callable[[Request, Desktop], Awaitable[Approval | None]],
 ) -> list[Route]:
     """`awaiting` says which step of a desktop the asker may answer, if the run with it is theirs. Connecting,
-    disconnecting and deleting a desktop take its run lock."""
+    disconnecting and deleting a desktop take its run lock. Connecting, watching or controlling one shared between
+    users takes it for the asker, and is refused while another user has it."""
 
     def id_of(request: Request) -> str:
         """The desktop the path names, as a saved one's id can be: it names folders."""
@@ -41,14 +43,28 @@ def desktop_routes(
         desktop = await desktops.get(id)
         if desktop is None or await desktops.store.get(me(request), id) is None:
             raise HTTPException(404, "this computer is not connected")
+        if await taken(request, id):
+            raise HTTPException(409, IN_USE)
         return desktop
+
+    async def taken(request: Request, id: str) -> bool:
+        """Whether another user has the asker's desktop `id`, shared between users; else it is the asker's from now."""
+        spec = await desktops.store.get(me(request), id)
+        return spec is not None and spec.shared and desktops.hold(id).take(me(request)).user != me(request)
 
     # --- saved desktops ---
 
     async def listed(request: Request) -> JSONResponse:
+        items = await desktops.store.list(me(request))
         return JSONResponse({
-            "items": [asdict(each) for each in await desktops.store.list(me(request))],
+            "items": [asdict(each) for each in items],
             "connected": [each.spec.id for each in await desktops.connected_of(me(request))],
+            # Shared ones another user has: not the asker's to use until they leave them.
+            "in_use": [each.id for each in items
+                       if each.shared and (hold := desktops.hold(each.id).read()) and hold.user != me(request)],
+            # Shared ones another user saved: theirs to change.
+            "theirs": [each.id for each in items
+                       if each.shared and me(request) not in await desktops.store.owners(each.id)],
         })
 
     async def save(request: Request) -> JSONResponse:
@@ -58,7 +74,11 @@ def desktop_routes(
         if not all(isinstance(value, str) for value in texts.values()) \
                 or not all(value is None or isinstance(value, str) for value in secrets.values()):
             raise HTTPException(400, "name, kind, address, username, domain, password and tools_url are text")
-        spec = DesktopSpec(request.path_params["desktop"], **texts)
+        shared = data.get("shared")  # left out, it stays as saved: the page's form does not send it
+        if shared is None and DESKTOP_ID.fullmatch(request.path_params["desktop"]):
+            before = await desktops.store.get(me(request), request.path_params["desktop"])
+            shared = before is not None and before.shared
+        spec = DesktopSpec(request.path_params["desktop"], **texts, shared=shared)
         try:
             if secrets["tools_url"]:
                 Connection.from_url(secrets["tools_url"])  # its message names the shape, not the URL and its token
@@ -84,6 +104,8 @@ def desktop_routes(
 
     async def connect(request: Request) -> JSONResponse:
         id = id_of(request)
+        if await taken(request, id):
+            return JSONResponse({"error": IN_USE}, 409)
         try:
             with desktops.lock(id):
                 desktop = await desktops.connect(me(request), id)
@@ -100,11 +122,14 @@ def desktop_routes(
         id = id_of(request)
         if await desktops.store.get(me(request), id) is None:
             raise HTTPException(404, "no such computer")
+        if await taken(request, id):
+            return JSONResponse({"error": IN_USE}, 409)
         try:
             with desktops.lock(id):
                 await desktops.disconnect(id)
         except DesktopBusy as error:
             return busy(error)
+        desktops.hold(id).clear()  # disconnecting a shared one gives it up
         return JSONResponse({"disconnected": id})
 
     # --- a connected desktop ---
@@ -123,7 +148,14 @@ def desktop_routes(
         offer = (await body(request)).get("sdp")
         if not isinstance(offer, str):
             raise HTTPException(400, "expected an SDP offer")
-        return JSONResponse({"type": "answer", "sdp": await share.answer(offer, desktop.computer, desktop.control)})
+        user, used, lost = me(request), None, None
+        spec = await desktops.store.get(user, desktop.spec.id)
+        if spec is not None and spec.shared:  # theirs while they use it; the view closes once another user has it
+            hold = desktops.hold(spec.id)
+            used = lambda: hold.take(user)  # noqa: E731
+            lost = lambda: (now := hold.read()) is not None and now.user != user  # noqa: E731
+        answer = await share.answer(offer, desktop.computer, desktop.control, used, lost)
+        return JSONResponse({"type": "answer", "sdp": answer})
 
     async def approve(request: Request) -> JSONResponse:
         """Approves or rejects the step awaiting approval, with an optional note. A takeover (…/control) answers it

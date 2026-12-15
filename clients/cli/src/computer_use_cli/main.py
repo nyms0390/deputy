@@ -217,7 +217,9 @@ def cmd_desktops(client: Client, args: argparse.Namespace) -> int:
     for each in listed["items"]:
         mark = "*" if each["id"] in listed["connected"] else " "
         saved = ", password saved" if each["has_password"] else ""
-        print(f"{mark} {each['id']}: {each['name']} ({each['kind']} {each['address']}{saved})")
+        shared = "" if not each.get("shared") else ", shared, in use" if each["id"] in listed.get("in_use", ()) \
+            else ", shared"
+        print(f"{mark} {each['id']}: {each['name']} ({each['kind']} {each['address']}{saved}{shared})")
     print(f"Connected: {', '.join(listed['connected']) or 'none'}")
     return 0
 
@@ -228,6 +230,8 @@ def cmd_save_desktop(client: Client, args: argparse.Namespace) -> int:
     fields = {key: value for key, value in (
         ("name", args.name), ("kind", args.kind), ("address", args.address), ("username", args.user),
         ("domain", args.domain)) if value is not None}
+    if args.shared is not None:
+        fields["shared"] = args.shared
     if args.password:
         fields["password"] = sys.stdin.readline().rstrip("\n")
     if args.tools_url:
@@ -357,6 +361,8 @@ def build_parser() -> argparse.ArgumentParser:
     save.add_argument("--address", help="rdp: host[:port]; x11: the display, e.g. :99")
     save.add_argument("--user")
     save.add_argument("--domain")
+    save.add_argument("--shared", action=argparse.BooleanOptionalAction,
+                      help="offer it to every user, one at a time (default: as it was saved)")
     save.add_argument("--password", action="store_true", help="read the password from stdin")
     save.add_argument("--tools-url", action="store_true",
                       help="read the Windows Tools URL from stdin, after the password when both are given")

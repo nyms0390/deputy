@@ -23,7 +23,7 @@ from computer_use.sandbox import CodeRunner
 from computer_use.sandbox.http import HttpCodeRunner
 from computer_use.storage import ProjectStore, RunStore
 from computer_use.desktops import Desktops
-from computer_use.storage.desktops import DesktopSpec, DesktopStore, Sealer, Secrets
+from computer_use.storage.desktops import DesktopSpec, DesktopStore, Sealer, Secrets, SharedDesktops
 from computer_use.storage.files import FileDesktopStore, FileProjectStore, FileRunStore
 from computer_use.storage.mongo import INDEXES as RUN_INDEXES, MongoDesktopStore, MongoProjectStore, MongoRunStore, connect
 
@@ -86,10 +86,10 @@ def build_stores(settings: Settings) -> Stores:
     match settings.database:
         case None:
             return Stores(FileRunStore(data_dir, files), FileProjectStore(data_dir), FileMemoryStore(data_dir),
-                          FileDesktopStore(data_dir, sealer))
+                          SharedDesktops(FileDesktopStore(data_dir, sealer)))
         case "mongodb":
             database = connect(settings.database_url, RUN_INDEXES | MEMORY_INDEXES)
             return Stores(MongoRunStore(database, files), MongoProjectStore(database), MongoMemoryStore(database),
-                          MongoDesktopStore(database, sealer))
+                          SharedDesktops(MongoDesktopStore(database, sealer)))
         case other:
             raise ValueError(f"no store for {other}")

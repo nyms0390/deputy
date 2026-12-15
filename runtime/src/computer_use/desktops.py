@@ -3,8 +3,8 @@ process of the deployment (the page's server, the eval's).
 
 A connected desktop has a folder under the sessions folder: who connected it and how to reach it (desktop.json), and,
 for RDP, what rdp-session.sh keeps there: the display, the keyboard pipe and a lock it holds while it lives. Each
-desktop also keeps its own state, which outlives its sessions: who has control, the step waiting for approval and the
-lock of the run that uses it. Connecting and disconnecting one are for the holder of its lock, so a desktop is never
+desktop also keeps its own state, which outlives its sessions: who has control, the step waiting for approval, the
+lock of the run that uses it and, for one shared between users, which user has it. Connecting and disconnecting one are for the holder of its lock, so a desktop is never
 pulled from under a task.
 
 A new way to reach a desktop (its `kind`) takes: the kind in storage.desktops.KINDS, the Computer that drives it in
@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from computer_use.computers import OS, Computer, ComputerError, Status
-from computer_use.desktop.control import ApprovalFile, Control, ControlFile, RunLock
+from computer_use.desktop.control import ApprovalFile, Control, ControlFile, HoldFile, RunLock
 from computer_use.desktop.executor import RECONNECT_SIGN_IN_SECONDS
 from computer_use.native.lease import Lease
 from computer_use.storage.desktops import DESKTOP_ID, DesktopSpec, DesktopStore, Secrets
@@ -137,6 +137,10 @@ class Desktops:
     def lock(self, id: str) -> RunLock:
         """A hold on desktop `id`'s run lock, whether or not it is connected."""
         return RunLock(self.state / _checked(id) / "run.lock")
+
+    def hold(self, id: str) -> HoldFile:
+        """Which user has desktop `id`, when it is one shared between users."""
+        return HoldFile(self.state / _checked(id) / "hold.json", self.lock(id))
 
     # --- which desktops are connected ---
 

@@ -476,6 +476,7 @@ export const zhHant = {
     exitFullscreen: "結束全螢幕",
     holdFullscreen: "長按全螢幕",
     connecting: "連線中…",
+    inUse: "其他使用者正在使用這台電腦",
     // Who has control, in two parts: the first rolls over when control changes hands, the rest stays. A space
     // between them goes at the end of the first, unbreakable, or the layout drops it.
     agent: "Agent\u00a0",
@@ -550,6 +551,10 @@ export const zhHant = {
       optional: "選填",
       keepSaved: "已儲存，留空不變",
       connect: "連線",
+      shared: "共用",
+      share: "與所有人共用",
+      shareHint: "登入的每個人都能使用，一次一人。只有你能修改或刪除。",
+      inUse: "使用中",
       disconnect: "中斷連線",
       more: (name: string) => `${name} 的選項`,
     },

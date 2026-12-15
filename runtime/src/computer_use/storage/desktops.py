@@ -1,5 +1,8 @@
 """The computers a user saved: how to reach each, and its secrets sealed with the deployment's key.
 
+A user shares a computer to offer it to every user: they use it as their own, while it stays its owner's to change and
+its secrets stay sealed to its owner (SharedDesktops).
+
 A secret is sealed with AES-GCM, bound to its user, its desktop and its field, so a sealed value copied anywhere else
 does not open. A desktop's secrets go when it is pointed somewhere else, so that a saved password never reaches a host
 it was not given for."""
@@ -35,6 +38,7 @@ class DesktopSpec:
     domain: str = ""
     has_password: bool = False
     has_tools: bool = False  # it has a Windows Tools URL
+    shared: bool = False  # every user may use it; only who saved it changes it
 
 
 @dataclass(frozen=True)
@@ -68,6 +72,51 @@ class DesktopStore(Protocol):
         """Its secrets, opened ("" for none); SealError when they cannot be."""
 
     async def delete(self, user: str, id: str) -> bool: ...
+
+    async def shared(self) -> list[tuple[str, DesktopSpec]]:
+        """Every shared desktop with the user who saved it, in the order saved."""
+
+    async def owners(self, id: str) -> list[str]:
+        """The users who saved a desktop under this id."""
+
+
+class SharedDesktops:
+    """A store in which each user also has the desktops others shared, after their own: theirs to read and connect,
+    their owners' to save and delete. A shared desktop has one id for everyone, so its session, its run lock and who
+    has it (desktop.control) are the same whoever uses it."""
+
+    def __init__(self, store: DesktopStore):
+        self.store = store
+
+    async def list(self, user: str) -> list[DesktopSpec]:
+        own = await self.store.list(user)
+        ids = {each.id for each in own}
+        return own + [spec for owner, spec in await self.store.shared() if owner != user and spec.id not in ids]
+
+    async def get(self, user: str, id: str) -> DesktopSpec | None:
+        return next((each for each in await self.list(user) if each.id == id), None)
+
+    async def save(self, user: str, spec: DesktopSpec, secrets: Secrets = Secrets()) -> DesktopSpec:
+        # Two users' desktops under one id would share its session and its lock: a shared one has its id to itself.
+        if any(owner != user and each.id == spec.id for owner, each in await self.store.shared()):
+            raise ValueError("a computer another user shared has this id: it is theirs to change")
+        if spec.shared and any(owner != user for owner in await self.store.owners(spec.id)):
+            raise ValueError("another user saved a computer under this id: share this one under another")
+        return await self.store.save(user, spec, secrets)
+
+    async def secrets(self, user: str, id: str) -> Secrets:
+        if await self.store.get(user, id) is None:
+            user = next((owner for owner, each in await self.store.shared() if each.id == id), user)
+        return await self.store.secrets(user, id)
+
+    async def delete(self, user: str, id: str) -> bool:
+        return await self.store.delete(user, id)
+
+    async def shared(self) -> list[tuple[str, DesktopSpec]]:
+        return await self.store.shared()
+
+    async def owners(self, id: str) -> list[str]:
+        return await self.store.owners(id)
 
 
 class Sealer:
@@ -111,7 +160,9 @@ def checked(spec: DesktopSpec) -> DesktopSpec:
         raise ValueError("a computer needs an address")
     if not all(each.isprintable() for each in (address, username, domain)):  # rdp-session.sh passes one per line
         raise ValueError("address, username and domain must be on one line")
-    return DesktopSpec(spec.id, name, spec.kind, address, username, domain)
+    if not isinstance(spec.shared, bool):
+        raise ValueError("shared must be true or false")
+    return DesktopSpec(spec.id, name, spec.kind, address, username, domain, shared=spec.shared)
 
 
 def record(user: str, spec: DesktopSpec, secrets: Secrets, before: dict | None, sealer: Sealer | None) -> dict:
@@ -135,7 +186,7 @@ SPEC_FIELDS = tuple(each.name for each in fields(DesktopSpec) if not each.name.s
 
 
 def spec_of(stored: dict) -> DesktopSpec:
-    return DesktopSpec(**{key: stored.get(key) for key in SPEC_FIELDS},
+    return DesktopSpec(**{key: stored.get(key) for key in SPEC_FIELDS} | {"shared": bool(stored.get("shared"))},
                        has_password=bool(stored.get("password")), has_tools=bool(stored.get("tools_url")))
 
 

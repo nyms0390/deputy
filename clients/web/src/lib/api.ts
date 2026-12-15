@@ -94,12 +94,15 @@ export type SavedComputer = {
   domain: string
   has_password: boolean
   has_tools: boolean
+  shared: boolean // every user may use it, one at a time
+  theirs?: boolean // another user shared it: not the viewer's to change
+  in_use?: boolean // another user has it now
 }
 
 /** What saving a computer sends: a secret left out is kept, an empty one removed. */
 export type ComputerFields = Omit<
   SavedComputer,
-  "id" | "has_password" | "has_tools"
+  "id" | "has_password" | "has_tools" | "theirs" | "in_use"
 > & {
   password?: string
   tools_url?: string
@@ -552,7 +555,10 @@ export const api = {
       sdp,
     }),
   // The user's saved computers; which are connected, the status says.
-  computers: () => request<{ items: SavedComputer[] }>("/api/desktops"),
+  computers: () =>
+    request<{ items: SavedComputer[]; theirs?: string[]; in_use?: string[] }>(
+      "/api/desktops"
+    ),
   saveComputer: (id: string, fields: ComputerFields) =>
     request<SavedComputer>(`/api/desktops/${id}`, {
       method: "PUT",

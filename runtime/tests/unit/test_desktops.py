@@ -7,6 +7,7 @@ import contextlib
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -19,9 +20,10 @@ from computer_use.agent.background import Background
 from computer_use.agent.computer_agent import DesktopPicker, DesktopResource
 from computer_use.agent.inbox import Inbox
 from computer_use.computers import ComputerError, Status
+from computer_use.desktop.control import HOLD_IDLE_SECONDS
 from computer_use import desktops as desktops_module
 from computer_use.desktops import Desktops, wait_connected
-from computer_use.prompts.computer import computers_named
+from computer_use.prompts.computer import computers_named, desktop_held
 from computer_use.server import create_app
 from computer_use.storage import MAIN
 from computer_use.storage.desktops import DesktopSpec, SealError, Secrets
@@ -253,6 +255,59 @@ async def test_a_connected_desktop_is_its_owners_alone(settings, monkeypatch, ma
         mine, = (await api.get("/api/status", headers=alice)).json()["desktops"]
         assert (mine["id"], mine["control"]["owner"]) == ("lab", "agent")
         assert (await api.post("/api/desktops/lab/disconnect", headers=alice)).status_code == 200
+
+
+async def test_a_shared_desktop_is_one_users_until_they_leave_it_idle(desktops, monkeypatch):
+    await desktops.store.save("alice", replace(LINUX, shared=True))
+    hers, his = DesktopResource(desktops, "alice", "lab"), DesktopResource(desktops, "bob", "lab")
+    now = time.time()
+
+    def later(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+        monkeypatch.setattr(time, "time", lambda: now)
+
+    assert await hers.acquire("r1") is None
+    hers.release()
+    refused = await his.acquire("r2")
+    assert refused == (desktop_held(HOLD_IDLE_SECONDS), "desktopBusy") and desktops.lock("lab").holder() is None
+
+    assert await hers.acquire("r3") is None
+    later(HOLD_IDLE_SECONDS + 1)  # a task longer than the idle time: hers while it runs
+    assert (await his.acquire("r4"))[1] == "desktopBusy"
+    hers.release()
+    later(HOLD_IDLE_SECONDS - 1)  # idle counts from the task's end
+    assert (await his.acquire("r5"))[1] == "desktopBusy"
+    later(2)
+    assert await his.acquire("r6") is None
+    his.release()
+    assert (await hers.acquire("r7"))[1] == "desktopBusy"
+
+
+async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who_has_it(settings, monkeypatch, made):
+    alice, bob = {"X-Forwarded-User": "alice@example.com"}, {"X-Forwarded-User": "bob@example.com"}
+    lab = {"name": "Lab", "kind": "x11", "address": ":7"}
+    async with served(settings.model_copy(update={"auth": "proxy"}), monkeypatch, made) as api:
+        await api.put("/api/desktops/lab", json={**lab, "shared": True}, headers=alice)
+        listed = (await api.get("/api/desktops", headers=bob)).json()
+        assert [each["id"] for each in listed["items"]] == ["lab"] and listed["in_use"] == []
+        assert listed["theirs"] == ["lab"] and (await api.get("/api/desktops", headers=alice)).json()["theirs"] == []
+        assert (await api.put("/api/desktops/lab", json=lab, headers=bob)).status_code == 400  # hers to change
+        assert (await api.put("/api/desktops/lab", json=lab, headers=alice)).json()["shared"] is True  # kept
+
+        assert (await api.post("/api/desktops/lab/connect", headers=alice)).status_code == 200
+        assert (await api.get("/api/desktops", headers=bob)).json()["in_use"] == ["lab"]
+        assert (await api.get("/api/desktops", headers=alice)).json()["in_use"] == []
+        for refused in (await api.get("/api/desktops/lab/screen", headers=bob),
+                        await api.post("/api/desktops/lab/control", json={"owner": "user"}, headers=bob),
+                        await api.post("/api/desktops/lab/connect", headers=bob),
+                        await api.post("/api/desktops/lab/disconnect", headers=bob)):
+            assert refused.status_code == 409 and "another user" in refused.json()["error"]
+
+        assert (await api.post("/api/desktops/lab/disconnect", headers=alice)).status_code == 200  # gives it up
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200
+        assert (await api.get("/api/desktops/lab/screen", headers=alice)).status_code == 409
+        assert (await api.post("/api/desktops/lab/disconnect", headers=bob)).status_code == 200
 
 
 async def test_the_api_does_not_connect_disconnect_or_delete_a_desktop_under_a_run(api, settings):
