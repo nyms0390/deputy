@@ -41,8 +41,10 @@ LOOK_SECONDS = 1.0
 STOP_SECONDS = 5
 # The longest the reset script may run on a computer shared between users.
 RESET_SECONDS = 300
-# Left in a shared computer's state folder when it was released with a reset script set, naming who had it: the next
-# user to take it runs the script first, unless it is that same user.
+# The reset command's exit code for a computer it does not reset: that one is left to the reset script.
+RESET_LEFT = 3
+# Left in a shared computer's state folder when it was released with a reset set (the command, the script or both),
+# naming who had it: the next user to take it has it reset first, unless it is that same user.
 RESET_DUE = "reset-due"
 CONTROL_FILE = "control.json"
 APPROVAL_FILE = "approval.json"
@@ -129,7 +131,7 @@ class Desktops:
 
     def __init__(self, folder: Path, state: Path, store: DesktopStore, build_computer: BuildComputer,
                  build_tools: BuildTools, launcher: Sequence[str] = ("rdp-session",), hold_limit: float = 0,
-                 reset_script: Path | None = None):
+                 reset_script: Path | None = None, reset_command: Path | None = None):
         self.folder = folder  # a folder per live session, removed as it ends
         self.state = state  # a folder per desktop, kept until the user deletes it
         self.store = store
@@ -138,6 +140,9 @@ class Desktops:
         self.launcher = tuple(launcher)
         self.hold_limit = hold_limit  # how long one user may keep a shared desktop, in seconds; 0 for no limit
         self.reset_script = reset_script  # PowerShell run on a shared desktop as it is released, read each time; None for none
+        # A program run here, outside the desktop, that resets a shared one from where it is hosted, as by putting a
+        # virtual machine's clean disk back; None for none
+        self.reset_command = reset_command
         self._desktops: dict[str, tuple[_Session, Desktop]] = {}  # by id: the session it was built for, and it
         self._looked = 0.0  # when the sessions folder was last looked at
         self._looking = asyncio.Lock()  # one look at a time, so callers meanwhile get what it finds
@@ -290,7 +295,7 @@ class Desktops:
 
     async def release(self, id: str, stop: Stopper = lambda run: None) -> bool:
         """Release shared desktop `id` once its hold ended: stop the task still on it if its time is up (`stop`),
-        disconnect it, and only then let the next user take it; with a reset script, the next sign-in runs it first
+        disconnect it, and only then let the next user take it; with a reset set, the next sign-in runs it first
         (`reset_due`). Whether it was released; False when no hold ended, or a task still runs on it that `stop`
         cannot stop here (it is tried again later)."""
         hold = self.hold(id)
@@ -306,7 +311,7 @@ class Desktops:
                 if hold.stored() != ended:  # released or given meanwhile, by another server or request
                     return False
                 ControlFile(self.state / id / CONTROL_FILE).write("agent", "released")  # no takeover outlives its user
-                if self.reset_script is not None:
+                if self.reset_script is not None or self.reset_command is not None:
                     (self.state / id / RESET_DUE).write_text(ended.user, encoding="utf-8")
                 if any(spec.id == id for _, _, spec in self._find()):
                     await self.disconnect(id)
@@ -317,7 +322,7 @@ class Desktops:
         return True
 
     async def reset_due(self, id: str, user: str) -> str | None:
-        """Run the reset script on shared desktop `id`, which `user` is taking, if another user had it when it was last
+        """Reset shared desktop `id`, which `user` is taking, if another user had it when it was last
         released: their files are not left to `user`, and a user who comes back finds their own. Why it could not run,
         if it could not: the reset stays due, for the next try, and the desktop is not to be used meanwhile."""
         due = self.state / id / RESET_DUE
@@ -331,8 +336,8 @@ class Desktops:
         return None
 
     async def _reset(self, id: str) -> str | None:
-        """Run the reset script on shared desktop `id` through its Windows Tools host, as the user signed in there; why
-        it did not run to its end, if it did not, also logged."""
+        """Reset shared desktop `id`: by the reset command, from outside it, or else by the reset script, through its
+        Windows Tools host as the user signed in there; why it was not reset, if it was not, also logged."""
         problem = await self._run_reset(id)
         if problem is not None:
             logger.warning("shared computer %s not reset: %s", id, problem)
@@ -341,13 +346,17 @@ class Desktops:
         return problem
 
     async def _run_reset(self, id: str) -> str | None:
+        owner, spec = next(((owner, spec) for owner, spec in await self.store.shared() if spec.id == id), (None, None))
+        if self.reset_command is not None and spec is not None:
+            # Before the script: a computer started afresh has nobody signed in, so no Windows Tools host to run one.
+            if (reset := await self._run_command(spec)) is not False:
+                return None if reset is True else reset
         if self.reset_script is None:
             return None
         try:
             script = self.reset_script.read_text(encoding="utf-8-sig")
         except OSError as error:
             return f"the reset script cannot be read: {error}"
-        owner, spec = next(((owner, spec) for owner, spec in await self.store.shared() if spec.id == id), (None, None))
         if spec is None or not spec.has_tools:
             return "it has no Windows Tools URL"
         lease = await self._tools(owner, spec, ControlFile(self.state / id / CONTROL_FILE))
@@ -368,6 +377,28 @@ class Desktops:
             return None
         finally:
             await lease.close()
+
+    async def _run_command(self, spec: DesktopSpec) -> bool | str:
+        """Run the reset command for a shared desktop, given its id, its address and its name: True once it reset the
+        desktop (exit code 0), False when it leaves this one to the reset script (RESET_LEFT), else why it failed."""
+        try:
+            process = await asyncio.create_subprocess_exec(
+                str(self.reset_command), spec.id, spec.address, spec.name, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as error:
+            return f"the reset command did not start: {error}"
+        try:
+            output, _ = await asyncio.wait_for(process.communicate(), RESET_SECONDS)
+        except TimeoutError:
+            return f"the reset command did not end within {RESET_SECONDS} s"
+        finally:
+            if process.returncode is None:  # out of time, or the request that waited for it was cancelled
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGKILL)
+        if process.returncode in (0, RESET_LEFT):
+            return process.returncode == 0
+        said = output.decode(errors="replace").strip()[-500:]
+        return f"the reset command ended with exit code {process.returncode}: {said}"
 
     async def release_all(self, stop: Stopper = lambda run: None) -> int:
         """Release each shared desktop whose hold ended; how many."""

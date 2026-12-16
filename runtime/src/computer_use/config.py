@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     # another user takes it after it was released (its user's hold ended or they disconnected it): clean-up for them.
     # The same script for every shared computer; none when unset.
     reset_script: Path | None = None
+    # A program the runtime runs in its own container at that same moment, before the script, given the computer's id,
+    # address and name: it resets a computer from where it is hosted, as by putting a virtual machine's clean disk
+    # back. Exit code 0 says the computer is reset, and the script is not run on it; 3 leaves it to the script.
+    reset_command: Path | None = None
 
     web_url: str = "http://localhost:5173"
     # A TURN server the browser relays the live view through when it cannot reach the runtime's own addresses,

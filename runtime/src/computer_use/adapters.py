@@ -67,7 +67,7 @@ def build_desktops(settings: Settings, store: DesktopStore) -> Desktops:
 
     return Desktops(settings.sessions_dir, settings.data_dir / "desktops", store, build_computer, tools,
                     hold_limit=settings.hold_limit_minutes * 60,
-                    reset_script=settings.reset_script)
+                    reset_script=settings.reset_script, reset_command=settings.reset_command)
 
 
 class Stores(NamedTuple):

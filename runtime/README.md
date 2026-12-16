@@ -74,7 +74,13 @@ the key, computers save without them. Changing a computer's address or user drop
   runtime's log says so. `reset.example.ps1` is one to start from (it closes apps, empties the
   user's folders and clears browser sign-ins and history); it does not sign Windows out. When it cannot run to its end
   (host down or too old, script failing), the next user is refused the computer with the cause, in the log too, and
-  it is tried again at their next try. Without it, the next user finds the windows the last one left.
+  it is tried again at their next try. Without it, the next user finds the windows the last one left. With `CU_RESET_COMMAND`
+  set to a program in the data folder (e.g. `/app/data/reset-vm`), the runtime runs it at that same moment, in its own
+  container, with the computer's id, address and name: it resets a computer from where it is hosted, as a virtual
+  machine by putting its clean disk back. Exit code 0 says the computer is reset, and the script is then not run on it
+  (started afresh, it has nobody signed in and so no Windows Tools host yet); 3 leaves the computer to the script; any
+  other refuses the computer with what the program printed. It has 300 s. `reset-vm.example.sh` is one to start from,
+  for Windows machines that run as containers on a Docker host reached over SSH.
 - **RDP sign-in refused:** the runtime stops trying, so the account is not locked. Fix the computer's user or password
   and connect it again.
 - **RDP certificate changed on purpose** (the status shows `ERRCONNECT_TLS_CONNECT_FAILED`): remove the one first

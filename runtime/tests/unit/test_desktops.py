@@ -24,7 +24,7 @@ from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, ControlFi
 from computer_use.native import HostError
 from computer_use.native.lease import Lease
 from computer_use import desktops as desktops_module
-from computer_use.desktops import Desktops, wait_connected
+from computer_use.desktops import RESET_LEFT, Desktops, wait_connected
 from computer_use.prompts.computer import computers_named, desktop_busy, desktop_held
 from computer_use.runner import Runner
 from computer_use.server import create_app
@@ -387,6 +387,68 @@ async def test_the_reset_script_runs_when_another_user_takes_a_released_desktop(
         refused = await his.acquire("r7")
     assert refused is not None and "Reconnect and unlock the Windows session" in refused[0]
     assert "not reset: its Windows Tools host: Reconnect and unlock" in caplog.text and len(host.ran) == 3
+
+
+async def test_the_reset_command_resets_a_released_desktop_from_outside_it(desktops, monkeypatch, tmp_path):
+    host = ResetHost(desktops)
+    ran = tmp_path / "ran"
+    command = tmp_path / "reset-vm"
+    command.write_text(f'#!/bin/sh\necho "$@" >>{ran}\necho disk busy\nexit $(cat {tmp_path}/code)\n', encoding="utf-8")
+    command.chmod(0o755)
+    code = tmp_path / "code"
+    code.write_text("0")
+    desktops.reset_command = command
+    desktops.build_tools = lambda secrets, control: Lease(host, control) if secrets.tools_url else None
+    tools = "https://" + "ab" * 32 + "@127.0.0.1:8767/" + "CD" * 32
+    await desktops.store.save("alice", replace(LINUX, shared=True), Secrets(tools_url=tools))
+    hers, his = DesktopResource(desktops, "alice", "lab"), DesktopResource(desktops, "bob", "lab")
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+
+    async def released(user: DesktopResource) -> None:
+        nonlocal now
+        assert await user.acquire("r") is None
+        user.release()
+        now += HOLD_IDLE_SECONDS + 1
+        assert await desktops.release_all() == 1
+
+    # Due with the command alone, and run for another user only, with the computer's id, address and name.
+    await released(hers)
+    assert await hers.acquire("r1") is None and not ran.exists()
+    hers.release()
+    await released(hers)
+    assert await his.acquire("r2") is None
+    his.release()
+    assert ran.read_text() == "lab :7 Lab\n"
+
+    # It reset the computer, so the script is not run on it: a computer started afresh has no host to run one yet.
+    desktops.reset_script = tmp_path / "reset.ps1"
+    desktops.reset_script.write_text("Clear-RecycleBin -Force", encoding="utf-8")
+    await released(his)
+    assert await hers.acquire("r3") is None and host.ran == []
+    hers.release()
+
+    # A computer it leaves alone gets the script, as one with no command does.
+    code.write_text(str(RESET_LEFT))
+    await released(hers)
+    assert await his.acquire("r4") is None and host.ran == ["Clear-RecycleBin -Force"]
+    his.release()
+
+    # A command that fails refuses the computer with what it said, and the reset stays due.
+    code.write_text("1")
+    await released(his)
+    refused = await hers.acquire("r5")
+    assert refused is not None and refused[1] == "desktopNotReset"
+    assert "the reset command ended with exit code 1: disk busy" in refused[0] and len(host.ran) == 1
+    code.write_text("0")
+    assert await hers.acquire("r6") is None and len(ran.read_text().splitlines()) == 5
+    hers.release()
+
+    # One that is not there says so.
+    desktops.reset_command = tmp_path / "missing"
+    await released(hers)
+    refused = await his.acquire("r7")
+    assert refused is not None and "the reset command did not start" in refused[0]
 
 
 async def test_a_shared_desktop_is_released_once_its_users_time_runs_out_task_or_not(desktops, monkeypatch):
