@@ -6,6 +6,7 @@ import {
   COMPUTER,
   answered,
   closedFile,
+  followed,
   forgotten,
   getPanel,
   keyOf,
@@ -264,5 +265,22 @@ describe("switching conversations", () => {
       "b",
       true,
     ])
+  })
+})
+
+describe("followed", () => {
+  it("chooses the computer a task begins on, over one chosen before", () => {
+    const chosen = { ...CLOSED, desktop: "a" }
+    const panel = followed(chosen, "b", "task-1")
+    expect(panel.desktop).toBe("b")
+    expect(panel.tab).toBe(COMPUTER)
+    expect(panel.open).toBe(false)
+  })
+
+  it("leaves a tab chosen while the same task goes on", () => {
+    const once = followed(CLOSED, "b", "task-1")
+    const clicked = { ...once, desktop: "a" }
+    expect(followed(clicked, "b", "task-1")).toBe(clicked)
+    expect(followed(clicked, "c", "task-2").desktop).toBe("c")
   })
 })

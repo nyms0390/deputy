@@ -30,6 +30,7 @@ export type Panel = {
   open: boolean
   tab: string // COMPUTER or a file tab's key
   desktop: string | null // the computer COMPUTER shows, as chosen from the tabs; null for the one the page picks
+  followed: string | null // the task whose computer was last chosen for it, as it began working on it
   draft: string | null // the conversation whose tab is selected
   otherTabs: Record<string, string>
   files: FileTab[] // in the order they were opened, as their tabs are
@@ -44,6 +45,7 @@ export const CLOSED: Panel = {
   open: false,
   tab: COMPUTER,
   desktop: null,
+  followed: null,
   draft: null,
   otherTabs: {},
   files: [],
@@ -192,6 +194,15 @@ export const showComputer = (draft?: string, desktop?: string) =>
           otherTabs: { ...each.otherTabs, [draft]: COMPUTER },
         }
   })
+/** The computer task `log` works on, chosen as it begins working there: its tab is the computer's, where a tab
+ * added for it is not left behind the one chosen before. Chosen once for each task, so a tab clicked while it goes on
+ * stays chosen. */
+export function followed(panel: Panel, desktop: string, log: string): Panel {
+  if (panel.followed === log) return panel
+  return { ...panel, desktop, followed: log }
+}
+export const followWork = (desktop: string, log: string) =>
+  change((each) => followed(each, desktop, log))
 export const closeFile = (key: string, shown: string[]) =>
   change((each) => closedFile(each, key, shown))
 export const setMarkup = (key: string, markup: Markup | null) =>

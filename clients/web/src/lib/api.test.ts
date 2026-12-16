@@ -10,6 +10,7 @@ import {
   waitingOf,
   waitingsOf,
   waitingSession,
+  workingDesktop,
   type DesktopStatus,
   type Status,
 } from "@/lib/api"
@@ -167,6 +168,14 @@ describe("a task's computer", () => {
     expect(shownDesktop(working, null, "t1")).toBe(b)
     expect(shownDesktop(working, "gone", "t2")).toBe(a)
     expect(shownDesktop({ ...two, desktops: [] }, null, null)).toBeNull()
+  })
+
+  it("works on the one its session's task has, none otherwise", () => {
+    const session = { run: "r1", thread: "t1", turn: "r1", tasks: ["task-2"] }
+    const working = { ...two, running: [session] } as unknown as Status
+    expect(workingDesktop(working, "t1")).toBe(b)
+    expect(workingDesktop(working, "t2")).toBeNull()
+    expect(workingDesktop(working, null)).toBeNull()
   })
 })
 
