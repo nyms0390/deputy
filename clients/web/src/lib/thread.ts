@@ -57,7 +57,7 @@ export type Task = {
   started: number
   ended: number | null // null while it runs
   outcome: "running" | "done" | "stopped" | "failed"
-  stoppedBy?: string // "owner": the user who saved its computer took it back
+  stoppedBy?: string // "owner": the user who saved its computer took it back; "limit": its user's time with it ran out
   entries: TaskEntry[]
   result: string // what the agent doing it said last, once it ended
   // The time it waited for the user rather than worked: for a step's answer, for the desktop back. `waitingSince`:

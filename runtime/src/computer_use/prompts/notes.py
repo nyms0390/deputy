@@ -187,6 +187,12 @@ def taken_back(id: str, agent: str, brief: str) -> str:
             f"stopped the task before it ended. You asked: {brief}")
 
 
+def hold_ran_out(id: str, agent: str, brief: str) -> str:
+    """A computer task stopped because the time one user may keep its computer, shared between users, ran out."""
+    return (f"The time one user may keep the computer of background task {id} ({agent} agent), shared between users, "
+            f"ran out, which stopped the task before it ended. You asked: {brief}")
+
+
 def task_stopped(id: str, agent: str, brief: str) -> str:
     """A task the run's stop ended before it did."""
     return f"The run was stopped, and the background task {id} ({agent} agent) with it, before it ended. You asked: {brief}"

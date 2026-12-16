@@ -23,7 +23,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from computer_use.agent.background import OWNER
+from computer_use.agent.background import LIMIT, OWNER
 from computer_use.agent.main_agent import SUBAGENTS, run_turn
 from computer_use.auth import Authenticate, build_authenticator
 from computer_use.agent.models import MAIN_AGENT, efforts, named, offered, starting, unavailable
@@ -33,6 +33,7 @@ from computer_use.adapters import (
 )
 from computer_use.config import APPROVALS, FOLLOW, RunChoices, Settings
 from computer_use.desktop.keepawake import KeepAwake
+from computer_use.desktop.release import Releaser
 from computer_use.desktop.routes import desktop_routes
 from computer_use.desktop.webrtc import ScreenShare
 from computer_use.desktops import Desktop, Desktops
@@ -104,6 +105,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
     )
     runner = Runner(store, start_turn, Titles(settings))
     share = ScreenShare()
+    releaser = Releaser(desktops, lambda run: runner.stopper(run, LIMIT))
     keep_awake = (KeepAwake(desktops.connected, settings.keep_awake_seconds,
                             lambda desktop: desktops.lock(desktop.spec.id).holder() is not None)
                   if settings.keep_awake_seconds else None)
@@ -646,6 +648,8 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             if code_runner is not None:
                 cleanup.push_async_callback(code_runner.close)
             cleanup.push_async_callback(runner.close)
+            releaser.start()
+            cleanup.push_async_callback(releaser.close)
             if keep_awake is not None:
                 keep_awake.start()
                 cleanup.push_async_callback(keep_awake.close)
@@ -658,7 +662,8 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
         routes=[
             *authenticator.routes,
             *memory_routes(memory, me),
-            *desktop_routes(desktops, share, me, awaiting, lambda run: runner.stopper(run, OWNER)),
+            *desktop_routes(desktops, share, me, awaiting, lambda run: runner.stopper(run, OWNER),
+                            lambda run: runner.stopper(run, LIMIT)),
             Route("/api/session", session),
             Route("/api/status", status),
             Route("/api/conversations", list_conversations),

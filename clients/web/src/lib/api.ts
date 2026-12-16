@@ -245,6 +245,7 @@ export type ActionReason =
   | "computerInUse"
   | "tooManyTasks"
   | "noTask"
+  | "desktopNotReset"
 
 // Each turn and each task logs on its own (agent/trajectory.py); a session's logs merge into one list of events
 // (lib/logs.ts), where the events of a task's work carry its id (`task`).
@@ -360,7 +361,7 @@ export type RunEvent = { time: number; task?: string } & (
       searches?: number // web searches the providers ran, billed per search on top of tokens (cost.search)
       error?: string // why a run that ended in "error" failed: the exception, for the report
       error_code?: ErrorCode // the same, as a code
-      by?: string // who stopped a task: "user", or "owner" when the user who saved its computer took it back
+      by?: string // who stopped a task: "user", "owner" when the user who saved its computer took it back, or "limit" when its user's time with it ran out
     }
 )
 

@@ -20,10 +20,12 @@ from computer_use.agent.background import OWNER, Background
 from computer_use.agent.computer_agent import DesktopPicker, DesktopResource
 from computer_use.agent.inbox import Inbox
 from computer_use.computers import ComputerError, Status
-from computer_use.desktop.control import HOLD_IDLE_SECONDS
+from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, ControlFile
+from computer_use.native import HostError
+from computer_use.native.lease import Lease
 from computer_use import desktops as desktops_module
 from computer_use.desktops import Desktops, wait_connected
-from computer_use.prompts.computer import computers_named, desktop_held
+from computer_use.prompts.computer import computers_named, desktop_busy, desktop_held
 from computer_use.runner import Runner
 from computer_use.server import create_app
 from computer_use.storage import MAIN
@@ -285,9 +287,148 @@ async def test_a_shared_desktop_is_one_users_until_they_leave_it_idle(desktops, 
     assert (await hers.acquire("r7"))[1] == "desktopBusy"
 
 
+async def test_a_shared_desktop_left_idle_is_disconnected_for_the_next_user(desktops, monkeypatch):
+    await desktops.store.save("alice", replace(LINUX, shared=True))
+    hers = DesktopResource(desktops, "alice", "lab")
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    assert await hers.acquire("r1") is None
+    hers.release()
+    assert await desktops.release_all() == 0 and await desktops.get("lab") is not None  # still hers
+
+    now += HOLD_IDLE_SECONDS + 1
+    assert desktops.hold("lab").take("alice").user == RELEASING  # an ended hold is not taken up again
+    assert await desktops.release_all() == 1
+    assert await desktops.get("lab") is None and desktops.hold("lab").stored() is None
+    assert await desktops.release_all() == 0
+
+
+class ResetHost:
+    """A Windows Tools host that answers as the real one does and keeps the commands it ran. Its session is locked,
+    which it runs commands in all the same; an older host (`old`) refused the lease then."""
+
+    def __init__(self, desktops: Desktops):
+        self.desktops = desktops
+        self.ran: list[str] = []
+        self.answer: dict | HostError = {"state": "completed", "exitCode": 0, "durationMs": 10, "output": ""}
+        self.old = False
+
+    async def call(self, method, target=None, args=None, *, timeout=5):
+        if method == "control.resume" and self.old:
+            raise HostError("desktop_unavailable", "Reconnect and unlock the Windows session before resuming.")
+        if method == "exec.run":
+            self.ran.append(args["command"])
+            if isinstance(self.answer, HostError):
+                raise self.answer
+            return self.answer
+        return {"target": {"session": 1, "lease": "x"}, "capabilities": ["describe", "exec.run"],
+                "interactiveDesktop": False}
+
+
+async def test_the_reset_script_runs_when_another_user_takes_a_released_desktop(desktops, monkeypatch, caplog,
+                                                                                tmp_path):
+    host = ResetHost(desktops)
+    script = "Remove-Item $HOME\\Downloads\\* -Recurse"
+    desktops.reset_script = tmp_path / "reset.ps1"
+    desktops.reset_script.write_text(script, encoding="utf-8")
+    desktops.build_tools = lambda secrets, control: Lease(host, control) if secrets.tools_url else None
+    tools = "https://" + "ab" * 32 + "@127.0.0.1:8767/" + "CD" * 32
+    await desktops.store.save("alice", replace(LINUX, shared=True), Secrets(tools_url=tools))
+    hers, his = DesktopResource(desktops, "alice", "lab"), DesktopResource(desktops, "bob", "lab")
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+
+    async def released() -> None:
+        nonlocal now
+        now += HOLD_IDLE_SECONDS + 1
+        assert await desktops.release_all() == 1
+
+    assert await hers.acquire("r1") is None
+    hers.release()
+    ControlFile(desktops.state / "lab" / "control.json").write("user", "taken over from web")
+    await released()
+    # Released without running it, as who comes next is not known yet; disconnected, control back with the agent.
+    assert host.ran == [] and await desktops.get("lab") is None
+    assert ControlFile(desktops.state / "lab" / "control.json").read().owner == "agent"
+
+    # She comes back: her own files stay.
+    assert await hers.acquire("r2") is None
+    hers.release()
+    assert host.ran == []
+    await released()
+
+    # He takes it next: run first, before he connects and with its session locked; once per release.
+    assert await his.acquire("r3") is None
+    assert host.ran == [script]
+    his.release()
+    assert await his.acquire("r4") is None and host.ran == [script]
+    his.release()
+
+    # A script that fails refuses the computer, naming why, and stays due: the next try runs it again. The script is
+    # read at each run.
+    host.answer = {"state": "completed", "exitCode": 1, "durationMs": 10, "output": "Access denied"}
+    desktops.reset_script.write_text("Clear-RecycleBin -Force", encoding="utf-8")
+    await released()
+    with caplog.at_level("WARNING"):
+        refused = await hers.acquire("r5")
+    assert refused is not None and refused[1] == "desktopNotReset"
+    assert "could not be cleared of the last user's work" in refused[0] and "Access denied" in refused[0]
+    assert "not reset: the reset script ended completed, exit code 1: Access denied" in caplog.text
+    assert desktops.hold("lab").stored() is None and await desktops.get("lab") is None  # not hers, not connected
+    host.answer = {"state": "completed", "exitCode": 0, "durationMs": 10, "output": ""}
+    assert await hers.acquire("r6") is None
+    assert host.ran[-2:] == ["Clear-RecycleBin -Force"] * 2
+    hers.release()
+
+    # An older host refuses a locked session: refused, and the log says why.
+    host.old = True
+    await released()
+    with caplog.at_level("WARNING"):
+        refused = await his.acquire("r7")
+    assert refused is not None and "Reconnect and unlock the Windows session" in refused[0]
+    assert "not reset: its Windows Tools host: Reconnect and unlock" in caplog.text and len(host.ran) == 3
+
+
+async def test_a_shared_desktop_is_released_once_its_users_time_runs_out_task_or_not(desktops, monkeypatch):
+    desktops.hold_limit = 3600
+    await desktops.store.save("alice", replace(LINUX, shared=True))
+    hers, his = DesktopResource(desktops, "alice", "lab"), DesktopResource(desktops, "bob", "lab")
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    assert await hers.acquire("r1") is None
+    assert await his.acquire("r2") == (desktop_held(HOLD_IDLE_SECONDS, 3600), "desktopBusy")
+    assert "once they have had it for 60 min" in desktop_held(HOLD_IDLE_SECONDS, 3600)
+
+    now += 3601  # her task still runs: not stopped from here, so nobody takes it meanwhile
+    assert await his.acquire("r3") == (desktop_busy(None), "desktopBusy")
+    assert await desktops.release_all() == 0
+    stopped = []
+
+    def stop(run: str):
+        async def stopping() -> bool:
+            stopped.append(run)
+            hers.release()  # as the stopped task lets go of it
+            return True
+        return stopping
+
+    assert await desktops.release_all(stop) == 1 and stopped == ["r1"]
+    assert await desktops.get("lab") is None
+    assert await his.acquire("r4") is None
+    his.release()
+
+
 async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who_has_it(settings, monkeypatch, made):
     alice, bob = {"X-Forwarded-User": "alice@example.com"}, {"X-Forwarded-User": "bob@example.com"}
     lab = {"name": "Lab", "kind": "x11", "address": ":7"}
+    reset = []
+
+    async def reset_due(self, id: str, user: str) -> str | None:
+        reset.append((id, user))
+        return problem
+
+    problem = None
+
+    monkeypatch.setattr(Desktops, "reset_due", reset_due)
     async with served(settings.model_copy(update={"auth": "proxy"}), monkeypatch, made) as api:
         await api.put("/api/desktops/lab", json={**lab, "shared": True}, headers=alice)
         listed = (await api.get("/api/desktops", headers=bob)).json()
@@ -307,8 +448,16 @@ async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who
 
         assert (await api.post("/api/desktops/lab/disconnect", headers=alice)).status_code == 200  # gives it up
         assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200
+        # Each connect runs one that is due, for who connects: her, then him.
+        assert [id for id, _ in reset] == ["lab", "lab"] and reset[0][1] != reset[1][1]
         assert (await api.get("/api/desktops/lab/screen", headers=alice)).status_code == 409
         assert (await api.post("/api/desktops/lab/disconnect", headers=bob)).status_code == 200
+
+        problem = "its Windows Tools host: the host did not answer"  # the clean-up cannot run: refused, and nobody's
+        refused = await api.post("/api/desktops/lab/connect", headers=alice)
+        assert refused.status_code == 503 and refused.json()["reason"] == "not_reset"
+        assert "the host did not answer" in refused.json()["error"]
+        assert (await api.get("/api/desktops", headers=bob)).json()["in_use"] == []
 
 
 async def test_the_user_who_saved_a_shared_desktop_takes_it_back(settings, monkeypatch, made, caplog):

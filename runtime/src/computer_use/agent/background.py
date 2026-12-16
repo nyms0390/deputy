@@ -28,8 +28,10 @@ FAILURE_CHARS = 1000
 USER = "user"
 # Who stopped a task when the user who saved its computer, shared between users, took it back.
 OWNER = "owner"
+# Who stopped a task when the time one user may keep its computer, shared between users, ran out.
+LIMIT = "limit"
 # What the main agent hears of a task stopped on its own, by who stopped it.
-STOPPED_BY = {USER: notes.stopped_by_user, OWNER: notes.taken_back}
+STOPPED_BY = {USER: notes.stopped_by_user, OWNER: notes.taken_back, LIMIT: notes.hold_ran_out}
 
 
 # Why a hand-over is turned away: in the main agent's words, and as a code the page reads.

@@ -16,7 +16,7 @@ from computer_use.agent.subagent import Result, Subagent, TaskContext
 from computer_use.agent.trajectory import Trajectory
 from computer_use.computers import ComputerError
 from computer_use.config import Approvals
-from computer_use.desktop.control import HOLD_IDLE_SECONDS, DesktopBusy, RunLock, release_input
+from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, DesktopBusy, RunLock, release_input
 from computer_use.desktop.executor import STOP_REPEATS, ActionResult, Executor
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
@@ -29,8 +29,8 @@ from computer_use.native import HostError
 from computer_use.native.execution import Commands
 from computer_use.prompts import notes
 from computer_use.prompts.computer import (
-    ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_held, desktop_offline, limits,
-    no_such_computer, several_computers, stopped, system_prompt, typed_on,
+    ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_held, desktop_not_reset,
+    desktop_offline, limits, no_such_computer, several_computers, stopped, system_prompt, typed_on,
 )
 from computer_use.prompts.review import review_context
 from computer_use.storage import MAIN
@@ -256,7 +256,8 @@ class DesktopPicker:
 class DesktopResource:
     """A desktop as a task holds it while it runs: a hand-over takes its run lock, connects it unless it is connected
     as saved, and starts the task once it is up; the task keeps the lock until it ends. One shared between users is
-    first taken for this user (its HoldFile), and stays theirs for a while after the task."""
+    first released if its last user's hold ended, then taken for this user (its HoldFile), and stays theirs for a while
+    after the task."""
 
     desktops: Desktops
     user: str  # whose saved desktop it is
@@ -271,8 +272,13 @@ class DesktopResource:
     async def acquire(self, run: str) -> Refusal | None:
         spec = await self.desktops.store.get(self.user, self.id)
         self.shared = spec is not None and spec.shared
-        if self.shared and self.desktops.hold(self.id).take(self.user).user != self.user:
-            return desktop_held(HOLD_IDLE_SECONDS), "desktopBusy"
+        if self.shared:
+            await self.desktops.release(self.id)  # one whose hold ended is released first, for whoever takes it
+            holder = self.desktops.hold(self.id).take(self.user).user
+            if holder == RELEASING:  # its hold ended with a task still on it, which is being stopped
+                return desktop_busy(None), "desktopBusy"
+            if holder != self.user:
+                return desktop_held(HOLD_IDLE_SECONDS, self.desktops.hold_limit), "desktopBusy"
         lock = self.desktops.lock(self.id)
         try:
             lock.acquire(run)
@@ -286,11 +292,15 @@ class DesktopResource:
             raise
         if refused is not None:
             self.release()
+            if refused[1] == "desktopNotReset":  # not theirs: the last user's work is still on it
+                self.desktops.hold(self.id).clear()
         return refused
 
     async def _ready(self) -> Refusal | None:
         """Held, so connecting races no other conversation. Only a desktop it connects is waited for: one connected
         already and down is said at once, as is one whose sign-in was refused."""
+        if self.shared and (problem := await self.desktops.reset_due(self.id, self.user)) is not None:
+            return desktop_not_reset(problem), "desktopNotReset"
         desktop = await self.desktops.get(self.id)
         connecting = desktop is None or desktop.spec != await self.desktops.store.get(self.user, self.id)
         if connecting:

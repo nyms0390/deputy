@@ -65,7 +65,9 @@ def build_desktops(settings: Settings, store: DesktopStore) -> Desktops:
             return None
         return Lease(McpChannel(https(Connection.from_url(secrets.tools_url))), control)
 
-    return Desktops(settings.sessions_dir, settings.data_dir / "desktops", store, build_computer, tools)
+    return Desktops(settings.sessions_dir, settings.data_dir / "desktops", store, build_computer, tools,
+                    hold_limit=settings.hold_limit_minutes * 60,
+                    reset_script=settings.reset_script)
 
 
 class Stores(NamedTuple):

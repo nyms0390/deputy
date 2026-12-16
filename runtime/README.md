@@ -59,13 +59,22 @@ the key, computers save without them. Changing a computer's address or user drop
   `docker compose run -d -e DISPLAY=:98 linux-desktop`, saved at address `:98`.
 - **A computer for every user:** "Share with everyone" in a computer's form, or `computer-use save-desktop <id> …
   --shared`, offers a saved computer to all users, who see it among their own. One user has it at a time: from their
-  first task on it, or from connecting or watching it, until they disconnect it or leave it unused for 15 minutes;
-  working in the live view counts as using it. Meanwhile it is in use to the others. Only the user who saved it
+  first task on it, or from connecting or watching it, until they disconnect it or leave it unused for 15 minutes,
+  or, with `CU_HOLD_LIMIT_MINUTES` set, until they have had it that long (a task of theirs still on it is then
+  stopped, and their page and main agent are told); working in the live view counts as using it. Once their hold
+  ends the runtime disconnects the computer's RDP session (within 30 s) before the next user may have it. Meanwhile it is in use to the others. Only the user who saved it
   changes or deletes it, and it signs in with the account they saved. It is not shared under an id another user
   saved a computer with. That user sees who has it ("In use by …") and can take it back from the computer's menu:
   the other user's live view closes, and a task of theirs running on it is stopped after a confirmation; their page
-  and their main agent are told the computer was taken back, and the runtime's log records who took it from whom. Its Windows session is not reset between users: the next one finds the windows the last
-  one left.
+  and their main agent are told the computer was taken back, and the runtime's log records who took it from whom. With `CU_RESET_SCRIPT` set to a PowerShell
+  file in the data folder (e.g. `/app/data/reset.ps1`, read at each run), the runtime runs that one script on every shared
+  computer with a Windows Tools URL when another user takes it after it was released, before their task acts or they
+  connect; a user who takes it back keeps their files. It needs Windows Tools from windows-tools PR 6 on, which runs
+  commands with the session locked or disconnected, as a computer left idle is; an older host refuses then, and the
+  runtime's log says so. `reset.example.ps1` is one to start from (it closes apps, empties the
+  user's folders and clears browser sign-ins and history); it does not sign Windows out. When it cannot run to its end
+  (host down or too old, script failing), the next user is refused the computer with the cause, in the log too, and
+  it is tried again at their next try. Without it, the next user finds the windows the last one left.
 - **RDP sign-in refused:** the runtime stops trying, so the account is not locked. Fix the computer's user or password
   and connect it again.
 - **RDP certificate changed on purpose** (the status shows `ERRCONNECT_TLS_CONNECT_FAILED`): remove the one first

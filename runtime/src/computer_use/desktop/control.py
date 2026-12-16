@@ -188,30 +188,53 @@ class Hold:
         return self.active + HOLD_IDLE_SECONDS
 
 
+# The user an ended hold stands for until the desktop is released: nobody may take it meanwhile.
+RELEASING = ""
+
+
 class HoldFile:
     """Which user has a shared desktop, tasks or none: taken by using it, kept by using it again and while a task
-    runs on it (`lock`), and over once it was left idle for HOLD_IDLE_SECONDS or they disconnect it. A file like
-    control, so every server sees the same."""
+    runs on it (`lock`). It ends once they leave it idle for HOLD_IDLE_SECONDS, or once `limit` seconds have passed
+    since they took it (0: no limit), task or not. An ended hold stays in the file until the desktop is released
+    (Desktops.release: disconnected and reset), and nobody takes the desktop meanwhile; disconnecting releases it too.
+    A file like control, so every server sees the same."""
 
-    def __init__(self, path: Path, lock: "RunLock"):
+    def __init__(self, path: Path, lock: "RunLock", limit: float = 0):
         self.path = path
         self.lock = lock
+        self.limit = limit
 
-    def read(self) -> Hold | None:
-        """Who has the desktop now; None when nobody does, or their hold ran out."""
+    def stored(self) -> Hold | None:
+        """The hold in the file, live or ended."""
         try:
-            hold = Hold(**json.loads(self.path.read_text()))
+            return Hold(**json.loads(self.path.read_text()))
         except (FileNotFoundError, ValueError, TypeError):
             return None
-        return hold if time.time() < hold.until or self.lock.holder() is not None else None
+
+    def _over(self, hold: Hold, now: float) -> bool:
+        return (bool(self.limit) and now >= hold.since + self.limit
+                or now >= hold.until and self.lock.holder() is None)
+
+    def read(self) -> Hold | None:
+        """Who has the desktop now; None when nobody does, or their hold ended."""
+        hold = self.stored()
+        return None if hold is None or self._over(hold, time.time()) else hold
+
+    def ended(self) -> Hold | None:
+        """The hold that ended and awaits the desktop's release, if one does."""
+        hold = self.stored()
+        return hold if hold is not None and self._over(hold, time.time()) else None
 
     def take(self, user: str, name: str = "") -> Hold:
         """`user` uses the desktop: it is theirs from now, or still; `name` is who they signed in as, if known.
-        Returns the hold that stands, which is another user's when they have it."""
+        Returns the hold that stands, which is another user's when they have it, or RELEASING's while an ended hold
+        awaits release: an ended hold is never taken up again, not even by its own user."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.with_suffix(".lock").open("a") as file:  # two users may reach for a free desktop at once
             fcntl.flock(file, fcntl.LOCK_EX)
-            hold, now = self.read(), time.time()
+            hold, now = self.stored(), time.time()
+            if hold is not None and self._over(hold, now):
+                return replace(hold, user=RELEASING)
             if hold is not None and (hold.user != user or now - hold.active < HOLD_FRESH_SECONDS
                                      and name in ("", hold.name)):
                 return hold
@@ -228,6 +251,12 @@ class HoldFile:
             hold = Hold(user, now, now, name)
             atomic_write(self.path, json.dumps(asdict(hold)).encode())
             return hold
+
+    def end(self) -> None:
+        """End the hold now, whoever has it; the desktop is free once released. Its user disconnected it."""
+        hold = self.stored()
+        if hold is not None:
+            atomic_write(self.path, json.dumps(asdict(replace(hold, since=0.0, active=0.0))).encode())
 
     def clear(self) -> None:
         self.path.unlink(missing_ok=True)

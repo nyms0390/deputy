@@ -77,6 +77,14 @@ class Settings(BaseSettings):
     # lock its session (desktop.keepawake); 0 turns it off. Shorter than the machine's lock timeout, e.g. 240 for 5 minutes.
     keep_awake_seconds: float = Field(default=0, ge=0)
 
+    # How long one user may keep a computer shared between users, in minutes, however much they use it: then a task of
+    # theirs still on it is stopped and the computer released for the next user; 0 for no limit.
+    hold_limit_minutes: float = Field(default=0, ge=0)
+    # A PowerShell script the runtime runs on each computer shared between users, through its Windows Tools host, when
+    # another user takes it after it was released (its user's hold ended or they disconnected it): clean-up for them.
+    # The same script for every shared computer; none when unset.
+    reset_script: Path | None = None
+
     web_url: str = "http://localhost:5173"
     # A TURN server the browser relays the live view through when it cannot reach the runtime's own addresses,
     # as from the Mac into a Docker container, e.g. "turn:localhost:3478?transport=tcp".
