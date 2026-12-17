@@ -147,6 +147,8 @@ def desktop_routes(
         spec = await desktops.store.get(user, id)
         if spec is not None and spec.shared:  # theirs from here; they are the one on it once it is entered
             await desktops.release(id, limit_stopper)
+            if (problem := desktops.not_started(spec)) is not None:  # nothing to take yet
+                return JSONResponse({"error": problem}, 503)
             if desktops.hold(id).take(user, name(request)).user != user:
                 return JSONResponse({"error": IN_USE}, 409)
         try:

@@ -26,6 +26,7 @@ from computer_use.agent.tracing import configure_tracing
 from computer_use.agent.trajectory import MAIN, Listener, Trajectory
 from computer_use.desktops import Desktops, system_of
 from computer_use.config import Approvals, RunChoices, Settings
+from computer_use.desktop.control import HOLD_IDLE_SECONDS
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
 from computer_use.memory import MemoryStore
@@ -39,6 +40,7 @@ from computer_use.tools.ocr import file_ocr_tools
 from computer_use.tools.web_search import web_search_tool
 from computer_use.storage import Runs
 from computer_use.streaming import Draft
+from computer_use.vms import POOL_ID
 
 # The agents the main agent may hand work to with start_task.
 SUBAGENTS: tuple[type[Subagent], ...] = (ComputerAgent,)
@@ -123,11 +125,13 @@ async def run_turn(
     }
 
     async def listed() -> str | None:
-        """The user's computers, for the main agent to name one, while there are several to choose from."""
-        saved = await desktops.store.list(store.user)
-        if len(saved) < 2:
-            return None
-        return listed_computers([(each.name, each.id, system_of(each)) for each in saved])
+        """The user's computers, for the main agent to name one, while there are several to choose from; with the
+        pool's virtual machines also when they are all there is, for what the agent is to know of them."""
+        offered = await desktops.offered(store.user)
+        computers = [(each.name, each.id, system_of(each)) for each in offered]
+        if desktops.vms is not None:
+            return listed_computers(computers, POOL_ID, desktops.vms.count, HOLD_IDLE_SECONDS, desktops.hold_limit)
+        return listed_computers(computers) if len(offered) > 1 else None
 
     async def named(ids: Sequence[str]) -> str | None:
         """What the main agent is told of the saved computers a message names: which they are, by name and id."""

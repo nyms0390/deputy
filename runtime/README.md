@@ -84,6 +84,22 @@ the key, computers save without them. Changing a computer's address or user drop
   user's folders and clears browser sign-ins and history); it does not sign Windows out. When it cannot run to its end
   (host down or too old, script failing), the next user is refused the computer with the cause, in the log too, and
   it is tried again at their next try. Without it, the next user finds the windows the last one left.
+- **A pool of virtual machines:** with `CU_VM_COUNT` and `CU_VM_COMMAND` set, every user also has `VM 1` to `VM <count>`
+  among their computers, shared as above, without anyone saving them. `CU_VM_COMMAND` is one program in the data folder
+  (e.g. `/app/data/start-vm`) that the runtime runs in its own container with a machine's number: it puts the machine's
+  clean disk back, starts it, waits until Remote Desktop answers and prints, as its last line, the machine's address
+  and, after a space, its Windows Tools URL (kept only with `CU_SECRET_KEY` set). It is run for each machine when the
+  runtime starts one it has not started yet, and again whenever a user is done with one (they disconnect it, leave it
+  unused or run out of time), so the next user finds a clean machine already running; nothing a user left on one stays,
+  also for themselves, and `CU_RESET_SCRIPT` is not run on them. While a machine is not started it is listed and
+  nobody can take or connect it; a start that fails is in the runtime's log and is tried again within 30 s. Every machine signs
+  in with the clean disk's one account (`CU_VM_USERNAME`, `CU_VM_PASSWORD`, `CU_VM_DOMAIN`). The program has 600 s.
+  `start-vm.example.sh` is one to start from, for Windows machines that run as containers on a Docker host reached over
+  SSH. A restart of the runtime leaves started machines as they are. The agents are not offered the machines one by
+  one: they see the pool as one computer, id `vm`, and the runtime gives a task that names it the machine its user
+  already has, else one that is started and nobody's; when there is none, the task does not start and the agent is
+  told so. The page and the CLI list every machine, and a machine the user's message names is used as named. No
+  computer is saved under the id `vm`.
 - **RDP sign-in refused:** the runtime stops trying, so the account is not locked. Fix the computer's user or password
   and connect it again.
 - **RDP certificate changed on purpose** (the status shows `ERRCONNECT_TLS_CONNECT_FAILED`): remove the one first

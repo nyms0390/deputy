@@ -26,6 +26,7 @@ from computer_use.desktops import Desktops
 from computer_use.storage.desktops import DesktopSpec, DesktopStore, Sealer, Secrets, SharedDesktops
 from computer_use.storage.files import FileDesktopStore, FileProjectStore, FileRunStore
 from computer_use.storage.mongo import INDEXES as RUN_INDEXES, MongoDesktopStore, MongoProjectStore, MongoRunStore, connect
+from computer_use.vms import VmDesktops, VmPool
 
 
 def build_computer(spec: DesktopSpec, folder: Path) -> Computer:
@@ -67,7 +68,18 @@ def build_desktops(settings: Settings, store: DesktopStore) -> Desktops:
 
     return Desktops(settings.sessions_dir, settings.data_dir / "desktops", store, build_computer, tools,
                     hold_limit=settings.hold_limit_minutes * 60,
-                    reset_script=settings.reset_script)
+                    reset_script=settings.reset_script, vms=build_vms(settings))
+
+
+def build_vms(settings: Settings) -> VmPool | None:
+    """The deployment's pool of virtual machines; None when it has none."""
+    if not settings.vm_count:
+        return None
+    if settings.vm_command is None or not settings.vm_username or settings.vm_password is None:
+        raise ValueError("CU_VM_COUNT needs CU_VM_COMMAND, CU_VM_USERNAME and CU_VM_PASSWORD")
+    sealer = Sealer(settings.secret_key.get_secret_value()) if settings.secret_key else None
+    return VmPool(settings.vm_command, settings.vm_count, settings.data_dir / "desktops", settings.vm_username,
+                  settings.vm_password.get_secret_value(), settings.vm_domain, sealer)
 
 
 class Stores(NamedTuple):
@@ -85,13 +97,18 @@ def build_stores(settings: Settings) -> Stores:
     sealer = Sealer(settings.secret_key.get_secret_value()) if settings.secret_key else None
     data_dir = settings.data_dir
     files = LocalFileStore(data_dir)
+    pool = build_vms(settings)
+
+    def desktops(store: DesktopStore) -> DesktopStore:
+        return SharedDesktops(store if pool is None else VmDesktops(store, pool))
+
     match settings.database:
         case None:
             return Stores(FileRunStore(data_dir, files), FileProjectStore(data_dir), FileMemoryStore(data_dir),
-                          SharedDesktops(FileDesktopStore(data_dir, sealer)))
+                          desktops(FileDesktopStore(data_dir, sealer)))
         case "mongodb":
             database = connect(settings.database_url, RUN_INDEXES | MEMORY_INDEXES)
             return Stores(MongoRunStore(database, files), MongoProjectStore(database), MongoMemoryStore(database),
-                          SharedDesktops(MongoDesktopStore(database, sealer)))
+                          desktops(MongoDesktopStore(database, sealer)))
         case other:
             raise ValueError(f"no store for {other}")

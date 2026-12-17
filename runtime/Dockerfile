@@ -8,7 +8,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /bin/
 # the same formats as the last, so Windows pastes the old text (fixed in 3.27).
 RUN echo "deb http://deb.debian.org/debian trixie-backports main" > /etc/apt/sources.list.d/backports.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends xvfb xdotool xclip coturn \
+    && apt-get install -y --no-install-recommends xvfb xdotool xclip coturn openssh-client \
     && apt-get install -y --no-install-recommends -t trixie-backports freerdp3-x11 \
     && rm -rf /var/lib/apt/lists/*
 
