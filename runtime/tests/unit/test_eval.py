@@ -71,7 +71,7 @@ def trial(evaluator, attempt=1, effort="medium", **changes):
         "goal": "Draw a box", "expect": "A box", "source": "offline fixture", "start": "Empty canvas",
         "feasible": True, "model": evaluator.model_names(agents), "setup": "ok",
         "version": version(), "run": f"run-{attempt}", "stop_reason": "replied", "computer": "replied",
-        "calls": 2, "main_calls": 1, "seconds": 10, "cost": .013, **changes,
+        "calls": 2, "main_calls": 1, "plans": 1, "seconds": 10, "cost": .013, **changes,
     }
 
 
@@ -296,7 +296,7 @@ def test_summary_includes_all_trials_by_models_and_shows_unknown_cost(evaluator,
     folder = save_version(evaluator)
     rows = [trial(evaluator, verdict="pass"),
             trial(evaluator, attempt=2, seconds=1, cost=None, stop_reason="cancelled", computer="step_limit",
-                  verdict="fail"),
+                  verdict="fail", plans=0),
             trial(evaluator, attempt=3, verdict=None),
             trial(evaluator, attempt=4, run=None, stop_reason="setup_failed", verdict=None),
             trial(evaluator, attempt=5, effort="low", verdict="pass", feasible=False)]
@@ -306,9 +306,9 @@ def test_summary_includes_all_trials_by_models_and_shows_unknown_cost(evaluator,
     assert "trials=4, started=3, ungraded=1" in medium
     assert "'setup_failed': 1" in medium and "'step_limit': 1" in medium
     task = next(line for line in medium.splitlines() if line.strip().startswith("paint-canvas"))
-    # 1/2 graded passed, 4 trials, calls of the 3 started, the passes' median time (a quick failure must not
-    # improve it), and a cost one trial left unknown.
-    assert task.split()[1:] == ["1/2", "4", "3/6", "10.0", "?"]
+    # 1/2 graded passed, 4 trials, calls of the 3 started, 2 of them with a plan, the passes' median time (a quick
+    # failure must not improve it), and a cost one trial left unknown.
+    assert task.split()[1:] == ["1/2", "4", "3/6", "2/3", "10.0", "?"]
     assert "paint-canvas [infeasible]" in low and "1/1" in low and "0.013" in low
 
 
@@ -412,7 +412,8 @@ def test_empty_report_and_missing_version_fail_offline(evaluator):
 def test_a_sessions_logs_read_back_in_order_and_summed(evaluator, tmp_path):
     run = tmp_path / "run"
     logs = {
-        "a-turn": [{"type": "start", "kind": "turn", "time": 1}, {"type": "model", "agent": "main", "text": "On it.", "time": 2},
+        "a-turn": [{"type": "start", "kind": "turn", "time": 1}, {"type": "model", "agent": "main", "text": "On it.", "time": 2,
+                    "tool_calls": [{"name": "write_plan", "args": {}}, {"name": "start_task", "args": {}}]},
                    {"type": "end", "stop_reason": "replied", "summary": "On it.", "cost": {"input": .01}, "time": 3}],
         "b-task": [{"type": "start", "kind": "task", "time": 2.5}, {"type": "action", "tool": "key", "time": 4},
                    {"type": "end", "stop_reason": "ended", "summary": "Opened.", "cost": {"input": .02}, "time": 5}],
@@ -429,6 +430,7 @@ def test_a_sessions_logs_read_back_in_order_and_summed(evaluator, tmp_path):
     assert [event["time"] for event in events] == [1, 2, 2.5, 3, 4, 5, 6, 7]
     assert (result["stop_reason"], result["summary"], result["actions"]) == ("replied", "Start is open.", 1)
     assert result["cost"] == pytest.approx(.06) and result["seconds"] == 6
+    assert result["plans"] == 1
 
 
 class WaitingSession:
