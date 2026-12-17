@@ -2,7 +2,8 @@
 # computer after it was released (its user disconnected it, left it idle, or ran out of time), as the signed-in Windows
 # user, before the next user connects or their task acts. A user who takes it back keeps their files. Copy it to runtime/data/reset.ps1 and set CU_RESET_SCRIPT=/app/data/reset.ps1; the runtime reads it at
 # each run, so an edit needs no restart.
-# It only touches this Windows user's own profile. Every step goes on when one fails; a log of what it did is kept in
+# It only touches this Windows user's own profile, and never a folder kept in OneDrive (folder backup): emptying one
+# there would delete the files from the cloud and every other machine of that account too. Every step goes on when one fails; a log of what it did is kept in
 # %LOCALAPPDATA%\deputy-reset.log (the last 200 lines).
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -15,7 +16,8 @@ $apps = 'chrome', 'msedge', 'firefox', 'WINWORD', 'EXCEL', 'POWERPNT', 'OUTLOOK'
 Get-Process -Name $apps | Stop-Process -Force
 Start-Sleep -Seconds 2
 
-# 2. Empty the folders a user's files land in. Only their contents go; the folders stay.
+# 2. Empty the folders a user's files land in. Only their contents go; the folders stay. One in OneDrive is left.
+$synced = @($env:OneDrive, $env:OneDriveCommercial, $env:OneDriveConsumer) | Where-Object { $_ }
 $folders = @(
     [Environment]::GetFolderPath('Desktop'),
     (Join-Path $env:USERPROFILE 'Downloads'),
@@ -24,6 +26,10 @@ $folders = @(
     $env:TEMP
 )
 foreach ($folder in $folders) {
+    if ($folder -and ($synced | Where-Object { $folder.StartsWith($_, 'OrdinalIgnoreCase') })) {
+        Note "left $folder (in OneDrive)"
+        continue
+    }
     if ($folder -and (Test-Path $folder) -and $folder.StartsWith($env:USERPROFILE, 'OrdinalIgnoreCase')) {
         Get-ChildItem -LiteralPath $folder -Force | Remove-Item -Recurse -Force
         Note "emptied $folder"

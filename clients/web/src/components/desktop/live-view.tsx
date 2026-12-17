@@ -320,7 +320,7 @@ export function LiveView({
   const approval = !onExpand || expanded || fullscreen ? asked : null
   const owner = desktop?.control.owner ?? "agent"
   const user = owner === "user"
-  const { stream, state, send, pointer } = useLive(
+  const { stream, state, send, pointer, again } = useLive(
     status?.ice_servers ?? null,
     desktop?.id ?? null
   )
@@ -624,15 +624,25 @@ export function LiveView({
                 >
                   {problem ? (
                     <Unavailable key={problem.code} problem={problem} />
+                  ) : state === "taken" ? (
+                    <>
+                      <p>{t.liveView.inUse}</p>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="bg-white/10 text-neutral-100 hover:bg-white/20 hover:text-white"
+                        onClick={again}
+                      >
+                        {t.liveView.tryAgain}
+                      </Button>
+                    </>
                   ) : (
                     // After a moment, so a quick connection shows no spinner at all; once shown, it stays through retries.
                     <span className="flex flex-col items-center gap-2 transition-opacity delay-300 duration-200 ease-(--ease-out) starting:opacity-0">
                       <Spinner className="size-5" />
-                      {state === "taken"
-                        ? t.liveView.inUse
-                        : state === "retrying"
-                          ? t.connection.reconnecting
-                          : t.liveView.connecting}
+                      {state === "retrying"
+                        ? t.connection.reconnecting
+                        : t.liveView.connecting}
                     </span>
                   )}
                 </div>

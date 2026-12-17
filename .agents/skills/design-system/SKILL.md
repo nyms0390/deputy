@@ -32,7 +32,7 @@ different line height. Do not use arbitrary sizes such as `text-[Npx]` or `text-
 | `text-base` | 16 / 24 | Dialog and sheet titles, the task goal. Headings inside a reply (h1-h6 are one size, `index.css`). |
 | `text-sm` | 14 / **24** (`leading-6`) | The conversation, one size as in the ChatGPT desktop app: your messages, the agent's replies and words on the way, the status line above the composer, and the composer itself (16 below `md`, `text-base md:text-sm`: under 16 a phone zooms in on focus). A task's words and report, the plan's steps, a note, an error line. |
 | `text-sm` | 14 / 20 | The interface: sidebar (its section headings too, muted), step lines, menus, buttons, settings, text fields. The details under a step and code blocks (`leading-5`). |
-| `text-xs` | 12 / 16 | Small print: the time and usage under a reply, tooltips, keys, `xs` and `sm` buttons, copyable error text (mono, `leading-4`), a setting's description. |
+| `text-xs` | 12 / 16 | Small print: the time and usage under a reply, tooltips, keys, `xs` and `sm` buttons, copyable error text (mono, `leading-4`), a setting's description, a label chip (`leading-5`, layout.md). |
 
 One exception: the letter in the settings appearance preview is 10px (`text-[0.625rem]`), part of a miniature
 drawing, not text to read.

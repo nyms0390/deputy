@@ -59,17 +59,26 @@ the key, computers save without them. Changing a computer's address or user drop
   `docker compose run -d -e DISPLAY=:98 linux-desktop`, saved at address `:98`.
 - **A computer for every user:** "Share with everyone" in a computer's form, or `computer-use save-desktop <id> …
   --shared`, offers a saved computer to all users, who see it among their own. One user has it at a time: from their
-  first task on it, or from connecting or watching it, until they disconnect it or leave it unused for 15 minutes,
+  first task on it, or from connecting it, until they disconnect it or leave it unused for 15 minutes,
   or, with `CU_HOLD_LIMIT_MINUTES` set, until they have had it that long (a task of theirs still on it is then
-  stopped, and their page and main agent are told); working in the live view counts as using it. Once their hold
+  stopped, and their page and main agent are told); working in the live view counts as using it, and looking at it
+  does not: a request for its screen or live view takes it for nobody, and a live view refused because another user
+  has it asks again only on its "Try again" button. Once their hold
   ends the runtime disconnects the computer's RDP session (within 30 s) before the next user may have it. Meanwhile it is in use to the others. Only the user who saved it
-  changes or deletes it, and it signs in with the account they saved. It is not shared under an id another user
-  saved a computer with. That user sees who has it ("In use by …") and can take it back from the computer's menu:
-  the other user's live view closes, and a task of theirs running on it is stopped after a confirmation; their page
-  and their main agent are told the computer was taken back, and the runtime's log records who took it from whom. With `CU_RESET_SCRIPT` set to a PowerShell
-  file in the data folder (e.g. `/app/data/reset.ps1`, read at each run), the runtime runs that one script on every shared
-  computer with a Windows Tools URL when another user takes it after it was released, before their task acts or they
-  connect; a user who takes it back keeps their files. It needs Windows Tools from windows-tools PR 6 on, which runs
+  changes or deletes it, and it signs in with the account they saved; they unshare it only while no other user has
+  it or has work left on it. Shared while it is connected, it stays theirs until they leave it. It is not shared under an id another user saved a computer with. That user sees who has it ("In use by …") and can take it back from the computer's menu:
+  the computer is disconnected, so the other user's session is not handed over, and a task of theirs running on it is stopped after a confirmation; their page
+  and their main agent are told the computer was taken back, and the runtime's log records who took it from whom. The runtime keeps on record who is
+  on each shared computer: the user who last got onto it, by connecting it or by a task, which are the only ways onto
+  one. The record is written as they get on and by nothing else, in the runtime's data folder
+  (`data/desktops/<id>/occupant`), which no agent's tool reaches. With `CU_RESET_SCRIPT` set to a PowerShell
+  file in the data folder (e.g. `/app/data/reset.ps1`, read at each run), the runtime runs that one script on a shared
+  computer with a Windows Tools URL before a user gets onto it while another user is the one on record, whoever had
+  it in between and however it changed hands (released, taken back); a user who comes back keeps their files. When
+  the host does not answer, as after a restart of Windows (it starts when its user signs in), the runtime signs in
+  first, with the computer shown to nobody, and waits up to a minute for it; a sign-in notice that must be answered
+  by hand keeps the host from starting, and the user is then refused. A folder kept in OneDrive is
+  left alone by the example. It needs Windows Tools from windows-tools PR 6 on, which runs
   commands with the session locked or disconnected, as a computer left idle is; an older host refuses then, and the
   runtime's log says so. `reset.example.ps1` is one to start from (it closes apps, empties the
   user's folders and clears browser sign-ins and history); it does not sign Windows out. When it cannot run to its end

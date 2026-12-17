@@ -482,6 +482,7 @@ export const zhHant = {
     holdFullscreen: "長按全螢幕",
     connecting: "連線中…",
     inUse: "其他使用者正在使用這台電腦",
+    tryAgain: "再試一次",
     // Who has control, in two parts: the first rolls over when control changes hands, the rest stays. A space
     // between them goes at the end of the first, unbreakable, or the layout drops it.
     agent: "Agent\u00a0",
@@ -566,6 +567,14 @@ export const zhHant = {
       takeBackAsk: (name: string) => `要收回「${name}」嗎？`,
       takeBackDetail: "其他使用者的任務正在這台電腦上執行。收回會停止該任務。",
       takeBackFailed: "無法收回電腦",
+      unshare: "連線並停止共用",
+      unshareAsk: (name: string) => `要停止共用「${name}」嗎？`,
+      unshared: (name: string) => `「${name}」已停止共用，現在只有你能使用。`,
+      unshareDetail:
+        "這台電腦上還留有其他使用者的工作內容。連線時會先清除，之後這台電腦只屬於你。",
+      // Said to a user when a computer another user shared with them is gone from their list.
+      sharedGone: (name: string) =>
+        `「${name}」已不再與你共用：擁有者停止共用或移除了這台電腦。`,
       disconnect: "中斷連線",
       more: (name: string) => `${name} 的選項`,
     },

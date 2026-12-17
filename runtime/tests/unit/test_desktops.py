@@ -389,6 +389,109 @@ async def test_the_reset_script_runs_when_another_user_takes_a_released_desktop(
     assert "not reset: its Windows Tools host: Reconnect and unlock" in caplog.text and len(host.ran) == 3
 
 
+async def reset_host(desktops: Desktops, tmp_path) -> ResetHost:
+    """Shared `lab`, saved by alice with a Windows Tools host, and a reset script set."""
+    host = ResetHost(desktops)
+    desktops.reset_script = tmp_path / "reset.ps1"
+    desktops.reset_script.write_text("Remove-Item $HOME\\Downloads\\*", encoding="utf-8")
+    desktops.build_tools = lambda secrets, control: Lease(host, control) if secrets.tools_url else None
+    tools = "https://" + "ab" * 32 + "@127.0.0.1:8767/" + "CD" * 32
+    await desktops.store.save("alice", replace(LINUX, shared=True), Secrets(tools_url=tools))
+    return host
+
+
+async def test_who_is_on_a_shared_desktop_is_who_got_onto_it_not_who_had_it_last(desktops, monkeypatch, tmp_path):
+    host = await reset_host(desktops, tmp_path)
+    hers, his = DesktopResource(desktops, "alice", "lab"), DesktopResource(desktops, "bob", "lab")
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    assert await hers.acquire("r1") is None and desktops.occupant("lab") == "alice"  # on record as she gets on
+    hers.release()
+    now += HOLD_IDLE_SECONDS + 1
+    assert await desktops.release_all() == 1 and desktops.occupant("lab") == "alice"  # her work is left there
+
+    # He has it without getting onto it (he took it back, free) and lets it go: a release changes nothing of it.
+    desktops.hold("lab").take("bob")
+    now += HOLD_IDLE_SECONDS + 1
+    assert await desktops.release_all() == 1 and host.ran == [] and desktops.occupant("lab") == "alice"
+    # Her work is still there for him: his task runs the reset first.
+    assert await his.acquire("r2") is None and len(host.ran) == 1 and desktops.occupant("lab") == "bob"
+    his.release()
+
+    # A mark left by a version that wrote it at release reads the same, until the next user gets on.
+    (desktops.state / "lab" / "occupant").rename(desktops.state / "lab" / "reset-due")
+    assert desktops.occupant("lab") == "bob"
+    now += HOLD_IDLE_SECONDS + 1
+    assert await desktops.release_all() == 1
+    assert await hers.acquire("r3") is None and len(host.ran) == 2
+    assert desktops.occupant("lab") == "alice" and not (desktops.state / "lab" / "reset-due").exists()
+    hers.release()
+
+
+async def test_a_reset_signs_in_first_when_nobody_has_since_the_computer_restarted(desktops, monkeypatch, tmp_path):
+    host = await reset_host(desktops, tmp_path)
+    tools = "https://" + "ab" * 32 + "@127.0.0.1:8767/" + "CD" * 32
+    await desktops.store.save("alice", replace(OFFICE, id="lab", shared=True), Secrets("sample pass", tools))
+    monkeypatch.setattr(desktops_module, "HOST_POLL_SECONDS", 0)
+    desktops._occupied("lab", "alice")
+    answer, seen = host.call, []
+
+    async def call(method, target=None, args=None, *, timeout=5):
+        """The host starts as its user signs in: until then nothing answers."""
+        if await desktops.get("lab") is None:
+            raise HostError("unreachable", "Connection refused")
+        if method == "exec.run":  # while it runs he has the computer and is not yet the one on it
+            seen.append((desktops.hold("lab").read().user, desktops.occupant("lab")))
+        return await answer(method, target, args, timeout=timeout)
+
+    host.call = call
+    his = DesktopResource(desktops, "bob", "lab")
+    assert await his.acquire("r1") is None
+    assert len(host.ran) == 1 and seen == [("bob", "alice")] and desktops.occupant("lab") == "bob"
+    his.release()
+
+    # A host that stays down after the sign-in: refused, disconnected again, and still her work's.
+    monkeypatch.setattr(desktops_module, "HOST_SECONDS", 0)
+    desktops._occupied("lab", "alice")
+    await desktops.disconnect("lab")
+    desktops.hold("lab").clear()
+
+    async def down(method, target=None, args=None, *, timeout=5):
+        raise HostError("unreachable", "Connection refused")
+
+    host.call = down
+    refused = await DesktopResource(desktops, "bob", "lab").acquire("r2")
+    assert refused is not None and refused[1] == "desktopNotReset" and "Connection refused" in refused[0]
+    assert await desktops.get("lab") is None and desktops.occupant("lab") == "alice"
+
+
+async def test_a_shared_desktop_left_connected_that_its_user_is_not_on_is_disconnected(desktops):
+    await desktops.store.save("alice", replace(LINUX, shared=True))
+    hers = DesktopResource(desktops, "alice", "lab")
+    assert await hers.acquire("r1") is None
+    hers.release()
+    assert await desktops.release_all() == 0 and await desktops.get("lab") is not None  # hers, and she is on it
+    desktops.hold("lab").give("bob")  # it changed hands while its lock was busy
+    with desktops.lock("lab"):
+        assert await desktops.release_all() == 0 and await desktops.get("lab") is not None  # not under a task
+    assert await desktops.release_all() == 0 and await desktops.get("lab") is None
+    assert desktops.hold("lab").read().user == "bob" and desktops.occupant("lab") == "alice"
+
+
+def test_no_agent_reaches_the_record_of_who_has_a_shared_desktop_or_is_on_it():
+    """It decides whose work a user lands on, so it is the runtime's alone: in its data folder, which the code runner
+    does not mount and has no network to reach, and behind no tool, which would let an agent read or change it."""
+    runtime = Path(__file__).parents[2]
+    runner = (runtime / "compose.yaml").read_text(encoding="utf-8").split("\n  code-runner:\n")[1].split("\n\n")[0]
+    mounted = [line.split("- ")[1].split(":")[0] for line in runner.split("volumes:\n")[1].splitlines()
+               if line.strip().startswith("- ")]
+    assert mounted == ["code-runner", "workspace"] and "network_mode: none" in runner
+    source = runtime / "src" / "computer_use"
+    for module in [*(source / "tools").glob("*.py"), *(source / "middleware").glob("*.py")]:
+        text = module.read_text(encoding="utf-8")
+        assert not any(word in text for word in ("occupant", "HoldFile", ".hold(", "data_dir")), module.name
+
+
 async def test_a_shared_desktop_is_released_once_its_users_time_runs_out_task_or_not(desktops, monkeypatch):
     desktops.hold_limit = 3600
     await desktops.store.save("alice", replace(LINUX, shared=True))
@@ -417,19 +520,24 @@ async def test_a_shared_desktop_is_released_once_its_users_time_runs_out_task_or
     his.release()
 
 
-async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who_has_it(settings, monkeypatch, made):
+async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who_has_it(settings, monkeypatch, made,
+                                                                                        tmp_path):
     alice, bob = {"X-Forwarded-User": "alice@example.com"}, {"X-Forwarded-User": "bob@example.com"}
     lab = {"name": "Lab", "kind": "x11", "address": ":7"}
     reset = []
 
-    async def reset_due(self, id: str, user: str) -> str | None:
-        reset.append((id, user))
+    async def _reset(self, user: str, spec: DesktopSpec) -> str | None:
+        reset.append(user)
         return problem
 
-    problem = None
+    async def in_use(headers: dict) -> list[str]:
+        return (await api.get("/api/desktops", headers=headers)).json()["in_use"]
 
-    monkeypatch.setattr(Desktops, "reset_due", reset_due)
-    async with served(settings.model_copy(update={"auth": "proxy"}), monkeypatch, made) as api:
+    problem = None
+    monkeypatch.setattr(Desktops, "_reset", _reset)
+    (tmp_path / "reset.ps1").write_text("Clear-RecycleBin -Force", encoding="utf-8")
+    settings = settings.model_copy(update={"auth": "proxy", "reset_script": tmp_path / "reset.ps1"})
+    async with served(settings, monkeypatch, made) as api:
         await api.put("/api/desktops/lab", json={**lab, "shared": True}, headers=alice)
         listed = (await api.get("/api/desktops", headers=bob)).json()
         assert [each["id"] for each in listed["items"]] == ["lab"] and listed["in_use"] == []
@@ -437,9 +545,9 @@ async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who
         assert (await api.put("/api/desktops/lab", json=lab, headers=bob)).status_code == 400  # hers to change
         assert (await api.put("/api/desktops/lab", json=lab, headers=alice)).json()["shared"] is True  # kept
 
-        assert (await api.post("/api/desktops/lab/connect", headers=alice)).status_code == 200
-        assert (await api.get("/api/desktops", headers=bob)).json()["in_use"] == ["lab"]
-        assert (await api.get("/api/desktops", headers=alice)).json()["in_use"] == []
+        # What is on a computer as it is shared is its owner's: she gets on with no reset.
+        assert (await api.post("/api/desktops/lab/connect", headers=alice)).status_code == 200 and reset == []
+        assert await in_use(bob) == ["lab"] and await in_use(alice) == []
         for refused in (await api.get("/api/desktops/lab/screen", headers=bob),
                         await api.post("/api/desktops/lab/control", json={"owner": "user"}, headers=bob),
                         await api.post("/api/desktops/lab/connect", headers=bob),
@@ -447,22 +555,50 @@ async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who
             assert refused.status_code == 409 and "another user" in refused.json()["error"]
 
         assert (await api.post("/api/desktops/lab/disconnect", headers=alice)).status_code == 200  # gives it up
-        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200
-        # Each connect runs one that is due, for who connects: her, then him.
-        assert [id for id, _ in reset] == ["lab", "lab"] and reset[0][1] != reset[1][1]
+        # Free: looking at it, or disconnecting what he does not have, takes it for nobody.
+        assert (await api.get("/api/desktops/lab/screen", headers=bob)).status_code == 404
+        assert (await api.post("/api/desktops/lab/disconnect", headers=bob)).status_code == 200
+        assert await in_use(alice) == [] and reset == []
+        # He gets on: her work is cleared first, once, and not again while he is the one on it.
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200 and len(reset) == 1
         assert (await api.get("/api/desktops/lab/screen", headers=alice)).status_code == 409
+        assert (await api.post("/api/desktops/lab/disconnect", headers=bob)).status_code == 200
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200 and len(reset) == 1
         assert (await api.post("/api/desktops/lab/disconnect", headers=bob)).status_code == 200
 
         problem = "its Windows Tools host: the host did not answer"  # the clean-up cannot run: refused, and nobody's
         refused = await api.post("/api/desktops/lab/connect", headers=alice)
         assert refused.status_code == 503 and refused.json()["reason"] == "not_reset"
         assert "the host did not answer" in refused.json()["error"]
-        assert (await api.get("/api/desktops", headers=bob)).json()["in_use"] == []
+        assert await in_use(bob) == [] and reset[1] != reset[0]
+
+        # Unshared while he has it, he would drive it beside her: refused until she takes it back.
+        problem = None
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200 and len(reset) == 2
+        refused = await api.put("/api/desktops/lab", json={**lab, "shared": False}, headers=alice)
+        assert refused.status_code == 409 and "another user" in refused.json()["error"]
+        assert (await api.get("/api/desktops/lab/screen", headers=bob)).status_code == 200
+        assert (await api.post("/api/desktops/lab/disconnect", headers=bob)).status_code == 200
+        # Unshared with his work on it, nothing would clear it for her: she connects it once first.
+        refused = await api.put("/api/desktops/lab", json={**lab, "shared": False}, headers=alice)
+        assert refused.status_code == 409 and refused.json()["reason"] == "occupied"
+        assert (await api.post("/api/desktops/lab/connect", headers=alice)).status_code == 200 and len(reset) == 3
+        assert (await api.put("/api/desktops/lab", json={**lab, "shared": False}, headers=alice)).status_code == 200
+        # Hers alone, connected as it was. Shared again while she is on it, it stays hers until she leaves it, and
+        # what she did meanwhile is cleared before he gets on.
+        assert (await api.get("/api/desktops/lab/screen", headers=alice)).status_code == 200
+        assert (await api.put("/api/desktops/lab", json={**lab, "shared": True}, headers=alice)).status_code == 200
+        assert await in_use(bob) == ["lab"]
+        assert (await api.get("/api/desktops/lab/screen", headers=bob)).status_code == 409
+        assert (await api.post("/api/desktops/lab/disconnect", headers=alice)).status_code == 200
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200
+        assert len(reset) == 4 and reset[3] == reset[0]
+        await api.post("/api/desktops/lab/disconnect", headers=bob)
 
 
 async def test_the_user_who_saved_a_shared_desktop_takes_it_back(settings, monkeypatch, made, caplog):
     alice, bob = {"X-Forwarded-User": "alice@example.com"}, {"X-Forwarded-User": "bob@example.com"}
-    stopped = []
+    stopped, reset = [], []
 
     def stopper(runner, run: str, by: str):
         async def stop() -> bool:
@@ -471,12 +607,16 @@ async def test_the_user_who_saved_a_shared_desktop_takes_it_back(settings, monke
             return True
         return stop if run == "20261215-120000" else None
 
+    async def _reset(self, user: str, spec: DesktopSpec) -> str | None:
+        reset.append(user)
+
     monkeypatch.setattr(Runner, "stopper", stopper)
+    monkeypatch.setattr(Desktops, "_reset", _reset)
     lock = Desktops(settings.sessions_dir, settings.data_dir / "desktops", None, None, None).lock("lab")
     async with served(settings.model_copy(update={"auth": "proxy"}), monkeypatch, made) as api:
         await api.put("/api/desktops/lab", json={"name": "Lab", "kind": "x11", "address": ":7", "shared": True},
                       headers=alice)
-        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 200 and len(reset) == 1
         assert (await api.get("/api/desktops", headers=alice)).json()["held_by"] == {"lab": "bob@example.com"}
         assert (await api.get("/api/desktops", headers=bob)).json()["held_by"] == {}
         # Her status says only that it is in use; his is the computer's.
@@ -485,9 +625,14 @@ async def test_the_user_who_saved_a_shared_desktop_takes_it_back(settings, monke
         refused = await api.post("/api/desktops/lab/take-back", json={}, headers=bob)
         assert refused.status_code == 403  # only the user who saved it
 
-        # Idle: taken at once, and the screen is hers.
+        # Idle: taken at once and disconnected, so his session is not handed to her: she gets on as anyone does,
+        # his work cleared first.
         taken = await api.post("/api/desktops/lab/take-back", json={}, headers=alice)
         assert taken.json() == {"taken": "lab", "stopped": False}
+        assert (await api.get("/api/desktops/lab/screen", headers=alice)).status_code == 404
+        assert (await api.post("/api/desktops/lab/connect", headers=bob)).status_code == 409
+        assert (await api.post("/api/desktops/lab/connect", headers=alice)).status_code == 200
+        assert len(reset) == 2 and reset[1] != reset[0]
         assert (await api.get("/api/desktops/lab/screen", headers=alice)).status_code == 200
         assert (await api.get("/api/desktops/lab/screen", headers=bob)).status_code == 409
         assert (await api.post("/api/desktops/lab/disconnect", headers=alice)).status_code == 200
@@ -506,6 +651,7 @@ async def test_the_user_who_saved_a_shared_desktop_takes_it_back(settings, monke
         assert "alice@example.com took shared computer lab back from bob@example.com" in caplog.text
         assert (await api.get("/api/desktops", headers=bob)).json()["in_use"] == ["lab"]
         assert (await api.get("/api/desktops", headers=alice)).json()["in_use"] == []
+        assert (await api.get("/api/status", headers=alice)).json()["desktops"] == []  # disconnected with the task
         await api.post("/api/desktops/lab/disconnect", headers=alice)
 
 

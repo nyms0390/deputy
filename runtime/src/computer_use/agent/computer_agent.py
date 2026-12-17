@@ -299,7 +299,7 @@ class DesktopResource:
     async def _ready(self) -> Refusal | None:
         """Held, so connecting races no other conversation. Only a desktop it connects is waited for: one connected
         already and down is said at once, as is one whose sign-in was refused."""
-        if self.shared and (problem := await self.desktops.reset_due(self.id, self.user)) is not None:
+        if (problem := await self.desktops.enter(self.user, self.id)) is not None:  # also one connected already
             return desktop_not_reset(problem), "desktopNotReset"
         desktop = await self.desktops.get(self.id)
         connecting = desktop is None or desktop.spec != await self.desktops.store.get(self.user, self.id)

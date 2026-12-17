@@ -196,7 +196,8 @@ class HoldFile:
     """Which user has a shared desktop, tasks or none: taken by using it, kept by using it again and while a task
     runs on it (`lock`). It ends once they leave it idle for HOLD_IDLE_SECONDS, or once `limit` seconds have passed
     since they took it (0: no limit), task or not. An ended hold stays in the file until the desktop is released
-    (Desktops.release: disconnected and reset), and nobody takes the desktop meanwhile; disconnecting releases it too.
+    (Desktops.release: disconnected), and nobody takes the desktop meanwhile; disconnecting releases it too. Who has
+    it says nothing of whose work is on it: that is Desktops.occupant, set as a user gets onto it.
     A file like control, so every server sees the same."""
 
     def __init__(self, path: Path, lock: "RunLock", limit: float = 0):

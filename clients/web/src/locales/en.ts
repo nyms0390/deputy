@@ -455,6 +455,7 @@ export const en: Messages = {
     holdFullscreen: "Hold for full screen",
     connecting: "Connecting…",
     inUse: "Another user is using this computer",
+    tryAgain: "Try again",
     agent: "Your agent has\u00a0",
     you: "You're in\u00a0",
     control: "control",
@@ -541,6 +542,15 @@ export const en: Messages = {
       takeBackDetail:
         "A task of another user is running on this computer. Taking it back stops that task.",
       takeBackFailed: "Couldn't take the computer back",
+      // Turning sharing off while another user's work is still on the computer.
+      unshare: "Connect and stop sharing",
+      unshareAsk: (name: string) => `Stop sharing “${name}”?`,
+      unshared: (name: string) =>
+        `“${name}” is no longer shared. Only you can use it now.`,
+      unshareDetail:
+        "Another user's work is still on this computer. Connecting it clears that work first, then it is yours alone.",
+      sharedGone: (name: string) =>
+        `“${name}” is no longer shared with you. Its owner stopped sharing it or removed it.`,
       disconnect: "Disconnect",
       more: (name: string) => `Options for ${name}`,
     },
