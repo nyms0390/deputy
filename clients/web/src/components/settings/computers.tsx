@@ -13,7 +13,7 @@ import {
   TrashIcon,
   UndoIcon,
 } from "@/components/icons"
-import { showError } from "@/components/notice"
+import { notify, showError } from "@/components/notice"
 import {
   Empty,
   Group,
@@ -89,9 +89,18 @@ export function Computers({
   const closeForm = () => setForm((current) => ({ ...current, open: false }))
   const [waiting, setWaiting] = useState<string | null>(null) // connecting, until the status shows it
   const [leaving, setLeaving] = useState<string | null>(null) // disconnecting, until the status no longer does
+  // Taken back from another user, whose session the status may list a moment longer: not the one being connected.
+  const [theirs, setTheirs] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<SavedComputer | null>(null) // asked about first
   // A shared computer being taken back while another user's task runs on it: asked about first, as it stops that task.
   const [takingBack, setTakingBack] = useState<SavedComputer | null>(null)
+  // A shared computer being unshared while another user's work is on it: asked about first, as connecting it, which
+  // clears that work, comes before the save.
+  const [clearing, setClearing] = useState<{
+    id: string
+    name: string
+    fields: ComputerFields
+  } | null>(null)
   // Why connecting a computer failed, by id, on its row until it is tried again: a refused sign-in shows there too.
   const [errors, setErrors] = useState<Record<string, string>>({})
   const forget = (...ids: string[]) =>
@@ -121,11 +130,14 @@ export function Computers({
       return false
     }
   }
-  async function connect(id: string) {
+  async function connect(id: string, takenBack = false) {
     setWaiting(id)
+    setTheirs(takenBack ? id : null)
     forget(id)
     try {
       await api.connectComputer(id)
+      setTheirs(null)
+      return true
     } catch (error) {
       const why =
         error instanceof ApiError && error.reason === "desktop"
@@ -135,6 +147,7 @@ export function Computers({
             : String(error)
       setErrors((current) => ({ ...current, [id]: why }))
       setWaiting(null)
+      return false
     }
   }
   async function disconnect(id: string) {
@@ -147,11 +160,14 @@ export function Computers({
   const live = (id: string) => status?.desktops.find((each) => each.id === id)
   const session = (id: string) => live(id) !== undefined
   // One connected since, by the agent or elsewhere, says how it stands itself.
-  const settled = Object.keys(errors).filter(session)
+  const settled = Object.keys(errors).filter(
+    (id) => id !== theirs && session(id)
+  )
   if (settled.length) forget(...settled)
   // A computer connecting or leaving shows so until the status, polled, says it has or it is gone, rather than
   // flicking back to how it was in between.
-  if (waiting && session(waiting)) setWaiting(null)
+  if (theirs && !session(theirs)) setTheirs(null)
+  if (waiting && waiting !== theirs && session(waiting)) setWaiting(null)
   if (leaving && !session(leaving)) setLeaving(null)
   async function remove(id: string) {
     const gone = await act(words.deleteFailed, async () => {
@@ -176,16 +192,52 @@ export function Computers({
       showError(
         `${words.takeBackFailed}（${error instanceof Error ? error.message : error}）`
       )
+      setTakingBack(null)
+      load()
+      return
     }
     setTakingBack(null)
     load()
+    // Taken back, it is disconnected: the user who takes one back wants it, so it connects for them at once, cleared
+    // of the other user's work first.
+    void connect(computer.id, true)
   }
-  async function save(id: string, fields: ComputerFields) {
-    if (await act(words.saveFailed, () => api.saveComputer(id, fields))) {
-      forget(id)
-      load()
+  /** Save a computer. One whose sharing is turned off with another user's work still on it is asked about first
+   * (`clear` once asked): it is connected, which clears that work, and then saved. */
+  async function save(id: string, fields: ComputerFields, clear = false) {
+    if (clear) {
+      // Connecting clears the other user's work first, which takes a while: its row shows it, as for any connect,
+      // and says why if it fails, the computer then still shared.
+      setClearing(null)
       closeForm()
+      if (!(await connect(id))) return
     }
+    try {
+      await api.saveComputer(id, fields)
+    } catch (error) {
+      if (!clear && error instanceof ApiError && error.reason === "occupied") {
+        setClearing({ id, name: fields.name, fields })
+        return
+      }
+      showError(
+        `${words.saveFailed}（${error instanceof Error ? error.message : error}）`
+      )
+      setClearing(null)
+      return
+    }
+    // Nothing else on the page says so once its form closes; the notice goes by itself.
+    if (!fields.shared && saved?.find((each) => each.id === id)?.shared)
+      notify(
+        {
+          icon: <MonitorIcon aria-hidden className="size-5 shrink-0" />,
+          text: words.unshared(fields.name),
+        },
+        { id: `unshared-${id}` }
+      )
+    setClearing(null)
+    forget(id)
+    load()
+    closeForm()
   }
 
   const runner = status?.code_runner ?? null
@@ -305,6 +357,19 @@ export function Computers({
       >
         <p className="text-sm text-muted-foreground">{words.takeBackDetail}</p>
       </ActionDialog>
+      <ActionDialog
+        open={clearing !== null}
+        onOpenChange={(open) => !open && setClearing(null)}
+        title={words.unshareAsk(clearing?.name ?? "")}
+        action={words.unshare}
+        onAction={() =>
+          clearing && void save(clearing.id, clearing.fields, true)
+        }
+        destructive
+        className="sm:max-w-md"
+      >
+        <p className="text-sm text-muted-foreground">{words.unshareDetail}</p>
+      </ActionDialog>
     </>
   )
 }
@@ -367,10 +432,16 @@ function ComputerRow({
       <div className="flex min-h-9 items-center gap-2.5">
         <MonitorIcon className="size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
-          <div className="truncate">{computer.name}</div>
+          <div className="flex items-center gap-2">
+            <span className="truncate">{computer.name}</span>
+            {computer.shared && (
+              <span className="shrink-0 rounded-full bg-muted px-2 text-xs/5 text-muted-foreground">
+                {words.shared}
+              </span>
+            )}
+          </div>
           <div className="mt-0.5 truncate text-xs text-muted-foreground">
             {words.kinds[computer.kind]} · {computer.address}
-            {computer.shared && ` · ${words.shared}`}
           </div>
         </div>
         {/* 連線 and the state it leads to cross-fade in one cell, as wide as the wider, so nothing beside them moves;

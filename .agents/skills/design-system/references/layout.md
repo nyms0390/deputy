@@ -120,6 +120,10 @@ One scale, in `index.css`, as steps from `--radius` (12):
 | `rounded-4xl` | 28 | The composer and what takes its place: a question's card, the take-over bar. |
 | `rounded-full` | | Round buttons, chips, the switch. |
 
+A label chip says a lasting property of the thing it sits beside, such as a shared computer's "Shared" after its
+name in the settings list: `rounded-full bg-muted px-2 text-xs/5 text-muted-foreground`, 20 tall so the row keeps its
+height, 8 from the name. Muted, as it is no state: a state keeps its dot and words at the row's end.
+
 ### Concentric corners
 
 A rounded shape inside another, close to its corner, has the outer radius less the gap between them:

@@ -413,8 +413,9 @@ export type ModelEvent = Extract<RunEvent, { type: "model" }>
 export type ActionEvent = Extract<RunEvent, { type: "action" }>
 export type EndEvent = Extract<RunEvent, { type: "end" }>
 
-// Why a request was turned away (409): the conversation has a run in progress, or a run is using the computer.
-type BusyReason = "desktop" | "conversation"
+// Why a request was turned away (409): the conversation has a run in progress, a run is using the computer, or a
+// shared computer is not unshared while another user's work is still on it.
+type BusyReason = "desktop" | "conversation" | "occupied"
 
 export class ApiError extends Error {
   status: number

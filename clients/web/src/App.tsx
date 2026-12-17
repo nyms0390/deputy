@@ -52,6 +52,7 @@ import {
 } from "@/components/ui/tooltip"
 import { useConversations, useStatus, useThreadRuns } from "@/hooks/use-api"
 import { useSavedComputers } from "@/hooks/use-saved-computers"
+import { useSharedGone } from "@/hooks/use-shared-gone"
 import { useOpenProject, useOpenRun } from "@/hooks/use-route"
 import { Notice, notify, showError } from "@/components/notice"
 import { useAttachments } from "@/hooks/use-attachments"
@@ -192,6 +193,7 @@ export default function App() {
   // The computers an @ in the composer may name; one whose connection failed is greyed there.
   const { saved: savedOrNone, reload: reloadSaved } = useSavedComputers()
   const saved = useMemo(() => savedOrNone ?? [], [savedOrNone])
+  useSharedGone(savedOrNone)
   const mentionable = useMemo(
     () =>
       saved.map(({ id, name }) => {

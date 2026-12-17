@@ -8,7 +8,8 @@ import {
 
 import { api, ApiError } from "@/lib/api"
 
-// "taken": another user has the computer, shared between users; asked again like any retry, so it comes in once they leave.
+// "taken": another user has the computer, shared between users. Not asked again on its own: asking takes the computer
+// once it is free, which only the user's own `again` does, so a page nobody looks at never takes it.
 type LiveState = "connecting" | "live" | "retrying" | "taken"
 
 // How long to wait for ICE candidates (the TURN server's included) before sending the offer anyway, and
@@ -101,10 +102,11 @@ export function useLive(
       channel.current = null
       peer.close()
       setState(state)
-      timer = window.setTimeout(
-        () => setAttempt((count) => count + 1),
-        RETRY_MS
-      )
+      if (state !== "taken")
+        timer = window.setTimeout(
+          () => setAttempt((count) => count + 1),
+          RETRY_MS
+        )
     }
 
     peer.addTransceiver("video", { direction: "recvonly" })
@@ -170,5 +172,10 @@ export function useLive(
       channel.current.send(JSON.stringify(event))
   }, [])
 
-  return { stream, state, send, pointer }
+  const again = useCallback(() => {
+    setState("connecting")
+    setAttempt((count) => count + 1)
+  }, [])
+
+  return { stream, state, send, pointer, again }
 }
