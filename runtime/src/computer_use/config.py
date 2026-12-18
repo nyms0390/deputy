@@ -85,6 +85,17 @@ class Settings(BaseSettings):
     # The same script for every shared computer; none when unset.
     reset_script: Path | None = None
 
+    # Virtual machines the deployment offers every user as shared computers nobody saved (vms): how many, and the
+    # program that starts one afresh, given its number from 1: it puts the machine's clean disk back, starts it, waits
+    # until Remote Desktop answers and prints, as its last line, the machine's address and, after a space, its Windows
+    # Tools URL if it has one. Run for each machine once and again whenever a user is done with it. 0 for none.
+    vm_count: int = Field(default=0, ge=0)
+    vm_command: Path | None = None
+    # The Windows account of the clean disk, which every machine signs in with.
+    vm_username: str = ""
+    vm_password: SecretStr | None = None
+    vm_domain: str = ""
+
     web_url: str = "http://localhost:5173"
     # A TURN server the browser relays the live view through when it cannot reach the runtime's own addresses,
     # as from the Mac into a Docker container, e.g. "turn:localhost:3478?transport=tcp".

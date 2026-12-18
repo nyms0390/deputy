@@ -13,9 +13,10 @@ from pathlib import Path
 import httpx
 import pytest
 from langchain_core.messages import AIMessage
+from pydantic import SecretStr
 
 from computer_use import adapters
-from computer_use.adapters import build_stores
+from computer_use.adapters import build_stores, build_vms
 from computer_use.agent.background import OWNER, Background
 from computer_use.agent.computer_agent import DesktopPicker, DesktopResource
 from computer_use.agent.inbox import Inbox
@@ -25,11 +26,13 @@ from computer_use.native import HostError
 from computer_use.native.lease import Lease
 from computer_use import desktops as desktops_module
 from computer_use.desktops import Desktops, wait_connected
-from computer_use.prompts.computer import computers_named, desktop_busy, desktop_held
+from computer_use.prompts.computer import computers_named, desktop_busy, desktop_held, desktop_offline, no_vm_free
+from computer_use.prompts.computer import several_computers
 from computer_use.runner import Runner
 from computer_use.server import create_app
 from computer_use.storage import MAIN
 from computer_use.storage.desktops import DesktopSpec, SealError, Secrets
+from computer_use.vms import POOL_ID
 from conftest import FakeComputer, computer_use_result, logged, read_events, run_turn, task_folder, tool_call
 from conftest import use_script
 
@@ -490,6 +493,199 @@ def test_no_agent_reaches_the_record_of_who_has_a_shared_desktop_or_is_on_it():
     for module in [*(source / "tools").glob("*.py"), *(source / "middleware").glob("*.py")]:
         text = module.read_text(encoding="utf-8")
         assert not any(word in text for word in ("occupant", "HoldFile", ".hold(", "data_dir")), module.name
+
+
+# A program that starts a virtual machine as the real one does for others to see: it notes its number and prints
+# where the machine is reached, or fails as its `code` file says.
+VM_COMMAND = """#!/bin/sh
+echo "$1" >>{folder}/started
+echo copying the clean disk
+[ -s {folder}/code ] && {{ echo no such container; exit "$(cat {folder}/code)"; }}
+echo "vm-host.example.test:1338$1 https://{token}@vm-host.example.test:1876$1/{pin}"
+"""
+
+
+async def test_the_pools_virtual_machines_are_shared_computers_started_afresh_at_each_release(
+        settings, made, launcher, monkeypatch, caplog, tmp_path):
+    command = tmp_path / "start-vm"
+    command.write_text(VM_COMMAND.format(folder=tmp_path, token="ab" * 32, pin="CD" * 32), encoding="utf-8")
+    command.chmod(0o755)
+    settings = keyed(settings).model_copy(update={
+        "vm_count": 2, "vm_command": command, "vm_username": "agent", "vm_password": SecretStr("clean-disk-pw")})
+    desktops = Desktops(settings.sessions_dir, settings.data_dir / "desktops", build_stores(settings).desktops,
+                        lambda spec, folder: made.setdefault((folder / "display").read_text().strip(), FakeComputer()),
+                        lambda secrets, control: secrets.tools_url or None, launcher=[str(launcher)],
+                        vms=build_vms(settings))
+    started = tmp_path / "started"
+
+    async def starts() -> None:
+        desktops.start_vms()
+        await asyncio.gather(*desktops._starting.values())
+
+    try:
+        # Listed to every user before they are started, with nothing to connect to yet: a task is told so.
+        assert [(each.id, each.name, each.address, each.shared) for each in await desktops.store.list("alice")] == [
+            ("vm-1", "VM 1", "", True), ("vm-2", "VM 2", "", True)]
+        hers, his = DesktopResource(desktops, "alice", "vm-1"), DesktopResource(desktops, "bob", "vm-1")
+        refused = await hers.acquire("r1")
+        assert refused == (desktop_offline("VM 1 is not started yet from its clean disk"), "disconnected")
+        assert desktops.hold("vm-1").stored() is None  # and it stays nobody's
+
+        # Started once each, by number; what the program printed last is where each is reached, its Windows Tools
+        # URL sealed on disk.
+        await starts()
+        await starts()
+        assert sorted(started.read_text().split()) == ["1", "2"]
+        spec = await desktops.store.get("bob", "vm-2")
+        assert (spec.address, spec.username, spec.has_password, spec.has_tools) == (
+            "vm-host.example.test:13382", "agent", True, True)
+        assert await desktops.store.secrets("bob", "vm-2") == Secrets(
+            "clean-disk-pw", "https://" + "ab" * 32 + "@vm-host.example.test:18762/" + "CD" * 32)
+        assert "ab" * 32 not in (desktops.state / "vm-2" / "vm.json").read_text()
+
+        # Nobody's to change, and no user's computer takes a machine's id.
+        with pytest.raises(ValueError, match="another user shared"):
+            await desktops.store.save("alice", replace(OFFICE, id="vm-1"))
+        assert not await desktops.store.delete("alice", "vm-1")
+
+        # One user at a time, signed in with the clean disk's account.
+        assert await hers.acquire("r2") is None
+        assert (await his.acquire("r3"))[1] == "desktopBusy"
+        assert (desktops.folder / "vm-1" / "heard").read_text() == "vm-host.example.test:13381|agent||clean-disk-pw"
+        hers.release()
+
+        # Released, it is disconnected and started afresh at once, whoever comes next: meanwhile it is not connected
+        # to, and the other machine is untouched.
+        now = time.time() + HOLD_IDLE_SECONDS + 1
+        monkeypatch.setattr(time, "time", lambda: now)
+        (tmp_path / "code").write_text("7")
+        assert await desktops.release_all() == 1 and await desktops.get("vm-1") is None
+        assert (await desktops.store.get("bob", "vm-1")).address == ""
+        assert (await desktops.store.get("bob", "vm-2")).address == "vm-host.example.test:13382"
+
+        # A start that fails is logged with what the program said, and tried again later.
+        with caplog.at_level("WARNING"):
+            await asyncio.gather(*desktops._starting.values())
+        assert "virtual machine vm-1 did not start" in caplog.text and "exit code 7: " in caplog.text
+        assert "no such container" in caplog.text
+        assert (await his.acquire("r4"))[1] == "disconnected" and desktops.hold("vm-1").stored() is None
+        (tmp_path / "code").write_text("")
+        await starts()
+        assert started.read_text().split().count("1") == 3 and started.read_text().split().count("2") == 1
+        assert await his.acquire("r5") is None
+        his.release()
+
+        # A user who had it and never got onto it leaves it as it was: there is nothing to start afresh.
+        now += HOLD_IDLE_SECONDS + 1
+        assert await desktops.release_all() == 1
+        await starts()
+        assert started.read_text().split().count("1") == 4 and desktops.occupant("vm-1") is None
+        desktops.hold("vm-1").take("alice")
+        now += HOLD_IDLE_SECONDS + 1
+        assert await desktops.release_all() == 1 and (await desktops.store.get("bob", "vm-1")).address
+        assert started.read_text().split().count("1") == 4
+
+        # One a user was on that was not started afresh as they left it (its hold was lost) is, before the next
+        # user gets on.
+        assert await his.acquire("r6") is None
+        his.release()
+        await desktops.disconnect("vm-1")
+        desktops.hold("vm-1").clear()
+        refused = await hers.acquire("r7")
+        assert refused[1] == "desktopNotReset" and "VM 1 is not started yet from its clean disk" in refused[0]
+        await starts()
+        assert started.read_text().split().count("1") == 5
+        assert await hers.acquire("r8") is None and desktops.occupant("vm-1") == "alice"
+        hers.release()
+    finally:
+        for each in await desktops.connected():
+            await desktops.disconnect(each.spec.id)
+        await desktops.close()
+
+
+async def test_a_task_that_names_the_pool_gets_the_machine_the_runtime_gives(
+        settings, made, launcher, monkeypatch, tmp_path):
+    command = tmp_path / "start-vm"
+    command.write_text(VM_COMMAND.format(folder=tmp_path, token="ab" * 32, pin="CD" * 32), encoding="utf-8")
+    command.chmod(0o755)
+    settings = keyed(settings).model_copy(update={
+        "vm_count": 2, "vm_command": command, "vm_username": "agent", "vm_password": SecretStr("clean-disk-pw")})
+    desktops = Desktops(settings.sessions_dir, settings.data_dir / "desktops", build_stores(settings).desktops,
+                        lambda spec, folder: made.setdefault((folder / "display").read_text().strip(), FakeComputer()),
+                        lambda secrets, control: secrets.tools_url or None, launcher=[str(launcher)],
+                        vms=build_vms(settings))
+    await desktops.store.save("alice", OFFICE, Secrets(password="pw"))
+
+    async def task(user: str, named: str | None, run: str) -> DesktopResource | tuple[str, str]:
+        picked = await DesktopPicker(desktops, user).pick(named)
+        if isinstance(picked, DesktopResource):
+            assert await picked.acquire(run) is None
+            picked.release()
+        return picked
+
+    try:
+        # The agents are offered the pool as one computer beside the saved ones, however many machines it has; the
+        # store, which the page lists, still has each machine.
+        assert [each.id for each in await desktops.offered("alice")] == ["office", POOL_ID]
+        assert [each.id for each in await desktops.offered("bob")] == [POOL_ID]
+        assert [each.id for each in await desktops.store.list("bob")] == ["vm-1", "vm-2"]
+        with pytest.raises(ValueError, match="names the deployment's virtual machines"):
+            await desktops.store.save("alice", replace(OFFICE, id=POOL_ID))
+
+        # None is started yet: there is none to give, and the agent hears that, not a machine's name.
+        assert await task("bob", POOL_ID, "r1") == (no_vm_free(2), "desktopBusy")
+        desktops.start_vms()
+        await asyncio.gather(*desktops._starting.values())
+
+        # Two users who reach for a machine at once each get their own: the choice takes it for them.
+        his, hers = await DesktopPicker(desktops, "bob").pick(POOL_ID), await DesktopPicker(desktops, "alice").pick(POOL_ID)
+        assert (his.id, hers.id) == ("vm-1", "vm-2")
+        assert await hers.acquire("r2a") is None and await his.acquire("r2b") is None
+        hers.release()
+        his.release()
+
+        # The pool is all bob has, so a task that names nothing gets a machine too: a free one. His next task goes on
+        # where his work is, and alice gets the other one.
+        assert (await task("bob", None, "r2")).id == "vm-1"
+        assert (await task("bob", POOL_ID, "r3")).id == "vm-1"
+        assert (await task("alice", POOL_ID, "r4")).id == "vm-2"
+        assert await task("carol", POOL_ID, "r5") == (no_vm_free(2), "desktopBusy")
+
+        # With several computers and none named, the agent hears the pool as one of them; a machine the user's
+        # message names is still had by its own id, and an id that is nothing's is said so.
+        refused = await task("alice", None, "r6")
+        assert refused == (several_computers([("Office PC", "office"), ("Virtual machine", POOL_ID)]), "disconnected")
+        assert (await DesktopPicker(desktops, "alice").pick("vm-2")).id == "vm-2"
+        assert (await DesktopPicker(desktops, "alice").pick("vm-9"))[1] == "disconnected"
+
+        # A machine whose user's time ran out is nobody's to give until it is released, and is then started afresh
+        # for whoever is given it next.
+        now = time.time() + HOLD_IDLE_SECONDS + 1
+        monkeypatch.setattr(time, "time", lambda: now)
+        assert desktops.vm_for("carol") is None
+        assert await desktops.release_all() == 2
+        await asyncio.gather(*desktops._starting.values())
+        assert (tmp_path / "started").read_text().split().count("1") == 2
+        assert (await task("carol", POOL_ID, "r7")).id == "vm-1" and desktops.occupant("vm-1") == "carol"
+    finally:
+        for each in await desktops.connected():
+            await desktops.disconnect(each.spec.id)
+        await desktops.close()
+
+
+async def test_a_virtual_machine_that_is_not_started_stays_nobodys_when_a_user_connects_it(
+        settings, monkeypatch, made, tmp_path):
+    alice, bob = {"X-Forwarded-User": "alice@example.com"}, {"X-Forwarded-User": "bob@example.com"}
+    command = tmp_path / "start-vm"
+    command.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    command.chmod(0o755)
+    settings = keyed(settings).model_copy(update={
+        "auth": "proxy", "vm_count": 1, "vm_command": command, "vm_username": "agent",
+        "vm_password": SecretStr("clean-disk-pw")})
+    async with served(settings, monkeypatch, made) as api:
+        refused = await api.post("/api/desktops/vm-1/connect", headers=bob)
+        assert refused.status_code == 503 and refused.json() == {"error": "VM 1 is not started yet from its clean disk"}
+        assert (await api.get("/api/desktops", headers=alice)).json()["in_use"] == []
 
 
 async def test_a_shared_desktop_is_released_once_its_users_time_runs_out_task_or_not(desktops, monkeypatch):

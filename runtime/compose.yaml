@@ -39,6 +39,11 @@ services:
       - CU_KEEP_AWAKE_SECONDS
       - CU_HOLD_LIMIT_MINUTES
       - CU_RESET_SCRIPT
+      - CU_VM_COUNT
+      - CU_VM_COMMAND
+      - CU_VM_USERNAME
+      - CU_VM_PASSWORD
+      - CU_VM_DOMAIN
       - OPENAI_API_KEY
       - ANTHROPIC_API_KEY
       - LANGSMITH_TRACING

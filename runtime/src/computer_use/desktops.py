@@ -32,6 +32,7 @@ from computer_use.files.local import atomic_write
 from computer_use.native import HostError
 from computer_use.native.lease import Lease
 from computer_use.storage.desktops import DESKTOP_ID, DesktopSpec, DesktopStore, Secrets
+from computer_use.vms import VmPool
 
 logger = logging.getLogger(__name__)
 # Long enough for an RDP sign-in, which usually takes under 15 s.
@@ -140,7 +141,7 @@ class Desktops:
 
     def __init__(self, folder: Path, state: Path, store: DesktopStore, build_computer: BuildComputer,
                  build_tools: BuildTools, launcher: Sequence[str] = ("rdp-session",), hold_limit: float = 0,
-                 reset_script: Path | None = None):
+                 reset_script: Path | None = None, vms: VmPool | None = None):
         self.folder = folder  # a folder per live session, removed as it ends
         self.state = state  # a folder per desktop, kept until the user deletes it
         self.store = store
@@ -149,6 +150,8 @@ class Desktops:
         self.launcher = tuple(launcher)
         self.hold_limit = hold_limit  # how long one user may keep a shared desktop, in seconds; 0 for no limit
         self.reset_script = reset_script  # PowerShell run on a shared desktop before another user gets on, read each time
+        self.vms = vms  # the deployment's virtual machines, started afresh as each is released; None for none
+        self._starting: dict[str, asyncio.Task] = {}  # by id: the machines this process is starting
         self._desktops: dict[str, tuple[_Session, Desktop]] = {}  # by id: the session it was built for, and it
         self._looked = 0.0  # when the sessions folder was last looked at
         self._looking = asyncio.Lock()  # one look at a time, so callers meanwhile get what it finds
@@ -248,6 +251,8 @@ class Desktops:
         if spec is None:
             raise LookupError(f"no saved computer {id!r}")
         password = (await self.store.secrets(user, id)).password if spec.kind == "rdp" else ""
+        if (problem := self.not_started(spec)) is not None:
+            raise ComputerError(problem)
         if spec.kind == "rdp" and not password:  # Windows refuses it, and each try counts toward a lockout
             raise ComputerError(f"{spec.name} has no saved password: save its password first")
         if spec.kind == "x11" and (same := next((each for each in await self.connected() if each.spec.id != id
@@ -309,9 +314,10 @@ class Desktops:
 
     async def release(self, id: str, stop: Stopper = lambda run: None) -> bool:
         """Release shared desktop `id` once its hold ended: stop the task still on it if its time is up (`stop`),
-        disconnect it, and only then let the next user take it. Who was on it stays on record, for `enter`. Whether
-        it was released; False when no hold ended, or a task still runs on it that `stop` cannot stop here (it is
-        tried again later)."""
+        disconnect it, and only then let the next user take it. Who was on it stays on record, for `enter`; a
+        virtual machine of the pool that a user was on is started afresh instead, and not connected to until it has
+        been. Whether it was released; False when no hold ended, or a task still runs on it that `stop` cannot stop
+        here (it is tried again later)."""
         hold = self.hold(id)
         if (ended := hold.ended()) is None:
             return False
@@ -325,11 +331,68 @@ class Desktops:
                 if hold.stored() != ended:  # released or given meanwhile, by another server or request
                     return False
                 await self.vacate(id)
+                if self.vms is not None and self.vms.has(id) and self.occupant(id) is not None:
+                    self.vms.forget(id)
                 hold.clear()
         except DesktopBusy:  # a task started first, or another server is releasing it
             return False
         logger.info("shared computer %s released", id)
+        self.start_vms()
         return True
+
+    async def offered(self, user: str) -> list[DesktopSpec]:
+        """The computers `user`'s agents choose among: the ones saved, with the pool's virtual machines as one
+        (VmPool.entry), since they are alike and which one a task gets is not the agent's to choose (`vm_for`)."""
+        saved = await self.store.list(user)
+        if self.vms is None:
+            return saved
+        return [each for each in saved if not self.vms.has(each.id)] + [self.vms.entry()]
+
+    def vm_for(self, user: str) -> str | None:
+        """The pool's machine a task of `user` works on: the one they have, so their work goes on where it is, else
+        one that is started and nobody's, which is taken for them here: of two users who reach for a machine at once,
+        each gets their own while there are two. None when every machine is another user's or not started."""
+        for id in self.vms.ids():
+            if (has := self.hold(id).read()) is not None and has.user == user:
+                return id
+        for id in self.vms.ids():
+            hold = self.hold(id)
+            if hold.stored() is None and self.vms.started(id) and hold.take(user).user == user:
+                return id
+        return None
+
+    def not_started(self, spec: DesktopSpec) -> str | None:
+        """Why `spec` is not to be had now, if it is a virtual machine of the pool that is not started: it is being
+        started, or its last start failed and is tried again. Asked before a user takes it, so that it stays
+        nobody's."""
+        if spec.shared and self.vms is not None and self.vms.has(spec.id) and not self.vms.started(spec.id):
+            return f"{spec.name} is not started yet from its clean disk"
+        return None
+
+    def start_vms(self) -> None:
+        """Start each virtual machine of the pool that is not started: one never started, one just released, one
+        whose last start failed. In the background, as a start takes minutes; meanwhile it is not connected to."""
+        for id in self.vms.ids() if self.vms is not None else ():
+            if not self.vms.started(id) and (id not in self._starting or self._starting[id].done()):
+                self._starting[id] = asyncio.create_task(self._start_vm(id), name=f"start-{id}")
+
+    async def _start_vm(self, id: str) -> None:
+        folder = self.state / id
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "start.lock").open("wb") as lock:
+            try:  # one start at a time, whichever process releases it or looks for machines to start
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            if self.vms.started(id):
+                return
+            # A clean disk holds nobody's work. Forgotten before the machine can be taken again, so that whoever
+            # gets onto it first is not forgotten in their place.
+            self._occupied(id, None)
+            if (problem := await self.vms.start(id)) is not None:
+                logger.warning("virtual machine %s did not start: %s", id, problem)
+            else:
+                logger.info("virtual machine %s started", id)
 
     async def vacate(self, id: str) -> None:
         """Disconnect shared desktop `id` and give control back to the agent: no session and no takeover outlive the
@@ -363,6 +426,8 @@ class Desktops:
         spec = await self.store.get(user, id)
         if spec is None or not spec.shared:
             return None
+        if self.vms is not None and self.vms.has(id) and not self.vms.started(id):
+            return None  # not started: nothing to get onto yet, as connecting it says
         if self.occupant(id) not in (None, user) and (problem := await self._reset(user, spec)) is not None:
             return problem
         self._occupied(id, user)
@@ -382,7 +447,12 @@ class Desktops:
 
     async def _reset(self, user: str, spec: DesktopSpec) -> str | None:
         """Run the reset script on shared desktop `spec`, which `user` is getting onto, through its Windows Tools
-        host, as the user signed in there; why it did not run to its end, if it did not, also logged."""
+        host, as the user signed in there; why it did not run to its end, if it did not, also logged. A virtual
+        machine of the pool is started afresh instead: one that was not when its last user left it."""
+        if self.vms is not None and self.vms.has(spec.id):
+            self.vms.forget(spec.id)
+            self.start_vms()
+            return self.not_started(spec)
         problem = await self._run_reset(user, spec)
         if problem is not None:
             logger.warning("shared computer %s not reset: %s", spec.id, problem)
@@ -451,6 +521,7 @@ class Desktops:
                         await self.vacate(spec.id)
             except Exception:  # one desktop's fault must not keep the others held
                 logger.warning("could not release shared computer %s", spec.id, exc_info=True)
+        self.start_vms()
         return released
 
     async def delete(self, user: str, id: str) -> bool:
@@ -469,5 +540,8 @@ class Desktops:
 
     async def close(self) -> None:
         """Let go of this process's connections to the displays; the sessions themselves go on."""
+        for starting in self._starting.values():
+            starting.cancel()
+        await asyncio.gather(*self._starting.values(), return_exceptions=True)
         for id in list(self._desktops):
             await self._drop(id)

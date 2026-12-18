@@ -30,11 +30,12 @@ from computer_use.native.execution import Commands
 from computer_use.prompts import notes
 from computer_use.prompts.computer import (
     ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_held, desktop_not_reset,
-    desktop_offline, limits, no_such_computer, several_computers, stopped, system_prompt, typed_on,
+    desktop_offline, limits, no_such_computer, no_vm_free, several_computers, stopped, system_prompt, typed_on,
 )
 from computer_use.prompts.review import review_context
 from computer_use.storage import MAIN
 from computer_use.storage.desktops import SealError
+from computer_use.vms import POOL_ID
 from computer_use.tools.common import image_block
 from computer_use.tools.desktop import content, desktop_tools, takeover_tool
 from computer_use.sandbox import CodeRunner
@@ -223,8 +224,9 @@ class ComputerAgent(Subagent):
 
 @dataclass
 class DesktopPicker:
-    """Which desktop a task holds: the one its hand-over names, else the only one saved; with several and none named,
-    the agent hears which there are and names one itself.
+    """Which desktop a task holds: the one its hand-over names, else the only one there is; with several and none named,
+    the agent hears which there are and names one itself. The pool's virtual machines are one to the agent
+    (Desktops.offered): which of them a task gets is the runtime's choice (Desktops.vm_for).
     One resource for each desktop, so each runs one task at a time and different desktops run side by side."""
 
     desktops: Desktops
@@ -233,17 +235,22 @@ class DesktopPicker:
 
     async def pick(self, named: str | None) -> "DesktopResource | Refusal":
         """The desktop for a task whose hand-over names `named` (an id), or none; or why there is none to give."""
-        saved = await self.desktops.store.list(self.user)
-        if named is not None:
-            if not any(each.id == named for each in saved):
-                return no_such_computer(named), "disconnected"
-            id = named
-        elif len(saved) == 1:  # connected as the task first needs it
-            id = saved[0].id
-        elif saved:
-            return several_computers([(each.name, each.id) for each in saved]), "disconnected"
-        else:
+        offered = await self.desktops.offered(self.user)
+        if named is None and len(offered) == 1:  # connected as the task first needs it
+            named = offered[0].id
+        if named is None and offered:
+            return several_computers([(each.name, each.id) for each in offered]), "disconnected"
+        if named is None:
             return NO_COMPUTER, "disconnected"
+        pool = self.desktops.vms
+        if pool is not None and named == POOL_ID:
+            if (id := self.desktops.vm_for(self.user)) is None:
+                return no_vm_free(pool.count), "desktopBusy"
+        # A machine of the pool is still named by its own id, as when the user's message names it.
+        elif any(each.id == named for each in await self.desktops.store.list(self.user)):
+            id = named
+        else:
+            return no_such_computer(named), "disconnected"
         return self._held.setdefault(id, DesktopResource(self.desktops, self.user, id))
 
     def release(self) -> None:
@@ -274,6 +281,8 @@ class DesktopResource:
         self.shared = spec is not None and spec.shared
         if self.shared:
             await self.desktops.release(self.id)  # one whose hold ended is released first, for whoever takes it
+            if (problem := self.desktops.not_started(spec)) is not None:  # nothing to take yet
+                return desktop_offline(problem), "disconnected"
             holder = self.desktops.hold(self.id).take(self.user).user
             if holder == RELEASING:  # its hold ended with a task still on it, which is being stopped
                 return desktop_busy(None), "desktopBusy"

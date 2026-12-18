@@ -1,6 +1,7 @@
 """Releases the computers shared between users whose hold ended (desktop.control.HoldFile), every so often: a user who
 left one idle, or whose time with it ran out, no longer keeps its RDP session, and the next user starts from a
-disconnected computer (Desktops.release)."""
+disconnected computer (Desktops.release). It also has the pool's virtual machines started (Desktops.start_vms): at the
+start, and again after one failed to."""
 
 import asyncio
 import contextlib
@@ -21,6 +22,7 @@ class Releaser:
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
+        self.desktops.start_vms()  # the pool's machines that are not started yet
         self._task = asyncio.create_task(self._loop(), name="release-shared")
 
     async def close(self) -> None:

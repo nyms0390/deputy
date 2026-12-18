@@ -170,11 +170,25 @@ def no_such_computer(id: str) -> str:
 NO_COMPUTER = "the user has saved no computer; they add one in Settings, under Computers. Nothing was done."
 
 
-def listed_computers(computers: list[tuple[str, str, str]]) -> str:
+def listed_computers(computers: list[tuple[str, str, str]], pool: str = "", machines: int = 0,
+                     idle_seconds: float = 0, limit_seconds: float = 0) -> str:
     """The user's computers, by (name, id, system), for the main agent to name one in a computer task. Only what
-    changes with the list itself, so it is told again only when the user saves or removes a computer."""
+    changes with the list itself, so it is told again only when the user saves or removes a computer. `pool` is the
+    id among them that stands for the deployment's `machines` virtual machines (desktops.Desktops.vm_for), which a
+    user keeps as `desktop_held` says."""
     lines = "\n".join(f"- {name}: id {id}, {system}" for name, id, system in computers)
-    return f"The user's computers. A computer task works on the one it names; one not connected connects first.\n{lines}"
+    listed = f"The user's computers. A computer task works on the one it names; one not connected connects first.\n{lines}"
+    if not pool:
+        return listed
+    limit = f", or once they have had it for {held_for(limit_seconds)}" if limit_seconds else ""
+    return (f"{listed}\nA task that names id {pool} works on one of the runtime's {machines} virtual machines, which "
+            f"are alike: the one this user has, else one nobody has. It stays this user's until they disconnect it or "
+            f"leave it unused for {held_for(idle_seconds)}{limit}; its disk is then replaced with a clean one.")
+
+
+def no_vm_free(machines: int) -> str:
+    """When a task names the pool of virtual machines and none is to be had (desktops.Desktops.vm_for)."""
+    return f"none of the runtime's {machines} virtual machines is free right now. Nothing was done."
 
 
 def several_computers(computers: list[tuple[str, str]]) -> str:
