@@ -507,6 +507,10 @@ def summarize(events: list[dict]) -> dict:
     def count(kind: str, main: bool) -> int:
         return sum(e["type"] == kind and (e.get("agent") == MAIN) == main for e in events)
 
+    def called(tool: str) -> int:  # by the main agent
+        return sum(call["name"] == tool for e in events if e["type"] == "model" and e.get("agent") == MAIN
+                   for call in e.get("tool_calls") or ())
+
     return {
         "stop_reason": end.get("stop_reason", "crashed"),  # the run's: replied, cancelled or error
         # How the last desktop task ended, as its agent says or else its log; None when the desktop was not used.
@@ -517,6 +521,7 @@ def summarize(events: list[dict]) -> dict:
         "end_screen": shots[-1] if shots else None,
         "calls": count("model", False),  # all subagents
         "main_calls": count("model", True),
+        "plans": called("write_plan"),  # plans the main agent wrote, first and rewrites
         "actions": count("action", False),
         "seconds": round((end or events[-1])["time"] - events[0]["time"], 1) if events else None,
         "cost": round(sum(sum(cost.values()) for cost in costs), 5) if all(cost is not None for cost in costs) else None,
@@ -673,6 +678,8 @@ def section(folder: Path, row: dict) -> str:
         lines.append("- Notes: " + ", ".join(f"{code} {count}" for code, count in row["codes"].items()))
     lines.append(f"- {row.get('calls')} desktop model calls ({row.get('main_calls')} more by the main agent), "
                  f"{row.get('actions')} actions, {row.get('seconds')} s, ${row.get('cost')}")
+    if row.get("plans") is not None:
+        lines.append(f"- Plans written: {row['plans']}")
     # Quoted, so a heading in the reply cannot start a section of the sheet.
     reply = (row.get("summary") or "(none)").splitlines()
     lines += ["", "Agent reply:", "", *(f"> {line}".rstrip() for line in reply)]
@@ -709,7 +716,7 @@ def total(values, digits: int = 0) -> str:
 
 def summary(folder: Path, rows: list[dict]) -> str:
     """All trials of a version (`load_rows`), by the agents' models: each task's passes of its graded runs, model
-    calls, the median time of its passes and its cost. No transcripts are read here."""
+    calls, the runs with a plan, the median time of its passes and its cost. No transcripts are read here."""
     version = json.loads((folder / "version.json").read_text(encoding="utf-8"))
     lines = [f"== {folder.name}: {version_title(version)}", "   All trials; pass/graded; ? = unknown."]
     groups: dict[str, list[dict]] = {}
@@ -723,7 +730,7 @@ def summary(folder: Path, rows: list[dict]) -> str:
         lines += ["", f"   {trials[0]['model']}",
                   (f"   trials={len(trials)}, started={len(started)}, ungraded={ungraded}; "
                    f"not-run={dict(not_run)}; endings={dict(endings)}"),
-                  f"   {'task':<26}{'pass':>7}{'n':>5}{'calls M/S':>14}{'pass p50':>9}{'USD':>10}"]
+                  f"   {'task':<26}{'pass':>7}{'n':>5}{'calls M/S':>14}{'planned':>9}{'pass p50':>9}{'USD':>10}"]
         by_task: dict[str, list[dict]] = {}
         for row in trials:
             by_task.setdefault(row["task"], []).append(row)
@@ -735,8 +742,11 @@ def summary(folder: Path, rows: list[dict]) -> str:
             label = name + (" [infeasible]" if attempts[0].get("feasible") is False else "")
             passes = f"{judged.count('pass')}/{len(judged)}"
             p50 = f"{statistics.median(times):.1f}" if times else "?"
+            # Runs that wrote a plan, of those that ran; ? for runs from before plans were counted.
+            plans = [row.get("plans") for row in ran]
+            planned = "?" if None in plans else f"{sum(n > 0 for n in plans)}/{len(ran)}"
             lines.append(f"   {label:<26}{passes:>7}{len(attempts):>5}"
-                         f"{calls:>14}{p50:>9}{total((row.get('cost') for row in ran), 3):>10}")
+                         f"{calls:>14}{planned:>9}{p50:>9}{total((row.get('cost') for row in ran), 3):>10}")
     return "\n".join(lines)
 
 

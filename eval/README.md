@@ -34,7 +34,7 @@ The eval runs on the computer `CU_EVAL_DESKTOP` names, else the only one connect
 
 ## Tasks
 
-[tasks.jsonl](tasks.jsonl) holds 29 tasks, one per line: 24 on Windows and 5 on Linux. `eval/ev tasks excel-sort` shows one
+[tasks.jsonl](tasks.jsonl) holds 31 tasks, one per line: 26 on Windows and 5 on Linux. `eval/ev tasks excel-sort` shows one
 task in full, with the script that sets it up.
 
 | Kind | Tasks |
@@ -47,6 +47,7 @@ task in full, with the script that sets it up.
 | Distractor: a similar open file must be left alone | notepad-distractor |
 | Keyboard only: a submenu ignores the mouse | submenu-keys |
 | Professional system: function codes, query mode, value lists, maker-checker | pro-system: a local mock, change a party's phone and leave it unauthorized |
+| Several parts in one request | ticket-callback: web-paged-lookup's phone, set in pro-system's console, then a file with the results (local pages) |
 | Linux, in Chromium and the terminal | web-form-linux, submenu-keys-linux, web-paged-lookup-linux, pro-system-linux (the Windows tasks of those names, in Chromium), count-linux (notepad-count with any tool) |
 
 Each line defines one task: its ID (`id`), which names its results folder, source, starting state (`start`), goal (`goal`),
@@ -117,9 +118,10 @@ The report's thumbnails link to the screenshots next to it, so keep it in `resul
 ## Repeated trials
 
 `eval/ev report` prints, for each version and agents' models, every trial: pass/graded per task, ungraded and
-not-started counts, how the desktop tasks ended, main/subagent model calls (`M/S`), the median time of the passes and
-the cost, `?` where one is unknown. Infeasible tasks are marked and graded separately. The HTML compares each task's
-latest trial, for diagnosis; use the terminal for repeated A/B comparisons. Offline checks:
+not-started counts, how the desktop tasks ended, main/subagent model calls (`M/S`), the runs whose main agent wrote a
+plan (`planned`), the median time of the passes and the cost, `?` where one is unknown. Infeasible tasks are marked
+and graded separately. The HTML compares each task's latest trial, for diagnosis; use the terminal for repeated A/B
+comparisons. Offline checks:
 
 ```bash
 cd runtime
