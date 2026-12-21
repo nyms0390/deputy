@@ -95,7 +95,8 @@ the key, computers save without them. Changing a computer's address or user drop
   nobody can take or connect it; a start that fails is in the runtime's log and is tried again within 30 s. Every machine signs
   in with the clean disk's one account (`CU_VM_USERNAME`, `CU_VM_PASSWORD`, `CU_VM_DOMAIN`). The program has 600 s.
   `start-vm.example.sh` is one to start from, for Windows machines that run as containers on a Docker host reached over
-  SSH. A restart of the runtime leaves started machines as they are. The agents are not offered the machines one by
+  SSH; `start-vm.hyperv.example.sh` is one for machines in Hyper-V on a Windows host reached over SSH, each put back to
+  a checkpoint. A restart of the runtime leaves started machines as they are. The agents are not offered the machines one by
   one: they see the pool as one computer, id `vm`, and the runtime gives a task that names it the machine its user
   already has, else one that is started and nobody's; when there is none, the task does not start and the agent is
   told so. The page and the CLI list every machine, and a machine the user's message names is used as named. No
