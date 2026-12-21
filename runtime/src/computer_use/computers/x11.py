@@ -7,9 +7,13 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
+import shutil
+import tempfile
 import time
 from asyncio import subprocess
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from PIL import Image, ImageGrab
 from Xlib import XK, X
@@ -66,7 +70,44 @@ COMMAND_TIMEOUT_SECONDS = 60
 REBOUND_SECONDS = 0.1
 TYPE_KEY_SECONDS = 0.004  # between a key's press and release, and between keys
 
+# Where an X display's socket is, which the Linux desktop shares with the runtime (runtime/linux-desktop/start.sh).
+SOCKETS = Path("/tmp/.X11-unix")
+# How long a Linux desktop may take to start afresh: its programs end and start again, its home is copied back.
+AFRESH_SECONDS = 60
+AFRESH_POLL_SECONDS = 0.25
+
 logger = logging.getLogger(__name__)
+
+
+async def start_afresh(display: str, seconds: float | None = None) -> str | None:
+    """Have the Linux desktop on `display` start afresh, as its start script does when asked: its user's programs end,
+    its home goes back to the image's and its user's files in /tmp go. Why it did not, if it did not within `seconds`:
+    then nothing says what is left on it. Only an answer written by the runtime's own user counts, which the desktop's
+    user is not."""
+    number = display.removeprefix(":").partition(".")[0]
+    if not number.isdigit():
+        return f"{display} is not a display of this machine"
+    sockets, seconds = SOCKETS, AFRESH_SECONDS if seconds is None else seconds
+    token = secrets.token_hex(16)
+    want = sockets / f"fresh-{number}.want"
+    try:
+        if want.is_dir() and not want.is_symlink():  # anyone may put anything in the folder: only root's file counts
+            shutil.rmtree(want)
+        with tempfile.NamedTemporaryFile("w", dir=sockets, prefix=f".fresh-{number}.", delete=False) as asked:
+            asked.write(token)  # readable by root alone, as NamedTemporaryFile makes it
+        Path(asked.name).replace(want)
+    except OSError as error:
+        return f"the Linux desktop on {display} could not be asked to start afresh: {error}"
+    answer = sockets / f"fresh-{number}.done"
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        with contextlib.suppress(OSError):
+            stat = answer.lstat()
+            if answer.is_file() and not answer.is_symlink() and stat.st_uid == os.getuid() \
+                    and answer.read_text(encoding="utf-8") == token:
+                return None
+        await asyncio.sleep(AFRESH_POLL_SECONDS)
+    return f"the Linux desktop on {display} did not answer within {seconds:g} s that it started afresh"
 
 
 def keysym(key: str, keysyms: Mapping[str, str] = KEYSYMS) -> str:

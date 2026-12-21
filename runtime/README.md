@@ -54,9 +54,10 @@ the key, computers save without them. Changing a computer's address or user drop
 
 - **A Linux desktop:** `docker compose --profile linux up -d` starts one, with a dock of Chromium, a terminal and a file
   manager. The page adds Remote Desktop computers only, so save it with the CLI:
-  `computer-use save-desktop linux --name Linux --kind x11 --address :99`. Only its display is shared with the runtime;
-  its own network does not reach the runtime or the database. A second one beside it takes another display:
-  `docker compose run -d -e DISPLAY=:98 linux-desktop`, saved at address `:98`.
+  `computer-use save-desktop linux --name Linux --kind x11 --address :99`. Only its display is shared with the runtime,
+  and it admits only the runtime and the desktop's own user, not other desktops beside it; its own network does not
+  reach the runtime or the database. A second one beside it takes another display:
+  `docker compose run -d -e DISPLAY=:89 linux-desktop`, saved at address `:89` (`:91` to `:98` are a pool's).
 - **A computer for every user:** "Share with everyone" in a computer's form, or `computer-use save-desktop <id> …
   --shared`, offers a saved computer to all users, who see it among their own. One user has it at a time: from their
   first task on it, or from connecting it, until they disconnect it or leave it unused for 15 minutes,
@@ -83,7 +84,10 @@ the key, computers save without them. Changing a computer's address or user drop
   runtime's log says so. `reset.example.ps1` is one to start from (it closes apps, empties the
   user's folders and clears browser sign-ins and history); it does not sign Windows out. When it cannot run to its end
   (host down or too old, script failing), the next user is refused the computer with the cause, in the log too, and
-  it is tried again at their next try. Without it, the next user finds the windows the last one left.
+  it is tried again at their next try. Without it, the next user finds the windows the last one left. A shared Linux
+  desktop needs no script: before another user gets onto it, its programs end, its home goes back to the image's and
+  its user's files in /tmp go, while its display stays up; a desktop that does not confirm within a minute, such as
+  one from an image built before it could, refuses the next user in the same way.
 - **A pool of virtual machines:** with `CU_VM_COUNT` and `CU_VM_COMMAND` set, every user also has `VM 1` to `VM <count>`
   among their computers, shared as above, without anyone saving them. `CU_VM_COMMAND` is one program in the data folder
   (e.g. `/app/data/start-vm`) that the runtime runs in its own container with a machine's number: it puts the machine's
@@ -95,7 +99,12 @@ the key, computers save without them. Changing a computer's address or user drop
   nobody can take or connect it; a start that fails is in the runtime's log and is tried again within 30 s. Every machine signs
   in with the clean disk's one account (`CU_VM_USERNAME`, `CU_VM_PASSWORD`, `CU_VM_DOMAIN`). The program has 600 s.
   `start-vm.example.sh` is one to start from, for Windows machines that run as containers on a Docker host reached over
-  SSH. A restart of the runtime leaves started machines as they are. The agents are not offered the machines one by
+  SSH. Without `CU_VM_USERNAME` the machines are Linux desktops instead: the program prints machine N's X display, and
+  the runtime has that desktop start afresh as a shared Linux desktop does between users. `start-vm.linux.example.sh`
+  maps machine N to display `:9N`, and `docker compose --profile linux up -d` starts `CU_VM_COUNT` desktops for them
+  (service `linux-vm`, up to 8), each on the first free display from `:91`, again whenever the stack starts; after
+  lowering the count, `up -d --force-recreate linux-vm` closes the gaps. It starts them for a Windows pool as well, so
+  leave out `--profile linux` there. A restart of the runtime leaves started machines as they are. The agents are not offered the machines one by
   one: they see the pool as one computer, id `vm`, and the runtime gives a task that names it the machine its user
   already has, else one that is started and nobody's; when there is none, the task does not start and the agent is
   told so. The page and the CLI list every machine, and a machine the user's message names is used as named. No

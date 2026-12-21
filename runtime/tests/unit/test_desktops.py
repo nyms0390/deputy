@@ -21,6 +21,7 @@ from computer_use.agent.background import OWNER, Background
 from computer_use.agent.computer_agent import DesktopPicker, DesktopResource
 from computer_use.agent.inbox import Inbox
 from computer_use.computers import ComputerError, Status
+from computer_use.computers import x11
 from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, ControlFile
 from computer_use.native import HostError
 from computer_use.native.lease import Lease
@@ -53,6 +54,34 @@ open(f"{folder}/heard", "w").write("|".join([host, user, domain, password]))
 open(f"{folder}/display", "w").write(":42")
 time.sleep(60)
 """
+
+
+@pytest.fixture(autouse=True)
+async def afresh(monkeypatch, tmp_path):
+    """Linux desktops that start afresh when asked, as runtime/linux-desktop/start.sh does: the displays asked, in order.
+    A display in `asleep` does not answer."""
+    sockets = tmp_path / "x11"
+    sockets.mkdir()
+    monkeypatch.setattr(x11, "SOCKETS", sockets)
+    monkeypatch.setattr(x11, "AFRESH_POLL_SECONDS", 0.01)
+    asked: list[str] = []
+    asleep: set[str] = set()
+
+    async def answer() -> None:
+        while True:
+            for want in sockets.glob("fresh-*.want"):
+                number = want.name.removeprefix("fresh-").removesuffix(".want")
+                done = sockets / f"fresh-{number}.done"
+                token = want.read_text()
+                if f":{number}" not in asleep and (not done.exists() or done.read_text() != token):
+                    asked.append(f":{number}")
+                    done.write_text(token)
+            await asyncio.sleep(0.005)
+
+    task = asyncio.create_task(answer())
+    answer.asked, answer.asleep = asked, asleep
+    yield answer
+    task.cancel()
 
 
 @pytest.fixture
@@ -336,7 +365,7 @@ async def test_the_reset_script_runs_when_another_user_takes_a_released_desktop(
     desktops.reset_script.write_text(script, encoding="utf-8")
     desktops.build_tools = lambda secrets, control: Lease(host, control) if secrets.tools_url else None
     tools = "https://" + "ab" * 32 + "@127.0.0.1:8767/" + "CD" * 32
-    await desktops.store.save("alice", replace(LINUX, shared=True), Secrets(tools_url=tools))
+    await desktops.store.save("alice", replace(OFFICE, id="lab", shared=True), Secrets("sample pass", tools))
     hers, his = DesktopResource(desktops, "alice", "lab"), DesktopResource(desktops, "bob", "lab")
     now = time.time()
     monkeypatch.setattr(time, "time", lambda: now)
@@ -383,7 +412,8 @@ async def test_the_reset_script_runs_when_another_user_takes_a_released_desktop(
     assert host.ran[-2:] == ["Clear-RecycleBin -Force"] * 2
     hers.release()
 
-    # An older host refuses a locked session: refused, and the log says why.
+    # An older host refuses a locked session: refused, and the log says why, after signing in did not help.
+    monkeypatch.setattr(desktops_module, "HOST_SECONDS", 0)
     host.old = True
     await released()
     with caplog.at_level("WARNING"):
@@ -399,7 +429,7 @@ async def reset_host(desktops: Desktops, tmp_path) -> ResetHost:
     desktops.reset_script.write_text("Remove-Item $HOME\\Downloads\\*", encoding="utf-8")
     desktops.build_tools = lambda secrets, control: Lease(host, control) if secrets.tools_url else None
     tools = "https://" + "ab" * 32 + "@127.0.0.1:8767/" + "CD" * 32
-    await desktops.store.save("alice", replace(LINUX, shared=True), Secrets(tools_url=tools))
+    await desktops.store.save("alice", replace(OFFICE, id="lab", shared=True), Secrets("sample pass", tools))
     return host
 
 
@@ -429,6 +459,88 @@ async def test_who_is_on_a_shared_desktop_is_who_got_onto_it_not_who_had_it_last
     assert await hers.acquire("r3") is None and len(host.ran) == 2
     assert desktops.occupant("lab") == "alice" and not (desktops.state / "lab" / "reset-due").exists()
     hers.release()
+
+
+async def test_a_shared_linux_desktop_starts_afresh_for_the_next_user_with_no_script(desktops, afresh, monkeypatch,
+                                                                                     caplog):
+    await desktops.store.save("alice", replace(LINUX, shared=True))
+    hers, his = DesktopResource(desktops, "alice", "lab"), DesktopResource(desktops, "bob", "lab")
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+
+    async def released() -> None:
+        nonlocal now
+        now += HOLD_IDLE_SECONDS + 1
+        assert await desktops.release_all() == 1
+
+    # Her own work stays for her; before he gets on, the desktop is asked to start afresh and answers.
+    assert await hers.acquire("r1") is None
+    hers.release()
+    await released()
+    assert await hers.acquire("r2") is None and afresh.asked == []
+    hers.release()
+    await released()
+    assert await his.acquire("r3") is None and afresh.asked == [":7"] and desktops.occupant("lab") == "bob"
+    his.release()
+    await released()
+
+    # A desktop that does not answer, such as one from an older image, refuses the next user and is asked again.
+    monkeypatch.setattr(x11, "AFRESH_SECONDS", 0.2)
+    afresh.asleep.add(":7")
+    with caplog.at_level("WARNING"):
+        refused = await hers.acquire("r4")
+    assert refused is not None and refused[1] == "desktopNotReset"
+    assert "did not answer within 0.2 s that it started afresh" in refused[0]
+    assert desktops.occupant("lab") == "bob" and await desktops.get("lab") is None
+    afresh.asleep.clear()
+    assert await hers.acquire("r5") is None and afresh.asked == [":7", ":7"]
+    hers.release()
+
+
+async def test_only_the_runtimes_own_user_answers_for_a_linux_desktop(monkeypatch, tmp_path):
+    """The desktop's own user can write to the socket folder too: an answer of theirs, or a link, is not one."""
+    monkeypatch.setattr(x11, "SOCKETS", tmp_path)
+    monkeypatch.setattr(x11, "AFRESH_POLL_SECONDS", 0.01)
+
+    async def answered(how) -> str | None:
+        (tmp_path / "fresh-5.want").unlink(missing_ok=True)
+        return await answered_after_asking(how)
+
+    async def answered_after_asking(how) -> str | None:
+        task = asyncio.create_task(x11.start_afresh(":5", seconds=0.3))
+        while not (tmp_path / "fresh-5.want").is_file():
+            await asyncio.sleep(0.01)
+        how((tmp_path / "fresh-5.want").read_text())
+        return await task
+
+    def by_the_desktop_user(token: str) -> None:
+        (tmp_path / "fresh-5.done").unlink(missing_ok=True)
+        (tmp_path / "fresh-5.done").write_text(token)
+        monkeypatch.setattr(x11.os, "getuid", lambda: real_uid + 1000)  # the runtime runs as another user than this
+
+    real_uid = os.getuid()
+
+    def as_a_link(token: str) -> None:
+        (tmp_path / "token").write_text(token)
+        (tmp_path / "fresh-5.done").unlink(missing_ok=True)
+        (tmp_path / "fresh-5.done").symlink_to(tmp_path / "token")
+
+    def by_the_desktop(token: str) -> None:
+        (tmp_path / "fresh-5.done").unlink(missing_ok=True)
+        (tmp_path / "fresh-5.done").write_text(token)
+
+    assert "did not answer" in await answered(by_the_desktop_user)
+    monkeypatch.setattr(x11.os, "getuid", lambda: real_uid)
+    assert "did not answer" in await answered(as_a_link)
+    # Whatever stands in the way of asking is put aside, or the desktop is refused, not the task failed.
+    (tmp_path / "fresh-5.want").unlink()
+    (tmp_path / "fresh-5.want").mkdir()
+    assert await answered_after_asking(by_the_desktop) is None
+    monkeypatch.setattr(x11, "SOCKETS", tmp_path / "none")
+    assert "could not be asked to start afresh" in await x11.start_afresh(":5", seconds=0.1)
+    monkeypatch.setattr(x11, "SOCKETS", tmp_path)
+    assert await answered(by_the_desktop) is None
+    assert await x11.start_afresh("pc.example.test:3389") == "pc.example.test:3389 is not a display of this machine"
 
 
 async def test_a_reset_signs_in_first_when_nobody_has_since_the_computer_restarted(desktops, monkeypatch, tmp_path):
@@ -597,6 +709,42 @@ async def test_the_pools_virtual_machines_are_shared_computers_started_afresh_at
         assert started.read_text().split().count("1") == 5
         assert await hers.acquire("r8") is None and desktops.occupant("vm-1") == "alice"
         hers.release()
+    finally:
+        for each in await desktops.connected():
+            await desktops.disconnect(each.spec.id)
+        await desktops.close()
+
+
+
+async def test_a_pool_without_a_windows_account_is_one_of_linux_desktops_started_afresh(settings, made, afresh,
+                                                                                       monkeypatch, tmp_path):
+    command = tmp_path / "start-vm"
+    command.write_text('#!/bin/sh\necho "$1" >>%s/started\necho ":9$1"\n' % tmp_path, encoding="utf-8")
+    command.chmod(0o755)
+    settings = settings.model_copy(update={"vm_count": 2, "vm_command": command})
+    desktops = Desktops(settings.sessions_dir, settings.data_dir / "desktops", build_stores(settings).desktops,
+                        lambda spec, folder: made.setdefault((folder / "display").read_text().strip(), FakeComputer()),
+                        lambda secrets, control: None, vms=build_vms(settings))
+    try:
+        # Started once each: the program names the display, and each desktop is asked to start afresh.
+        desktops.start_vms()
+        await asyncio.gather(*desktops._starting.values())
+        assert sorted(afresh.asked) == [":91", ":92"]
+        assert [(each.id, each.kind, each.address, each.has_password) for each in await desktops.store.list("bob")] \
+            == [("vm-1", "x11", ":91", False), ("vm-2", "x11", ":92", False)]
+        assert [(each.id, desktops_module.system_of(each)) for each in await desktops.offered("bob")] == [
+            (POOL_ID, "linux")]
+
+        # A task gets one and drives its display; released, it is started afresh before anyone has it again.
+        mine = await DesktopPicker(desktops, "bob").pick(POOL_ID)
+        assert await mine.acquire("r1") is None
+        assert (await desktops.get(desktops.vm_for("bob"))).os == "linux"
+        mine.release()
+        now = time.time() + HOLD_IDLE_SECONDS + 1
+        monkeypatch.setattr(time, "time", lambda: now)
+        assert await desktops.release_all() == 1
+        await asyncio.gather(*desktops._starting.values())
+        assert len(afresh.asked) == 3 and (tmp_path / "started").read_text().count("\n") == 3
     finally:
         for each in await desktops.connected():
             await desktops.disconnect(each.spec.id)

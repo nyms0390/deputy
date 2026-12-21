@@ -4,6 +4,9 @@ disk back, starts it, waits until Remote Desktop answers and prints where it is 
 machine that was never started and again each time a user is done with one (desktops.Desktops.release), so the next
 user finds a clean machine already running. Every machine signs in with the one Windows account of the clean disk.
 
+A pool with no Windows account is one of Linux desktops (runtime/linux-desktop) instead: the program prints the X
+display of machine N, and the runtime has that desktop start afresh itself (computers.x11.start_afresh).
+
 What the program printed for a machine is kept in the machine's state folder (vm.json) until it is started again; a
 machine without it is being started, or could not be: it is listed, and neither taken nor connected to."""
 
@@ -18,6 +21,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from computer_use.computers.x11 import start_afresh
 from computer_use.storage.desktops import DesktopSpec, DesktopStore, Sealer, Secrets
 
 logger = logging.getLogger(__name__)
@@ -37,7 +41,7 @@ class VmPool:
     command: Path  # the program that starts a machine afresh
     count: int  # how many machines it has: vm-1 to vm-<count>
     state: Path  # the desktops' state folder: a machine keeps where it is reached in its own
-    username: str
+    username: str  # the Windows account every machine signs in with; none for Linux desktops
     password: str = field(repr=False)
     domain: str = ""
     sealer: Sealer | None = None  # seals a machine's Windows Tools URL; without one the URL is not kept
@@ -45,13 +49,18 @@ class VmPool:
     def ids(self) -> list[str]:
         return [f"vm-{number}" for number in range(1, self.count + 1)]
 
+    @property
+    def kind(self) -> str:
+        """How the machines are reached: over Remote Desktop, or as X displays when they have no Windows account."""
+        return "rdp" if self.username else "x11"
+
     def has(self, id: str) -> bool:
         match = VM_ID.fullmatch(id)
         return match is not None and int(match[1]) <= self.count
 
     def entry(self) -> DesktopSpec:
         """The pool as one computer, as the agents are offered it in place of its machines."""
-        return DesktopSpec(POOL_ID, "Virtual machine", "rdp", "", self.username, self.domain, shared=True)
+        return DesktopSpec(POOL_ID, "Virtual machine", self.kind, "", self.username, self.domain, shared=True)
 
     def _started(self, id: str) -> dict:
         """What the program printed when it last started machine `id`; empty while it is not started."""
@@ -66,8 +75,8 @@ class VmPool:
     def spec(self, id: str) -> DesktopSpec:
         """Machine `id` as a saved computer; its address is empty while it is not started."""
         started = self._started(id)
-        return DesktopSpec(id, f"VM {id.removeprefix('vm-')}", "rdp", started.get("address", ""), self.username,
-                           self.domain, has_password=True, has_tools=bool(started.get("tools_url")), shared=True)
+        return DesktopSpec(id, f"VM {id.removeprefix('vm-')}", self.kind, started.get("address", ""), self.username,
+                           self.domain, has_password=self.kind == "rdp", has_tools=bool(started.get("tools_url")), shared=True)
 
     def secrets(self, id: str) -> Secrets:
         sealed = self._started(id).get("tools_url", "")
@@ -101,6 +110,8 @@ class VmPool:
         address, _, tools_url = (said.splitlines() or [""])[-1].strip().partition(" ")
         if not address or not address.isprintable():
             return "the program that starts it printed no address"
+        if self.kind == "x11" and (problem := await start_afresh(address)) is not None:
+            return problem
         started = {"address": address}
         if tools_url.strip() and self.sealer is None:
             logger.warning("%s has no Windows Tools: set CU_SECRET_KEY to keep its URL", id)

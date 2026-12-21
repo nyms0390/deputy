@@ -88,10 +88,11 @@ class Settings(BaseSettings):
     # Virtual machines the deployment offers every user as shared computers nobody saved (vms): how many, and the
     # program that starts one afresh, given its number from 1: it puts the machine's clean disk back, starts it, waits
     # until Remote Desktop answers and prints, as its last line, the machine's address and, after a space, its Windows
-    # Tools URL if it has one. Run for each machine once and again whenever a user is done with it. 0 for none.
+    # Tools URL if it has one. Run for each machine once and again whenever a user is done with it. 0 for none. For a
+    # pool of Linux desktops it prints machine N's X display instead (runtime/start-vm.linux.example.sh).
     vm_count: int = Field(default=0, ge=0)
     vm_command: Path | None = None
-    # The Windows account of the clean disk, which every machine signs in with.
+    # The Windows account of the clean disk, which every machine signs in with; none for a pool of Linux desktops.
     vm_username: str = ""
     vm_password: SecretStr | None = None
     vm_domain: str = ""
