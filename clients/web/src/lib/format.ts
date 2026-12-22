@@ -174,7 +174,7 @@ export function describeAction(
         icon: HandIcon,
         label: say.requestTakeover(String(args.reason ?? "")),
       }
-    // A command on the Windows machine (tools/native.py), by its first line.
+    // A command on the computer itself (tools/commands.py), by its first line.
     case "run_command": {
       const first = String(args.command ?? "")
         .trim()

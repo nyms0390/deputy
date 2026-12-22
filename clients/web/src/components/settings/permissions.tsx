@@ -15,7 +15,7 @@ import { Group, Rows, Section } from "@/components/settings/layout"
 
 const APPROVALS: Approvals[] = ["ask", "auto"]
 
-/** Choose manual approval or auto review, and, where Windows takes commands, whether the agent may run them. Approval
+/** Choose manual approval or auto review, and, where a computer takes commands, whether the agent may run them. Approval
  * changes reach runs in progress at their next flagged step. Persist choices through lib/choices.ts. */
 export function Permissions({
   status,
@@ -105,8 +105,8 @@ export function Permissions({
           </Rows>
         </Group>
       )}
-      {status?.desktops.some((each) => each.windows_tools) && !offline && (
-        <Group title={t.settings.windows}>
+      {status?.desktops.some((each) => each.commands) && !offline && (
+        <Group title={t.settings.commands}>
           <Rows>
             {/* Named, then what it does in a muted line under it, as the approval modes are. */}
             <label className="flex min-h-14 cursor-pointer items-center gap-6 py-2">

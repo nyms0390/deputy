@@ -1,8 +1,11 @@
-"""Copies of files to and from a Linux desktop, through the server its container runs (linux-desktop/files.py)."""
+"""Copies of files to and from a Linux desktop and commands on it, through the server its container runs
+(linux-desktop/serve.py)."""
 
+import asyncio
 import getpass
 import importlib.util
 import os
+import re
 import resource
 import shutil
 import socket
@@ -12,19 +15,24 @@ import tempfile
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from langchain_core.messages import AIMessage
 
 from computer_use.computers import x11
-from computer_use.computers.linux_files import linux_files
+from computer_use.computers.linux_desktop import DesktopSocket, LinuxCommands, LinuxFiles
+from computer_use.config import RunChoices
+from computer_use.desktop.commands import MAX_OUTPUT_CHARACTERS
 from computer_use.desktop.files import CopyFailed
 from computer_use.desktops import Desktop
+from computer_use.server import create_app
 from computer_use.storage.desktops import DesktopSpec
+from computer_use.tools.commands import command_tools
 from computer_use.tools.files import file_tools
 
 from conftest import OneDesktop, run_turn, use_script
 
-SERVER = Path(__file__).parents[2] / "linux-desktop" / "files.py"
+SERVER = Path(__file__).parents[2] / "linux-desktop" / "serve.py"
 
 
 @pytest.fixture
@@ -41,7 +49,7 @@ def home(tmp_path, sockets):
     """The home folder of the user of the desktop on :5, whose files are served."""
     folder = tmp_path / "home"
     folder.mkdir()
-    path = sockets / "files-5.sock"
+    path = sockets / "desktop-5.sock"
     server = subprocess.Popen([sys.executable, "-I", str(SERVER), str(path), getpass.getuser()],
                               env={**os.environ, "HOME": str(folder)})
     deadline = time.monotonic() + 10
@@ -56,7 +64,7 @@ def home(tmp_path, sockets):
 @pytest.fixture
 def copy(home, executor, code_runner):
     """Calls a copy tool by its name."""
-    tools = {each.name: each for each in file_tools(linux_files(":5", executor), executor, code_runner, "t1", "r1")}
+    tools = {each.name: each for each in file_tools(LinuxFiles(DesktopSocket(":5"), executor), executor, code_runner, "t1", "r1")}
 
     async def call(name: str, **args):
         return await tools[name].ainvoke({"type": "tool_call", "id": "c1", "name": name,
@@ -105,7 +113,7 @@ async def test_several_files_and_a_folder_are_copied_in_one_call_each_way(home, 
 
 
 async def test_a_copy_that_cannot_be_made_says_why(home, copy, code_runner, monkeypatch):
-    monkeypatch.setattr("computer_use.computers.linux_files.MAX_COPY_BYTES", 1000)
+    monkeypatch.setattr("computer_use.computers.linux_desktop.MAX_COPY_BYTES", 1000)
     monkeypatch.setattr("computer_use.tools.files.MAX_COPY_FILES", 2)
     (home / "many").mkdir()
     for number in range(5):
@@ -133,7 +141,7 @@ async def test_a_copy_that_cannot_be_made_says_why(home, copy, code_runner, monk
 
 
 def test_a_copy_replaces_a_file_whole_or_leaves_it_and_keeps_its_mode_and_links(tmp_path):
-    spec = importlib.util.spec_from_file_location("desktop_files", SERVER)
+    spec = importlib.util.spec_from_file_location("desktop_server", SERVER)
     served = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(served)
     script = tmp_path / "run.sh"
@@ -158,7 +166,7 @@ def test_a_copy_replaces_a_file_whole_or_leaves_it_and_keeps_its_mode_and_links(
 
 async def test_a_file_that_shrank_since_it_was_listed_is_not_passed_off_as_whole(home, executor):
     (home / "log.txt").write_bytes(b"12345")
-    files = linux_files(":5", executor)
+    files = LinuxFiles(DesktopSocket(":5"), executor)
     [(size, name, full)] = await files.listed(["log.txt"], 5)
     assert (size, name, full) == (5, "log.txt", str(home / "log.txt"))
     (home / "log.txt").write_bytes(b"1234567")  # one that grew is read as it was
@@ -172,7 +180,7 @@ def test_a_copy_the_runtime_gave_up_midway_leaves_the_file_there_as_it_was(home,
     (home / "notes.txt").write_bytes(b"notes")
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(10)
-        client.connect(str(sockets / "files-5.sock"))
+        client.connect(str(sockets / "desktop-5.sock"))
         client.sendall(b"PUT /files?path=notes.txt HTTP/1.1\r\nContent-Length: 1000\r\n\r\npart")
         client.shutdown(socket.SHUT_WR)
         assert client.recv(100) == b""  # closed once the request has ended
@@ -180,11 +188,11 @@ def test_a_copy_the_runtime_gave_up_midway_leaves_the_file_there_as_it_was(home,
 
 
 async def test_only_a_write_that_gets_no_answer_may_have_run(sockets, executor, monkeypatch):
-    monkeypatch.setattr("computer_use.computers.linux_files.COPY_SECONDS", 0.1)
+    monkeypatch.setattr("computer_use.computers.linux_desktop.COPY_SECONDS", 0.1)
     with socket.socket(socket.AF_UNIX) as silent:
-        silent.bind(str(sockets / "files-6.sock"))
+        silent.bind(str(sockets / "desktop-6.sock"))
         silent.listen()
-        files = linux_files(":6", executor)
+        files = LinuxFiles(DesktopSocket(":6"), executor)
         with pytest.raises(CopyFailed, match="^Not copied: the computer did not answer .ReadTimeout.\\.$"):
             await files.listed(["a.txt"], 1)
         with pytest.raises(CopyFailed, match="^Outcome unknown: the copy may have run"):
@@ -202,25 +210,41 @@ async def test_no_copy_is_made_while_the_user_has_the_desktop(home, copy, code_r
     assert code_runner.files == {"a.txt": b"a"} and not (home / "a.txt").exists()
 
 
-def test_the_socket_opens_to_its_owner_alone_and_only_the_runtimes_own_counts(home, sockets, executor, monkeypatch):
-    assert (sockets / "files-5.sock").stat().st_mode & 0o777 == 0o600
-    assert linux_files(":5.0", executor) is not None
-    assert linux_files(":6", executor) is None  # a display that serves no files
-    (sockets / "files-6.sock").touch()
-    (sockets / "files-7.sock").symlink_to(sockets / "files-5.sock")
-    assert linux_files(":6", executor) is None and linux_files(":7", executor) is None
+def test_the_socket_opens_to_its_owner_alone_and_only_the_runtimes_own_counts(home, sockets, monkeypatch):
+    assert (sockets / "desktop-5.sock").stat().st_mode & 0o777 == 0o600
+    assert DesktopSocket(":5.0").served()
+    assert not DesktopSocket(":6").served()  # a display with no server
+    (sockets / "desktop-6.sock").touch()
+    (sockets / "desktop-7.sock").symlink_to(sockets / "desktop-5.sock")
+    assert not DesktopSocket(":6").served() and not DesktopSocket(":7").served()
     monkeypatch.setattr(os, "getuid", lambda: 12345)  # the socket is then another user's
-    assert linux_files(":5", executor) is None
+    assert not DesktopSocket(":5").served()
 
 
-async def test_a_task_on_a_linux_desktop_that_serves_its_files_has_the_copy_tools(
+def linux(address: str, computer, settings) -> OneDesktop:
+    """One connected Linux desktop on that display."""
+    desktops = OneDesktop(computer, settings)
+    spec = DesktopSpec(desktops.only.spec.id, "Linux", "x11", address)
+    desktops.only = Desktop(spec, computer, None, desktops.only.folder, desktops.only.state)
+    desktops.store.spec = spec
+    return desktops
+
+
+@pytest.mark.parametrize(("address", "takes"), [(":5", True), (":6", False)])
+async def test_the_status_says_whether_a_linux_desktop_takes_commands(home, settings, computer, address, takes):
+    app = create_app(settings, max_steps=10, desktops=linux(address, computer, settings))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+    ) as client:
+        [desktop] = (await client.get("/api/status")).json()["desktops"]
+    assert desktop["commands"] is takes and desktop["windows_tools"] is None
+
+
+async def test_a_task_on_a_linux_desktop_with_a_server_has_the_copy_tools_and_commands_unless_turned_off(
     home, settings, computer, code_runner, monkeypatch,
 ):
     async def offered(address: str, **more) -> dict:
-        desktops = OneDesktop(computer, settings)
-        spec = DesktopSpec(desktops.only.spec.id, "Linux", "x11", address)
-        desktops.only = Desktop(spec, computer, None, desktops.only.folder, desktops.only.state)
-        desktops.store.spec = spec
+        desktops = linux(address, computer, settings)
         model, _ = use_script(monkeypatch, [AIMessage(content="Done.")])
         await run_turn(settings, "fetch the report", max_steps=5, computer=desktops, **more)
         return {tool.name: tool for tool in model.bindings[0]["tools"]}
@@ -229,5 +253,119 @@ async def test_a_task_on_a_linux_desktop_that_serves_its_files_has_the_copy_tool
     tools = await offered(":5", code_runner=code_runner)
     assert both <= set(tools) and "100.0 MB in all" in tools["copy_to_folder"].description
     assert "home folder" in tools["copy_to_folder"].tool_call_schema.model_json_schema()["properties"]["paths"]["description"]
-    assert not both & set(await offered(":5"))  # no working folder to copy to
-    assert not both & set(await offered(":6", code_runner=code_runner))  # it serves no files
+    assert "bash command on this Linux computer" in tools["run_command"].description
+    alone = set(await offered(":5"))  # no working folder to copy to
+    assert not both & alone and "run_command" in alone
+    refused = set(await offered(":5", code_runner=code_runner, choices=RunChoices(commands=False)))
+    assert both <= refused and "run_command" not in refused
+    assert not {*both, "run_command"} & set(await offered(":6", code_runner=code_runner))  # it has no server
+
+
+@pytest.fixture
+def run(home, executor):
+    """Runs a command as the agent's tool does."""
+    [tool] = command_tools(LinuxCommands(DesktopSocket(":5"), executor), "linux")
+
+    async def call(command: str, **args):
+        return await tool.ainvoke({"type": "tool_call", "id": "c1", "name": "run_command",
+                                   "args": {"command": command, "needs_confirmation": False, **args}})
+    return call
+
+
+def told(answer) -> str:
+    """The text of a command's result, before the note on the screen that comes with it."""
+    return answer.content[0]["text"]
+
+
+async def test_a_command_runs_in_the_home_folder_and_says_how_it_ended_with_the_screen(home, run, executor):
+    executor.approve_next()
+
+    answer = await run("echo 報告 > notes.txt; pwd; cat; echo oops >&2; exit 3")
+
+    assert re.match(rf"Exit code 3 after 0\.\d s\.\n{home}\noops\n", told(answer)), told(answer)
+    assert (home / "notes.txt").read_text() == "報告\n"
+    assert answer.content[1]["type"] == "image" and not executor.approved
+    assert told(await run("true")).startswith("Exit code 0 after") and "(no output)" in told(await run("true"))
+    assert told(await run("kill -9 $$")).startswith("Exit code 137 after")
+
+
+async def test_only_the_end_of_a_long_output_is_shown(run):
+    text = told(await run("seq 100000"))
+    assert "Only the end of its output is shown." in text and "\n99999\n100000" in text
+    assert len(text) < MAX_OUTPUT_CHARACTERS + 500
+
+
+def lives(marker: str) -> bool:
+    return subprocess.run(["pgrep", "-f", f"^{marker}"], stdout=subprocess.DEVNULL).returncode == 0
+
+
+@pytest.mark.parametrize("started", [
+    "sleep 61.25 & sleep 61.25",
+    "timeout 90 sleep 61.25; true",  # moves itself to a process group of its own
+    "set -m; sleep 61.25 & sleep 50",
+    "setsid sleep 61.25 & sleep 50",
+    "(setsid sleep 61.25 &); sleep 50",  # nobody's child once its parent has ended
+])
+async def test_a_command_past_its_timeout_is_stopped_with_what_it_started(run, started):
+    text = told(await run(f"echo begun; {started}", timeout=1))
+    assert re.match(r"Stopped after 1\.\d s: the command did not finish in time\.\nbegun\n", text), text
+    assert not lives("sleep 61.25")
+
+
+async def test_an_app_left_running_does_not_hold_the_command_and_can_go_on_printing(home, run):
+    began = time.monotonic()
+    text = told(await run("(sleep 1; for i in $(seq 20000); do echo more; done; touch done.txt) & echo up"))
+    assert text.startswith("Exit code 0 after") and "\nup" in text and time.monotonic() - began < 1
+    deadline = time.monotonic() + 10
+    while not (home / "done.txt").exists():  # more than a pipe holds was printed after the command had ended
+        assert time.monotonic() < deadline, "the app was cut off"
+        await asyncio.sleep(0.05)
+
+
+async def test_a_running_command_stops_once_the_user_takes_the_desktop(home, run, control):
+    running = asyncio.create_task(run("echo begun; touch up; timeout 90 sleep 62.25; touch late"))
+    while not (home / "up").exists():
+        await asyncio.sleep(0.01)
+    control.write("user", "took over")
+
+    text = told(await asyncio.wait_for(running, 5))
+
+    assert re.match(r"Stopped after \d\.\d s: the desktop changed hands\.\nbegun\n", text), text
+    assert not lives("sleep 62.25") and not (home / "late").exists()
+    refused = await run("touch late")
+    assert refused.status == "error" and "the user has control" in str(refused.content) and not (home / "late").exists()
+
+
+async def test_a_command_ends_with_the_task_that_ran_it(home, run):
+    running = asyncio.create_task(run("touch up; timeout 90 sleep 63.25; true"))
+    while not (home / "up").exists():
+        await asyncio.sleep(0.01)
+    running.cancel()
+    deadline = time.monotonic() + 5
+    while lives("sleep 63.25"):
+        assert time.monotonic() < deadline, "it runs on"
+        await asyncio.sleep(0.05)
+
+
+async def test_a_command_with_no_whole_answer_may_have_run_and_one_not_sent_has_not(home, run, sockets, executor):
+    with socket.socket(socket.AF_UNIX) as dying:
+        dying.bind(str(sockets / "desktop-6.sock"))
+        dying.listen()
+
+        def answer():
+            connection, _ = dying.accept()
+            connection.recv(65536)
+            connection.sendall(b"HTTP/1.0 200 OK\r\n\r\n")  # started, then nothing more
+            connection.close()
+
+        served = asyncio.create_task(asyncio.to_thread(answer))
+        result = await LinuxCommands(DesktopSocket(":6"), executor).run("true", 5)
+        await served
+    assert result.text.startswith("Outcome unknown: the command may have run") and result.frame is not None
+    result = await LinuxCommands(DesktopSocket(":6"), executor).run("true", 5)  # its socket is left, nobody listens
+    assert not result.ok and result.text.startswith("Not executed: the computer could not be reached")
+    (sockets / "desktop-6.sock").unlink()
+    result = await LinuxCommands(DesktopSocket(":6"), executor).run("true", 5)
+    assert result.text == "Not executed: the computer runs no commands right now."
+    home.rmdir()  # bash cannot start there
+    assert (await run("true")).content == f"Not executed: the computer answered: {home}: No such file or directory."

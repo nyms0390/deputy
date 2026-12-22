@@ -31,6 +31,7 @@ from computer_use.agent.title import MAX_CHARS, Titles, title_model
 from computer_use.adapters import (
     build_code_runner, build_desktops, build_screen_judge, build_stores, build_text_reader,
 )
+from computer_use.computers.linux_desktop import DesktopSocket
 from computer_use.config import APPROVALS, FOLLOW, RunChoices, Settings
 from computer_use.desktop.keepawake import KeepAwake
 from computer_use.desktop.release import Releaser
@@ -260,6 +261,9 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             "in_use": held,
             # Its Windows Tools host's; None when it has none.
             "windows_tools": asdict(await desktop.tools.status()) if desktop.tools else None,
+            # Whether it takes commands (run_command), which each user can turn off.
+            "commands": desktop.tools is not None
+            or (desktop.spec.kind == "x11" and DesktopSocket(desktop.spec.address).served()),
         }
 
     def steps_of(data: dict) -> int:

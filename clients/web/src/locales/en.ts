@@ -569,9 +569,9 @@ export const en: Messages = {
       description:
         "Lets the main agent look things up online. Each search is billed, and your questions go to the search provider",
     },
-    windows: "Windows",
+    commands: "Commands",
     runCommands: {
-      label: "Allow Windows commands",
+      label: "Allow commands",
       description:
         "Often faster and more reliable than clicking, for tasks like searching files",
     },

@@ -599,9 +599,9 @@ export const zhHant = {
       description:
         "讓主 agent 上網查資料。每次搜尋都會計費，問題會送到搜尋服務",
     },
-    windows: "Windows",
+    commands: "指令",
     runCommands: {
-      label: "允許執行 Windows 指令",
+      label: "允許執行指令",
       description: "搜尋檔案等工作，通常比點選畫面更快、更穩定",
     },
     connected: "已連線",

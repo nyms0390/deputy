@@ -19,7 +19,7 @@ The API server and the agents reach everything outside the runtime through six i
 
 ## How it works
 
-- **Agents.** The main agent answers and works with tools of its own: it runs code in the code runner (`bash`, `write_file`, `view_image`), which has no network and no access to the user's computers, and each of its turns may make as many model calls as a task. For work on one of the user's computers it starts background tasks of the `computer` agent (up to six, one on each computer), which uses the mouse and keyboard. On a Windows computer with Windows Tools (up to 20 MB a call when its host has no file calls of its own) and on this stack's Linux desktops, that agent can copy files and folders, up to 100 files and 100 MB a call, between the computer and the conversation's working folder in the code runner (`copy_to_folder`, `copy_from_folder`), so the main agent's code can work on it.
+- **Agents.** The main agent answers and works with tools of its own: it runs code in the code runner (`bash`, `write_file`, `view_image`), which has no network and no access to the user's computers, and each of its turns may make as many model calls as a task. For work on one of the user's computers it starts background tasks of the `computer` agent (up to six, one on each computer), which uses the mouse and keyboard. On a Windows computer with Windows Tools (up to 20 MB a call when its host has no file calls of its own) and on this stack's Linux desktops, that agent can copy files and folders, up to 100 files and 100 MB a call, between the computer and the conversation's working folder in the code runner (`copy_to_folder`, `copy_from_folder`), so the main agent's code can work on it. On those Linux desktops it can also run bash with `run_command`, as the desktop's user; a running command stops when the user takes the desktop or its task ends.
 - **Windows Tools** (optional). The desktop agent can also run PowerShell with `run_command`, and act on web pages in Chrome with `browser_*` tools when the host has them installed. A running command or browser call stops when the user takes the desktop; a stopped browser call closes that Chrome. The agent may send several calls in one reply: they run in the order it wrote them and stop at the first that fails. A browser call returns text; the screen follows once before the agent's next step.
 - **OCR** (optional). With `CU_OCR_URL` naming a PaddleOCR inference server, the desktop agent and the main agent each get an `ocr` tool, reading exact text or layout (tables, reading order): the desktop agent's off the screen, the main agent's off PDF pages, images and the pictures in Word, Excel and PowerPoint files in its working folder (the runtime reads them for it, since the code runner has no network).
 - **Web search** (optional). With `CU_WEB_SEARCH=true`, the main agent gets a `web_search` tool: a call to its own model, at its effort, with its provider's built-in web search (OpenAI's Responses API `web_search`, which Azure OpenAI's `/openai/v1/` endpoint serves too, or Anthropic's `web_search_20250305`), which answers with cited sources. The desktop agent does not get it; browser work and internal or signed-in pages stay with the computer. Users can turn it off in Settings > Permissions. A search's tokens count as the calling agent's, and the searches are priced into the run's cost at $10 per 1,000 (OpenAI's and Anthropic's list prices); on Azure OpenAI set `CU_WEB_SEARCH_PRICE` to the rate your invoice shows ($14 at Grounding with Bing rates, or $7 to $8 if it is billed as Web IQ). On Azure, queries may leave the Azure compliance boundary, and an admin can block the tool for a subscription.
@@ -56,10 +56,10 @@ the key, computers save without them. Changing a computer's address or user drop
   when set), with a dock of Chromium, a terminal and a file manager, on display `:91`. Without a pool, save it with the
   CLI, as the page adds Remote Desktop computers only:
   `computer-use save-desktop linux --name Linux --kind x11 --address :91` (remove it before turning a Linux pool on:
-  `:91` is then VM 1). Only its display and, for file copies, its user's files are shared with the runtime. The
-  display admits only the runtime and the desktop's own user, not other desktops beside it, and the files only the
-  runtime, which reads and writes them as that user; on one from an image built before it served files, the agent has
-  no copy tools. Its own network does not reach the runtime or the database. `CU_VM_COUNT=0` starts none. One beside
+  `:91` is then VM 1). Only its display and a socket for file copies and commands are shared with the runtime.
+  The display admits only the runtime and the desktop's own user, not other desktops beside it, and the socket only the
+  runtime, whose copies and commands run as that user; on one from an image built before it had the socket, the agent
+  has neither. Rebuild the runtime and the `linux-vm` image together. Its own network does not reach the runtime or the database. `CU_VM_COUNT=0` starts none. One beside
   a Windows pool, or a second one: `docker compose run -d -e DISPLAY=:99 linux-vm`, saved at `:99`. An install that had the former `linux-desktop` service drops its container with `up -d --remove-orphans`.
 - **A computer for every user:** "Share with everyone" in a computer's form, or `computer-use save-desktop <id> …
   --shared`, offers a saved computer to all users, who see it among their own. One user has it at a time: from their
@@ -151,7 +151,7 @@ runtime/
 │   ├── prompts/          # Everything the agents are told
 │   ├── skills/           # Instructions an agent reads when needed, a folder for each agent
 │   ├── desktop/          # Screenshots, input and live view
-│   ├── computers/        # The desktop port and its RDP and X display backends, and a Linux desktop's files
+│   ├── computers/        # The desktop port and its RDP and X display backends, and a Linux desktop's files and commands
 │   ├── native/           # Commands, browser tools and files on Windows through the Windows Tools host
 │   ├── sandbox/          # The code runner client
 │   ├── storage/          # The run store: files or MongoDB

@@ -26,7 +26,7 @@ export type RunChoices = {
   agents: Record<string, Partial<Choice>>
   approvals: Approvals
   memory: MemoryChoice
-  /** Whether the desktop agent may run commands on Windows, where the runtime has a host for them. */
+  /** Whether the desktop agent may run commands on the computers that take them. */
   commands: boolean
   /** Whether the main agent may search the web, where the runtime offers it (status.defaults.search). */
   web_search: boolean
@@ -83,6 +83,8 @@ export type DesktopStatus = {
   in_use?: boolean // shared, and another user has it now: none of its task is told
   /** Commands on the Windows machine itself; null when no host is set. */
   windows_tools: { connected: boolean; detail: string } | null
+  /** Whether it takes commands, a Windows computer's host's or a Linux desktop's own. */
+  commands: boolean
 }
 
 /** A computer the user saved (storage/desktops.py); its secrets never come back, only whether it has them. */

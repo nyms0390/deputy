@@ -110,6 +110,15 @@ class Executor:
         self.clear_unchanged()
         self.unshown, self.approved = True, False
 
+    async def acted(self, text: str, draws: float | None = None) -> ActionResult:
+        """What a tool call that acted on the computer without input, such as a command, says it did, with the screen
+        after it: with `draws`, once what it opened has drawn, waited for at most that many seconds."""
+        self.clear_unchanged()  # whatever it did, the screen the model saw is no longer the one to compare with
+        try:
+            return await self.observe(text, await self.settled(draws) if draws is not None else None)
+        except ComputerError as error:
+            return ActionResult(True, f"{text}\nNo screenshot: {error}")
+
     async def shown(self) -> Frame | None:
         """The screen the next action is checked against: the one last given to the model, or a batch step's."""
         if isinstance(self._shown, Image.Image):

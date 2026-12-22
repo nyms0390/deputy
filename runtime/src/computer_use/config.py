@@ -157,7 +157,7 @@ class RunChoices:
     timezone: str | None = None  # IANA, e.g. "Asia/Taipei"
     learn: bool = False  # the main agent may remember rules from the user's corrections
     recall: bool = False  # the run is told what it remembers, and hands rules over
-    commands: bool = True  # the desktop agent may run commands on Windows, where a Windows Tools host is set
+    commands: bool = True  # the desktop agent may run commands on the computers that take them
     web_search: bool = True  # the main agent may search the web, where the deployment offers it
 
 
