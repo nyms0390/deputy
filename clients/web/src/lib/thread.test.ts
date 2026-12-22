@@ -56,9 +56,11 @@ describe("v4 event projection", () => {
   it("groups background work, subtracts user control time and shows the main reply once", () => {
     const thread = buildThread(fixture)
     expect(thread.goal).toBe("Open the report")
+    // The next turn's call summarized the conversation first: said where, before its reply.
     expect(thread.items.map((item) => item.kind)).toEqual([
       "commentary",
       "task",
+      "compacted",
       "reply",
     ])
     const item = thread.items[1]
@@ -192,6 +194,30 @@ describe("v4 event projection", () => {
     expect(item.task.entries.at(-1)).toMatchObject({
       kind: "offline",
       seconds: 7.6789,
+    })
+  })
+
+  it("says where a task's call summarized its conversation, before that call's step", () => {
+    const thread = buildThread([
+      ...fixture.slice(0, 8),
+      {
+        type: "model",
+        text: "Looking again.",
+        tool_calls: [{ name: "screenshot", args: {} }],
+        compacted: true,
+        task: "t1",
+        time: 109.5,
+      },
+    ])
+    const item = thread.items.at(-1)
+    if (item?.kind !== "task") throw new Error("Expected task")
+    expect(item.task.entries.slice(-2)).toMatchObject([
+      { kind: "compacted" },
+      { kind: "step" },
+    ])
+    // Between groups: folding the one before does not hide it.
+    expect(phasesOf(item.task.entries).at(-2)).toMatchObject({
+      kind: "compacted",
     })
   })
 

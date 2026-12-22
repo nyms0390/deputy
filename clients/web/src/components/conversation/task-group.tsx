@@ -33,6 +33,7 @@ import {
 } from "@/lib/thread"
 import {
   AgentIcon,
+  ChatIcon,
   CodeIcon,
   InfoIcon,
   MonitorIcon,
@@ -190,6 +191,12 @@ export function TaskGroup({
         )
       case "memory":
         return <FollowingLine key={entry.key} id={entry.id} text={entry.text} />
+      case "compacted":
+        return (
+          <PlainLine key={entry.key} icon={<ChatIcon />}>
+            {t.notes.compacted}
+          </PlainLine>
+        )
       case "control":
         return turnLine(entry.key, entry.seconds)
       case "offline": {

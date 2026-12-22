@@ -34,6 +34,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CopyIcon,
+  ChatIcon,
   NoSignIcon,
 } from "@/components/icons"
 import {
@@ -108,6 +109,7 @@ const WORK: ReadonlySet<Item["kind"]> = new Set([
   "held",
   "commentary",
   "step",
+  "compacted",
 ])
 
 // How wide each line of a reply still loading is drawn: in paragraphs, as a reply's are, each one's last short. A turn
@@ -519,6 +521,12 @@ export function RunThread({
             }
             onReply={onReply}
           />
+        )
+      case "compacted":
+        return (
+          <PlainLine key={item.key} icon={<ChatIcon />}>
+            {t.notes.compacted}
+          </PlainLine>
         )
       case "note":
         return (

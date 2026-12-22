@@ -323,6 +323,16 @@ def test_a_question_with_several_answers_marks_no_recommendation():
     assert shown == "The agent asks (choose any): Which?\n  1. A: One."
 
 
+def test_a_reply_whose_call_summarized_the_conversation_says_so_before_its_words():
+    from computer_use_cli.render import line
+
+    said = {"type": "model", "agent": "main", "text": "Done.", "tool_calls": [], "compacted": True}
+    quiet = {"type": "model", "text": "", "tool_calls": [{"name": "screenshot", "args": {}}], "compacted": True}
+
+    assert line(said) == "      summarized the conversation so far to make room\n      main: Done."
+    assert line(quiet) == "      summarized the conversation so far to make room"
+
+
 def test_a_computer_is_saved_with_its_secrets_from_stdin_never_from_arguments(api, client, monkeypatch, capsys):
     api.on("PUT", "/api/desktops/office-pc", json_body={"id": "office-pc", "name": "Office PC"})
     monkeypatch.setattr("sys.stdin", io.StringIO("sample-pass\nhttps://user@pc.example.test/abc\n"))

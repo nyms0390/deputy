@@ -214,6 +214,7 @@ describe("a task whose log comes before its turn hands it over", () => {
     expect(later.items.map((item) => item.kind)).toEqual([
       "commentary",
       "task",
+      "compacted", // the next turn's call summarized the conversation first
       "reply",
     ])
   })

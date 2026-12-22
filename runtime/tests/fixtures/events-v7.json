@@ -194,6 +194,7 @@
         "type": "model",
         "agent": "main",
         "text": "The report is open.",
+        "compacted": true,
         "tool_calls": [],
         "time": 111
       },
