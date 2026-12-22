@@ -1,7 +1,11 @@
+from types import SimpleNamespace
+
 import anthropic
 import httpx
 import openai
 import pytest
+from langchain_anthropic.chat_models import _handle_anthropic_bad_request
+from langchain_openai.chat_models.base import _convert_responses_chunk_to_generation_chunk, _handle_openai_bad_request
 from langgraph.errors import GraphRecursionError
 
 from computer_use.agent.failures import error_code, failed_in_stream
@@ -55,6 +59,40 @@ def stream_error(sdk, kind: str) -> Exception:
 ])
 def test_an_error_in_an_open_stream_is_coded_by_its_type(sdk, kind, code):
     assert error_code(stream_error(sdk, kind)) == code
+
+
+def overflow(sdk) -> Exception:
+    """A request longer than the model's context window, refused as each API does, raised as LangChain raises it.
+    Uses each integration's private handler, so an upgrade that changes what it raises fails here."""
+    response = httpx.Response(400, request=REQUEST)
+    if sdk is openai:
+        error = {"type": "invalid_request_error", "code": "context_length_exceeded",
+                 "message": "Your input exceeds the context window of this model."}
+        refused, handle = openai.BadRequestError("refused", response=response, body=error), _handle_openai_bad_request
+    else:
+        error = {"type": "invalid_request_error", "message": "prompt is too long: 1048577 tokens > 1048576 maximum"}
+        refused = anthropic.BadRequestError(error["message"], response=response, body={"type": "error", "error": error})
+        handle = _handle_anthropic_bad_request
+    with pytest.raises(Exception) as raised:
+        handle(refused)
+    return raised.value
+
+
+@pytest.mark.parametrize("sdk", [openai, anthropic])
+def test_a_request_longer_than_the_context_window_is_its_own_failure(sdk):
+    assert error_code(overflow(sdk)) == "E-CONTEXT-FULL"
+    assert not failed_in_stream(overflow(sdk))
+
+
+def test_an_overflow_the_responses_api_reports_in_its_stream_is_its_own_failure():
+    event = SimpleNamespace(type="error", code="context_length_exceeded", message="Your input exceeds the context window.")
+    with pytest.raises(ValueError) as raised:
+        _convert_responses_chunk_to_generation_chunk(event, 0, 0, 0)
+    assert error_code(raised.value) == "E-CONTEXT-FULL"
+
+
+def test_another_refused_request_is_not_an_overflow():
+    assert error_code(ValueError("invalid_prompt: the request was flagged")) == "E-UNKNOWN"
 
 
 def test_the_desktop_the_call_limit_and_anything_else():

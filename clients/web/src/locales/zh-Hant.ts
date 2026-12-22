@@ -441,6 +441,7 @@ export const zhHant = {
       "E-MODEL-KEY": "模型服務不接受目前的 API 金鑰，請管理員檢查。",
       "E-MODEL-LIMIT": "模型服務的用量已達上限，請稍後再試。",
       "E-MODEL-DOWN": "模型服務目前忙碌或發生錯誤，請稍後再試。",
+      "E-CONTEXT-FULL": "這段對話已超出模型一次能讀取的長度，請開新對話繼續。",
       "E-MODEL-REQUEST": "模型服務拒絕了這次的請求。",
       "E-CALL-LIMIT": "Agent 呼叫模型太多次還沒有回覆，已停止。",
       "E-UNKNOWN": "發生了預期外的錯誤。",

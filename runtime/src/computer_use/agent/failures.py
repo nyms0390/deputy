@@ -2,6 +2,7 @@
 
 import anthropic
 import openai
+from langchain_core.exceptions import ContextOverflowError
 from langgraph.errors import GraphRecursionError
 
 # Raised by either model API once its own retries are spent; a timeout is a connection error too.
@@ -9,6 +10,9 @@ CONNECTION_ERRORS = (openai.APIConnectionError, anthropic.APIConnectionError)
 STATUS_ERRORS = (openai.APIStatusError, anthropic.APIStatusError)
 # Any other error either model API raised: one it sent in a stream it had opened, which has no failing status.
 API_ERRORS = (openai.APIError, anthropic.APIError)
+# How OpenAI and Azure OpenAI code a request longer than the model's context window. LangChain raises its
+# ContextOverflowError for both providers' refusals, but a plain ValueError when the Responses API reports it in a stream.
+OVERFLOW_CODES = ("context_length_exceeded", "input_too_long")
 
 
 def streamed_type(error: openai.APIError | anthropic.APIError) -> str:
@@ -17,6 +21,15 @@ def streamed_type(error: openai.APIError | anthropic.APIError) -> str:
     body = error.body if isinstance(error.body, dict) else {}
     inner = body.get("error")
     return str((inner if isinstance(inner, dict) else body).get("type") or "")
+
+
+def overflowed(error: BaseException) -> bool:
+    """Whether the model API refused the request for being longer than the model's context window."""
+    if isinstance(error, ContextOverflowError):
+        return True
+    if isinstance(error, API_ERRORS):
+        return getattr(error, "code", None) in OVERFLOW_CODES
+    return isinstance(error, ValueError) and any(code in str(error) for code in OVERFLOW_CODES)
 
 
 def failed_in_stream(error: BaseException) -> bool:
@@ -37,7 +50,8 @@ def error_code(error: BaseException) -> str:
     E-MODEL-LIMIT    the model API's rate or usage limit (429)
     E-MODEL-DOWN     the model API could not be reached, timed out, or failed on its side (5xx, or overloaded or
                      failing in a stream it had opened)
-    E-MODEL-REQUEST  the model API rejected the request: too long, an unknown model, an unreadable image (other 4xx)
+    E-CONTEXT-FULL   the model API rejected the request as longer than the model's context window
+    E-MODEL-REQUEST  the model API rejected the request otherwise: an unknown model, an unreadable image (other 4xx)
     E-CALL-LIMIT     the main agent called its model too many times without replying
     E-UNKNOWN        anything else
 
@@ -46,6 +60,8 @@ def error_code(error: BaseException) -> str:
     """
     if code := getattr(error, "failure_code", None):
         return code
+    if overflowed(error):
+        return "E-CONTEXT-FULL"
     if isinstance(error, CONNECTION_ERRORS):
         return "E-MODEL-DOWN"
     if isinstance(error, STATUS_ERRORS) and error.status_code >= 400:
