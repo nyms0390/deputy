@@ -15,9 +15,11 @@ from computer_use.agent.review import Verdict, action_records, review_step
 from computer_use.agent.subagent import Result, Subagent, TaskContext
 from computer_use.agent.trajectory import Trajectory
 from computer_use.computers import ComputerError
+from computer_use.computers.linux_files import linux_files
 from computer_use.config import Approvals
 from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, DesktopBusy, RunLock, release_input
 from computer_use.desktop.executor import STOP_REPEATS, ActionResult, Executor
+from computer_use.desktop.files import ComputerFiles
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
 from computer_use.desktops import Desktop, Desktops, wait_connected
@@ -27,6 +29,7 @@ from computer_use.middleware.desktop import DesktopMiddleware
 from computer_use.middleware.skills import SkillsMiddleware
 from computer_use.native import HostError
 from computer_use.native.execution import Commands
+from computer_use.native.files import WindowsFiles
 from computer_use.prompts import notes
 from computer_use.prompts.computer import (
     ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_held, desktop_not_reset,
@@ -39,7 +42,8 @@ from computer_use.vms import POOL_ID
 from computer_use.tools.common import image_block
 from computer_use.tools.desktop import content, desktop_tools, takeover_tool
 from computer_use.sandbox import CodeRunner
-from computer_use.tools.native import browser_tools, command_tools, file_tools
+from computer_use.tools.files import file_tools
+from computer_use.tools.native import browser_tools, command_tools
 from computer_use.tools.ocr import ocr_tools
 
 
@@ -204,8 +208,8 @@ class ComputerAgent(Subagent):
                                 lambda: self.approvals() == "auto")
         commands = Commands(self.windows, executor) if self.windows else None
         native = [*command_tools(commands), *browser_tools(listed, commands)] if commands else []
-        if commands and self.runner is not None:
-            native += file_tools(commands, self.runner, self.context.thread, self.log.run)
+        if self.runner is not None and (files := self._files(executor, commands)) is not None:
+            native += file_tools(files, executor, self.runner, self.context.thread, self.log.run)
         reading = ocr_tools(executor, self.ocr) if self.ocr else []
 
         def announce(reason: str) -> None:
@@ -214,6 +218,12 @@ class ComputerAgent(Subagent):
         tools = [*desktop_tools(executor), *native, *reading, takeover_tool(self.control, self.computer, announce)]
         return tools, DesktopMiddleware(executor, self.control, self.log, settings.web_url, confirm, told,
                                         self.desktop.spec.name)
+
+    def _files(self, executor: Executor, commands: Commands | None) -> ComputerFiles | None:
+        """The computer's files, for copies; None when it has no way to them."""
+        if commands is not None:
+            return WindowsFiles(commands)
+        return linux_files(self.desktop.spec.address, executor) if self.desktop.spec.kind == "x11" else None
 
     async def _after(self, executor: Executor) -> ActionResult:
         try:
