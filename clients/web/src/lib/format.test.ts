@@ -10,6 +10,8 @@ import {
   problemOf,
   stepCode,
 } from "@/lib/format"
+import { en } from "@/locales/en"
+import { zhHant } from "@/locales/zh-Hant"
 
 vi.mock("@/lib/i18n", async () => {
   const { en } = await import("@/locales/en")
@@ -62,6 +64,16 @@ describe("describeActions", () => {
     ).toBe("Clicked, typed text, pressed keys")
     expect(describeActions([{ tool: "bash", args: {} }])).toBe("Ran commands")
   })
+
+  it("says file copies and Windows commands in words, not by their tools' names", () => {
+    expect(
+      describeActions([
+        { tool: "copy_from_folder", args: { paths: ["a.xlsx"], to: "a.xlsx" } },
+        { tool: "run_command", args: { command: "dir" } },
+        { tool: "copy_to_folder", args: { paths: ["a.xlsx"] } },
+      ])
+    ).toBe("Copied files, ran commands")
+  })
 })
 
 describe("a view_image step", () => {
@@ -95,6 +107,80 @@ describe("a view_image step", () => {
       code: "paths: /workspace/0a1b2c/attachments/scan.pdf\npages: 3–5",
       output: "",
     })
+  })
+})
+
+describe("a file copy step", () => {
+  const label = (tool: string, args: Record<string, unknown>) =>
+    describeAction(tool, args).label
+
+  it("says the file by its own name, and which way it went", () => {
+    expect(
+      label("copy_from_folder", {
+        paths: ["attachments/sales.xlsx"],
+        to: "Documents/sales.xlsx",
+      })
+    ).toBe("Copy sales.xlsx to the computer")
+    expect(
+      label("copy_to_folder", { paths: ["C:\\Users\\me\\sales.xlsx"] })
+    ).toBe("Copy sales.xlsx from the computer")
+    // A folder written with its last slash; and a call as recorded before it took several files.
+    expect(label("copy_to_folder", { paths: ["Documents/split/"] })).toBe(
+      "Copy split from the computer"
+    )
+    expect(label("copy_to_folder", { path: "Documents/a.txt" })).toBe(
+      "Copy a.txt from the computer"
+    )
+  })
+
+  it("names up to three files, and of more the first two and how many are left", () => {
+    const copy = (paths: string[], say = en.actions) =>
+      describeAction("copy_to_folder", { paths }, say).label
+    expect(copy(["a", "b", "c"])).toBe("Copy a, b, c from the computer")
+    expect(copy(["a", "b", "c", "d", "e"])).toBe(
+      "Copy a, b and 3 more from the computer"
+    )
+    expect(copy(["a", "b", "c", "d", "e"], zhHant.actions)).toBe(
+      "從電腦複製 a、b 等 5 個項目"
+    )
+  })
+
+  it("says the working folder itself, which has no name to show, as all files", () => {
+    for (const path of [".", "./", "/workspace/0a1b2c", "/workspace/0a1b2c/"])
+      expect(label("copy_from_folder", { paths: [path], to: "D:\\b" })).toBe(
+        "Copy all files to the computer"
+      )
+  })
+
+  it("puts a space in Chinese only between Chinese and what is not", () => {
+    const copy = (paths: string[]) =>
+      describeAction("copy_from_folder", { paths }, zhHant.actions).label
+    expect(copy(["a.txt"])).toBe("複製 a.txt 到電腦")
+    expect(copy(["a", "b", "c", "d"])).toBe("複製 a、b 等 4 個項目到電腦")
+    expect(copy(["."])).toBe("複製所有檔案到電腦")
+  })
+
+  it("opens to the full paths and where each copy is", () => {
+    const args = {
+      paths: ["Documents/a.txt", "Documents/b.txt"],
+      to: "split",
+      needs_confirmation: false,
+    }
+    expect(
+      stepCode("copy_to_folder", args, "Copied 2 files:\nsplit/a.txt\n")
+    ).toEqual({
+      code: "paths: Documents/a.txt, Documents/b.txt\nto: split",
+      output: "Copied 2 files:\nsplit/a.txt",
+    })
+    // Failed, its first line is the error, shown apart: what was copied before it follows.
+    expect(
+      stepCode(
+        "copy_to_folder",
+        args,
+        "Not copied: the disk is full.\nCopied before that:\nsplit/a.txt",
+        true
+      )?.output
+    ).toBe("Copied before that:\nsplit/a.txt")
   })
 })
 
