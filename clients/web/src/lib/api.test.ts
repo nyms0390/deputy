@@ -61,7 +61,6 @@ const desktop = (part: Partial<DesktopStatus>) =>
     control: { owner: "agent", since: 100, reason: "" },
     approval: null,
     windows_tools: null,
-    commands: false,
     ...part,
   }) as DesktopStatus
 

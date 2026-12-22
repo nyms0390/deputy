@@ -83,8 +83,6 @@ export type DesktopStatus = {
   in_use?: boolean // shared, and another user has it now: none of its task is told
   /** Commands on the Windows machine itself; null when no host is set. */
   windows_tools: { connected: boolean; detail: string } | null
-  /** Whether it takes commands, a Windows computer's host's or a Linux desktop's own. */
-  commands: boolean
 }
 
 /** A computer the user saved (storage/desktops.py); its secrets never come back, only whether it has them. */

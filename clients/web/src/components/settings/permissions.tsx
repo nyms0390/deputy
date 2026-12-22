@@ -15,7 +15,7 @@ import { Group, Rows, Section } from "@/components/settings/layout"
 
 const APPROVALS: Approvals[] = ["ask", "auto"]
 
-/** Choose manual approval or auto review, and, where a computer takes commands, whether the agent may run them. Approval
+/** Choose manual approval or auto review, and whether the agent may run commands. Approval
  * changes reach runs in progress at their next flagged step. Persist choices through lib/choices.ts. */
 export function Permissions({
   status,
@@ -105,32 +105,31 @@ export function Permissions({
           </Rows>
         </Group>
       )}
-      {status?.desktops.some((each) => each.commands) && !offline && (
-        <Group title={t.settings.commands}>
-          <Rows>
-            {/* Named, then what it does in a muted line under it, as the approval modes are. */}
-            <label className="flex min-h-14 cursor-pointer items-center gap-6 py-2">
-              <span className="flex-1">
-                <span id={`${id}-commands`} className="block">
-                  {t.settings.runCommands.label}
-                </span>
-                <span
-                  id={`${id}-commands-description`}
-                  className="mt-0.5 block text-xs text-muted-foreground"
-                >
-                  {t.settings.runCommands.description}
-                </span>
+      {/* A choice for every task to come, so it is here with no computer connected too. */}
+      <Group title={t.settings.commands}>
+        <Rows>
+          {/* Named, then what it does in a muted line under it, as the approval modes are. */}
+          <label className="flex min-h-14 cursor-pointer items-center gap-6 py-2">
+            <span className="flex-1">
+              <span id={`${id}-commands`} className="block">
+                {t.settings.runCommands.label}
               </span>
-              <Switch
-                checked={commands}
-                onCheckedChange={setCommands}
-                aria-labelledby={`${id}-commands`}
-                aria-describedby={`${id}-commands-description`}
-              />
-            </label>
-          </Rows>
-        </Group>
-      )}
+              <span
+                id={`${id}-commands-description`}
+                className="mt-0.5 block text-xs text-muted-foreground"
+              >
+                {t.settings.runCommands.description}
+              </span>
+            </span>
+            <Switch
+              checked={commands}
+              onCheckedChange={setCommands}
+              aria-labelledby={`${id}-commands`}
+              aria-describedby={`${id}-commands-description`}
+            />
+          </label>
+        </Rows>
+      </Group>
     </Section>
   )
 }
