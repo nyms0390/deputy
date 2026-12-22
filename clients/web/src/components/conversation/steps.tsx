@@ -117,9 +117,9 @@ export function StepLine({
   const t = useT()
   // Until the user opens or closes it: open if it failed, so its error shows once, under it.
   const [chosen, setChosen] = useState<boolean | null>(null)
-  const { tool, args } = stepTool(step)
+  const { tool, args, targets } = stepTool(step)
   const errored = step.action?.status === "error"
-  const { icon: Icon, label } = describeAction(tool, args)
+  const { icon: Icon, label } = describeAction(tool, args, t.actions, targets)
   // A failed command's first line is its error, shown below already; what it printed follows in the code block.
   const code = stepCode(tool, args, step.action?.result, errored)
   // An action held back on purpose (the user had control, the screen moved on, the user declined it) did not fail: it
@@ -156,7 +156,10 @@ export function StepLine({
         : Icon
   const details = [asked, skipped, error].filter(Boolean)
   // A step with nothing more to show does not open.
-  const opens = details.length > 0 || shown.length > 0 || Boolean(code?.code)
+  const opens =
+    details.length > 0 ||
+    shown.length > 0 ||
+    Boolean(code?.code || code?.output)
   const open = chosen ?? failed
 
   return (
@@ -218,11 +221,18 @@ export function StepLine({
             {text}
           </p>
         ))}
-        {code?.code && (
+        {code && (code.code || code.output) && (
           <div className="max-h-80 overflow-auto rounded-lg bg-muted font-mono text-xs leading-5">
-            <pre className="px-3 py-2 text-foreground">{code.code}</pre>
+            {code.code && (
+              <pre className="px-3 py-2 text-foreground">{code.code}</pre>
+            )}
             {code.output && (
-              <pre className="border-t border-border px-3 py-2">
+              <pre
+                className={cn(
+                  "px-3 py-2",
+                  code.code && "border-t border-border"
+                )}
+              >
                 {code.output}
               </pre>
             )}

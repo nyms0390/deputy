@@ -232,6 +232,29 @@ export const en: Messages = {
       toComputer: (files) => `Copy ${files} to the computer`,
       fromComputer: (files) => `Copy ${files} from the computer`,
     },
+    browser: {
+      open: (site) => `Open ${site}`,
+      goTo: (site) => `Go to ${site}`,
+      back: "Go back a page",
+      forward: "Go forward a page",
+      reload: "Reload the page",
+      listTabs: "List the open tabs",
+      switchTab: "Switch tab",
+      read: "Read the page",
+      waitFor: (texts) =>
+        `Wait for ${texts.map((text) => `“${text}”`).join(" or ")}`,
+      click: (name, double) =>
+        `${double ? "Double-click" : "Click"} ${name ? `“${name}”` : "on the page"}`,
+      typeIn: (text, name) => `Type “${text}” in “${name}”`,
+      fillIn: (names, count) =>
+        `Fill in ${names.map((name) => `“${name}”`).join(", ")}` +
+        (count > names.length ? ` and ${count - names.length} more` : ""),
+      fillFields: (count) =>
+        count === 1 ? "Fill in 1 field" : `Fill in ${count} fields`,
+      script: "Run a script on the page",
+      accept: "Accept the page's dialog",
+      dismiss: "Dismiss the page's dialog",
+    },
     // What a group of steps did, each kind once: "Clicked, typed text, pressed keys".
     kinds: {
       plan: "read the plan",
@@ -249,6 +272,12 @@ export const en: Messages = {
       copy: "copied files",
       view: "looked at images",
       read: "read text",
+      openPage: "opened pages",
+      readPage: "read pages",
+      tab: "switched tabs",
+      form: "filled in forms",
+      script: "ran scripts",
+      dialog: "answered dialogs",
     },
     kindList: (kinds: string[]) => {
       const list = kinds.join(", ")
@@ -300,7 +329,8 @@ export const en: Messages = {
       failed: "Didn't finish",
       stopped: "Stopped",
       takenBack: "Stopped: the computer's owner took it back",
-      holdRanOut: "Stopped: the time one user may keep this shared computer ran out",
+      holdRanOut:
+        "Stopped: the time one user may keep this shared computer ran out",
       paused: "You're in control; the agent is paused",
       operated: (time) => `You had control for ${time}`,
       tookOver: "You took over the desktop",
@@ -342,7 +372,8 @@ export const en: Messages = {
       taskLimit: "Not run: the same work goes to the computer twice at most",
       computerInUse: "Not run: another task is using the computer",
       tooManyTasks: "Not run: six tasks are already running",
-      desktopNotReset: "Not run: the shared computer could not be cleared of the last user's work",
+      desktopNotReset:
+        "Not run: the shared computer could not be cleared of the last user's work",
     },
     usage: "Usage",
     about: {

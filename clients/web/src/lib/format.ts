@@ -3,9 +3,13 @@ import type { ComponentType, SVGProps } from "react"
 import type { Cost, DesktopStatus, ErrorCode, Status } from "@/lib/api"
 import { locale, t } from "@/lib/i18n"
 import {
+  ArrowUpRightIcon,
   CheckCircleIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   ClickIcon,
   ClockIcon,
+  CodeIcon,
   CopyIcon,
   CursorPositionIcon,
   DocumentIcon,
@@ -16,6 +20,7 @@ import {
   PlanIcon,
   PointerIcon,
   QuestionIcon,
+  RetryIcon,
   ScreenshotIcon,
   ScrollIcon,
   TerminalIcon,
@@ -104,13 +109,106 @@ function pageRanges(pages: unknown): string {
   return ranges.join(", ")
 }
 
+// A page by its site, without the path; an address without one (about:blank, a file) as it is.
+function siteOf(url: unknown): string {
+  const address = String(url ?? "")
+  return (URL.canParse(address) && new URL(address).host) || clip(address)
+}
+
+// Text on one line, short enough to stand in a label.
+const inline = (text: unknown, length?: number) =>
+  clip(String(text ?? ""), length).replace(/\r?\n/g, " ↵ ")
+
+// A step on a web page (the runtime's tools/browser.py), by the names its elements have on the page, where known; null
+// for a tool that is not one of them.
+function describeBrowserAction(
+  tool: string,
+  args: Args,
+  say: ReturnType<typeof t>["actions"],
+  targets: string[]
+): { icon: Icon; label: string } | null {
+  const names = targets.map((name) => inline(name, 40))
+  const page = say.browser
+  switch (tool) {
+    case "browser_new_page":
+      return { icon: ArrowUpRightIcon, label: page.open(siteOf(args.url)) }
+    case "browser_navigate_page":
+      switch (args.type) {
+        case "back":
+          return { icon: ChevronLeftIcon, label: page.back }
+        case "forward":
+          return { icon: ChevronRightIcon, label: page.forward }
+        case "reload":
+          return { icon: RetryIcon, label: page.reload }
+        default:
+          return { icon: ArrowUpRightIcon, label: page.goTo(siteOf(args.url)) }
+      }
+    case "browser_list_pages":
+      return { icon: DocumentIcon, label: page.listTabs }
+    case "browser_select_page":
+      return { icon: ClickIcon, label: page.switchTab }
+    case "browser_take_snapshot":
+      return { icon: DocumentIcon, label: page.read }
+    case "browser_wait_for":
+      return {
+        icon: ClockIcon,
+        label: page.waitFor(
+          (Array.isArray(args.text) ? args.text : [args.text]).map((text) =>
+            inline(text, 40)
+          )
+        ),
+      }
+    case "browser_click":
+      return {
+        icon: ClickIcon,
+        label: page.click(names[0] ?? "", args.dblClick === true),
+      }
+    case "browser_fill":
+      return {
+        icon: PencilIcon,
+        label: names[0]
+          ? page.typeIn(inline(args.value), names[0])
+          : say.type(inline(args.value)),
+      }
+    // Up to three fields are named; of more, two and how many are left. With one of them unknown, how many there are.
+    case "browser_fill_form": {
+      const count = Array.isArray(args.elements) ? args.elements.length : 0
+      const known = names.length === count && names.every(Boolean)
+      return {
+        icon: PencilIcon,
+        label:
+          known && count > 0
+            ? page.fillIn(count > 3 ? names.slice(0, 2) : names, count)
+            : page.fillFields(count),
+      }
+    }
+    case "browser_type_text":
+      return { icon: PencilIcon, label: say.type(inline(args.text)) }
+    case "browser_press_key":
+      return { icon: KeyboardIcon, label: say.key(keys(args.key), "") }
+    case "browser_evaluate_script":
+      return { icon: CodeIcon, label: page.script }
+    case "browser_handle_dialog":
+      return {
+        icon: ClickIcon,
+        label: args.action === "accept" ? page.accept : page.dismiss,
+      }
+    default:
+      return null
+  }
+}
+
 /** What a tool call did, in a few words, and an icon for it. Where on the screen is the step's screenshot's to show,
- * its target marked: coordinates mean nothing to whoever reads them. */
+ * its target marked: coordinates mean nothing to whoever reads them. `targets`: the names of the page's elements a
+ * browser step acts on (lib/browser-page.ts). */
 export function describeAction(
   tool: string,
   args: Args,
-  say = t().actions
+  say = t().actions,
+  targets: string[] = []
 ): { icon: Icon; label: string } {
+  const browser = describeBrowserAction(tool, args, say, targets)
+  if (browser) return browser
   if (tool in say.clicks) {
     return {
       icon: ClickIcon,
@@ -143,7 +241,7 @@ export function describeAction(
     case "type":
       return {
         icon: PencilIcon,
-        label: say.type(clip(String(args.text ?? "")).replace(/\r?\n/g, " ↵ ")),
+        label: say.type(inline(args.text)),
       }
     case "key": {
       const repeat = Number(args.repeat ?? 1) > 1 ? ` ×${args.repeat}` : ""
@@ -269,6 +367,19 @@ const KINDS: Record<string, keyof ReturnType<typeof t>["actions"]["kinds"]> = {
   view_image: "view",
   ocr: "read",
   read_blackboard: "plan",
+  browser_new_page: "openPage",
+  browser_navigate_page: "openPage",
+  browser_list_pages: "readPage",
+  browser_take_snapshot: "readPage",
+  browser_select_page: "tab",
+  browser_wait_for: "wait",
+  browser_click: "click",
+  browser_fill: "type",
+  browser_type_text: "type",
+  browser_fill_form: "form",
+  browser_press_key: "key",
+  browser_evaluate_script: "script",
+  browser_handle_dialog: "dialog",
 }
 
 /**
@@ -287,12 +398,21 @@ export function describeActions(calls: { tool: string; args: Args }[]) {
   return say.kindList([...kinds])
 }
 
+// A browser call: a script as it is, of another the arguments, without the tab's number and what it asked approval with.
+function browserCall(tool: string, args: Args): string {
+  if (tool === "browser_evaluate_script") return String(args.function ?? "")
+  const own = Object.entries(args).filter(
+    ([name]) => !["pageId", "needs_confirmation", "consequence"].includes(name)
+  )
+  return callLines(Object.fromEntries(own))
+}
+
 function afterFirstLine(text: string) {
   const end = text.indexOf("\n")
   return end < 0 ? "" : text.slice(end + 1)
 }
 
-/** Command output, written file, text read or the call made for the code, OCR, image and file copy steps. Omit exit code 0;
+/** Command output, written file, text read or the call made for the code, OCR, image, file copy and browser steps. Omit exit code 0;
  * keep nonzero codes at the start. A failed command's first line is its error, shown apart, so only what it printed
  * after follows. Other steps have no code details. */
 export function stepCode(
@@ -335,7 +455,15 @@ export function stepCode(
     case "view_image":
       return { code: callLines(args), output: "" }
     default:
-      return null
+      return tool in KINDS && tool.startsWith("browser_")
+        ? {
+            code: browserCall(tool, args),
+            output: (failed
+              ? afterFirstLine(output ?? "")
+              : (output ?? "")
+            ).trimEnd(),
+          }
+        : null
   }
 }
 

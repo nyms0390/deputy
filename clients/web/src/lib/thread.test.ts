@@ -1147,6 +1147,66 @@ describe("a task's groups of steps and the step under way", () => {
   })
 })
 
+describe("a browser step of a task", () => {
+  const said = (
+    tool: string,
+    args: Record<string, unknown>,
+    time: number
+  ): RunEvent => ({
+    type: "model",
+    task: "t1",
+    text: "",
+    tool_calls: [{ name: tool, args }],
+    time,
+  })
+  const did = (
+    tool: string,
+    args: Record<string, unknown>,
+    result: string,
+    n: number
+  ): RunEvent => ({
+    type: "action",
+    task: "t1",
+    n,
+    id: `call-${n}`,
+    tool,
+    args,
+    status: "success",
+    result,
+    screenshot: `${n}.png`,
+    time: 102 + n,
+  })
+  const page = (name: string) =>
+    `## Latest page snapshot\nuid=1_2 button "${name}"`
+  const click = { uid: "1_2" }
+  const events: RunEvent[] = [
+    {
+      type: "task",
+      state: "started",
+      id: "t1",
+      agent: "computer",
+      brief: "Sign in",
+      title: "",
+      time: 101,
+    },
+    did("browser_take_snapshot", {}, page("Sign in"), 1),
+    did("browser_evaluate_script", {}, page("Not this"), 2),
+    said("browser_click", click, 105),
+  ]
+
+  it("names what it acts on from the page as the agent read it, under way and done", () => {
+    const [task] = buildThread(events).tasks.values()
+    expect(doingNow(task)).toBe("Click “Sign in”")
+    const thread = buildThread([
+      ...events,
+      did("browser_click", click, page("Sign out"), 3),
+    ])
+    expect(thread.screenshots.at(-1)?.label).toBe("#3 Click “Sign in”")
+    const last = [...thread.tasks.values()][0].entries.at(-1)
+    expect(last).toMatchObject({ step: { targets: ["Sign in"] } })
+  })
+})
+
 describe("a question to the user", () => {
   const asked = (
     n: number,
