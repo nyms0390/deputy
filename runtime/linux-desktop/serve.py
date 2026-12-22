@@ -1,4 +1,4 @@
-"""The runtime's way into a Linux desktop besides its display: file copies and commands, over HTTP on a Unix socket.
+"""The runtime's way into a Linux desktop besides its display: file copies, commands and its browser, over HTTP on a Unix socket.
 
 start.sh starts it as root with the socket's path and the user's name. The socket is root's alone to open, which only
 the runtime is among those that share its folder; each request is then served by a process of its own that has become
@@ -13,6 +13,9 @@ POST /commands {command, timeout} -> {state, exitCode, durationMs, output, outpu
                                    answers its exec.run: bash runs the command in the home folder, for `timeout` seconds
                                    at most. The headers come once it has started and the rest once it has ended. It is
                                    stopped when the runtime closes its side of the connection.
+POST /browser/open              -> {} once Chromium runs and can be driven, opened when it was not running
+POST /browser                   -> the headers, then the connection is the input and output of the browser tools' MCP
+                                   server (chrome-devtools-mcp), one JSON message a line; it ends with the connection
 
 What cannot be done returns 400 with {error}, which goes back to the agent."""
 
@@ -21,6 +24,7 @@ import ctypes
 import json
 import os
 import pwd
+import select
 import selectors
 import signal
 import socket
@@ -30,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
@@ -38,6 +43,8 @@ from urllib.parse import parse_qs, urlsplit
 # Of what a command prints, the end that is kept: more than the runtime shows the agent.
 OUTPUT_BYTES = 64 * 1024
 EXIT_POLL_SECONDS = 0.05  # how often a command is asked whether it has ended
+BROWSER_TOOLS = "/usr/local/lib/desktop/browser/build/src/bin/chrome-devtools-mcp.js"
+BROWSER_SECONDS = 25  # for Chromium to open
 REST_SECONDS = 0.2  # for what an ended command printed last, while a program it left running may print on
 
 
@@ -200,6 +207,52 @@ def run(command: str, timeout: float, connection: socket.socket, started: Callab
             "output": output.decode(errors="replace"), "outputTruncated": cut}
 
 
+def browser_address() -> str:
+    """Where Chromium takes DevTools connections: the port the image starts it with, on the desktop's own loopback."""
+    return f"http://127.0.0.1:{os.environ['CHROMIUM_PORT']}"
+
+
+def browser_runs() -> bool:
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with direct.open(f"{browser_address()}/json/version", timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def open_browser() -> dict:
+    """Open Chromium as the dock does, when it is not running. It stays open as any app the user opened."""
+    if browser_runs():
+        return {}
+    subprocess.Popen(["chromium"], cwd=os.path.expanduser("~"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    until = time.monotonic() + BROWSER_SECONDS
+    while time.monotonic() < until:
+        time.sleep(0.1)
+        if browser_runs():
+            return {}
+    raise Refused("Chromium did not open")
+
+
+def serve_browser_tools(connection: socket.socket, started: Callable[[], None]) -> None:
+    """Join the browser tools' server to the connection, for as long as the runtime keeps it."""
+    server = subprocess.Popen(
+        ["node", BROWSER_TOOLS, "--browserUrl", browser_address(), "--no-usage-statistics", "--no-performance-crux"],
+        cwd=os.path.expanduser("~"), env={**os.environ, "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"},
+        stdin=connection, stdout=connection, stderr=subprocess.DEVNULL,
+    )
+    try:
+        started()  # the server says nothing before it is asked, which the runtime does once it has the headers
+        closed = select.poll()
+        closed.register(connection, select.POLLRDHUP)
+        while server.poll() is None and not closed.poll(200):
+            pass
+    finally:
+        server.kill()
+        server.wait()
+
+
 class Handler(BaseHTTPRequestHandler):
     def _answer(self, status: int, data: bytes) -> None:
         self.send_response(status)
@@ -229,6 +282,10 @@ class Handler(BaseHTTPRequestHandler):
                     answer = json.dumps(write(query["path"][0], body)).encode()
                 case "POST", "/commands":
                     return self._command(**json.loads(body))
+                case "POST", "/browser/open":
+                    answer = json.dumps(open_browser()).encode()
+                case "POST", "/browser":
+                    return serve_browser_tools(self.connection, self._started)
                 case _:
                     return self._answer(404, b"")
         except OSError as error:  # not the user's to read or write, a disk that is full
@@ -239,11 +296,11 @@ class Handler(BaseHTTPRequestHandler):
         self._answer(200, answer)
 
     def _command(self, command: str, timeout: float) -> None:
-        def started() -> None:
-            self.send_response(200)
-            self.end_headers()  # no length: the answer ends with the connection
+        self.wfile.write(json.dumps(run(command, timeout, self.connection, self._started)).encode())
 
-        self.wfile.write(json.dumps(run(command, timeout, self.connection, started)).encode())
+    def _started(self) -> None:
+        self.send_response(200)
+        self.end_headers()  # no length: the answer ends with the connection
 
     do_GET = do_POST = do_PUT = _serve
 

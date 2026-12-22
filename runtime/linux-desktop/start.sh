@@ -11,8 +11,8 @@
 # once the desktop is up again. Both are root's alone to read and write, so the user "desktop" can neither answer nor
 # learn the token.
 #
-# The runtime copies files in and out and runs commands through desktop-<display number>.sock in the socket folder,
-# which serve.py serves as the user "desktop" and only root can open.
+# The runtime copies files in and out, runs commands and drives the browser through desktop-<display number>.sock in
+# the socket folder, which serve.py serves as the user "desktop" and only root can open.
 #
 # DISPLAY=auto takes the first display from :91 to :98 that no other desktop on the socket folder has, for the machines
 # of a pool, which are told apart by their display alone (start-vm.linux.example.sh); :99 stays outside them. A display

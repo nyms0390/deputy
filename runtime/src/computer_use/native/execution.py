@@ -3,23 +3,11 @@ with the screen after them."""
 
 from collections.abc import Awaitable, Callable
 
-from computer_use.desktop.commands import MAX_OUTPUT_CHARACTERS, PROGRAM_SECONDS, REPLY_MARGIN_SECONDS, report
+from computer_use.desktop.browser import BROWSER_SECONDS, page_report
+from computer_use.desktop.commands import PROGRAM_SECONDS, REPLY_MARGIN_SECONDS, report
 from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.native import HostError
 from computer_use.native.lease import Lease
-
-# The host's deadline for one browser call.
-BROWSER_SECONDS = 60
-
-
-def page_report(result: dict) -> str:
-    """What a browser call returned: its text, the start kept, where a page snapshot begins."""
-    text = "\n".join(block["text"] for block in result.get("content", []) if block.get("type") == "text").strip()
-    if len(text) > MAX_OUTPUT_CHARACTERS:
-        text = text[:MAX_OUTPUT_CHARACTERS] + "\n(Only the start is shown.)"
-    if result.get("isError"):
-        return f"The browser call failed.\n{text}"
-    return text or "Done."
 
 
 class Commands:
@@ -59,8 +47,6 @@ class Commands:
             return ActionResult(False, f"Outcome unknown: the call may have run ({error}).")
 
     async def browse(self, name: str, args: dict) -> ActionResult:
-        """A browser call's text alone: the screen comes once before the next model call (middleware.desktop), not after
-        each of several calls in one reply. A failed call, or one whose outcome is unknown, is a failure."""
         def send(target: dict) -> Awaitable[dict]:
             return self.lease.channel.call_tool(name, target, args, timeout=BROWSER_SECONDS + REPLY_MARGIN_SECONDS)
 

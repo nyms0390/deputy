@@ -16,8 +16,9 @@ from computer_use.computers import Status
 from computer_use.config import RunChoices
 from computer_use.native import HostError
 from computer_use.desktop.screen import capture
+from computer_use.desktop.browser import page_report
 from computer_use.desktop.commands import MAX_OUTPUT_CHARACTERS, PROGRAM_SECONDS, report
-from computer_use.native.execution import Commands, page_report
+from computer_use.native.execution import Commands
 from computer_use.native import lease as leases
 from computer_use.native.lease import Lease
 from computer_use.native.mcp import Connection, McpChannel, check_certificate
@@ -25,7 +26,7 @@ from computer_use.desktop.files import MAX_COPY_BYTES
 from computer_use.native.files import MAX_PIECED_BYTES, READ_BYTES, WRITE_BYTES, WindowsFiles
 from computer_use.tools.files import file_tools
 from computer_use.tools.commands import command_tools
-from computer_use.tools.native import CHROME, RETURNS, SNAPSHOT, browser_tools
+from computer_use.tools.browser import CHROME, RETURNS, SNAPSHOT, browser_tools
 
 from conftest import approval_file
 from conftest import run_turn, use_script
@@ -341,7 +342,7 @@ def test_a_channel_lists_the_hosts_tools_and_calls_one_by_its_name():
 
 
 def test_only_the_offered_browser_tools_are_given_and_those_that_act_ask_like_other_input(executor, control):
-    tools = {tool.name: tool.tool_call_schema for tool in browser_tools(LISTED, commands(Host(), control, executor)[0])}
+    tools = {tool.name: tool.tool_call_schema for tool in browser_tools(LISTED, commands(Host(), control, executor)[0], "windows")}
     assert set(tools) == {"browser_click", "browser_take_snapshot"}
     click, snapshot = tools["browser_click"], tools["browser_take_snapshot"]
     assert "needs_confirmation" in click["required"] and "consequence" in click["properties"]
@@ -352,7 +353,7 @@ def test_only_the_offered_browser_tools_are_given_and_those_that_act_ask_like_ot
 async def test_a_browser_call_goes_to_the_host_without_the_flags_and_says_what_the_page_did(executor, control):
     host = Host()
     run, lease = commands(host, control, executor)
-    [click, _] = browser_tools(LISTED, run)
+    [click, _] = browser_tools(LISTED, run, "windows")
     await lease.step()
     args = {"pageId": 1, "uid": "1_2", "includeSnapshot": None, "needs_confirmation": False, "consequence": None}
     runtime = SimpleNamespace(tool_call_id="c1")  # what the agent's tool node passes
@@ -452,7 +453,7 @@ async def test_opening_a_page_brings_its_snapshot(executor, control):
     host.call_tool = call_tool
     listed = [{"name": "browser_new_page", "description": "Open a page", "inputSchema": {
         "type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}]
-    [new_page] = browser_tools(listed, run)
+    [new_page] = browser_tools(listed, run, "windows")
     assert "The page's snapshot comes with the result." in new_page.description
     await lease.step()
     message = await new_page.coroutine(SimpleNamespace(tool_call_id="c1"), url="https://example.com",
@@ -741,6 +742,6 @@ async def test_a_task_copies_files_only_with_commands_and_a_working_folder(setti
 def test_browser_tools_say_what_the_host_leaves_out():
     """The Chrome they drive and that the screen follows a call, in the descriptions of the tools it holds for."""
     listed = [{"name": "browser_new_page", "description": "Open a page."}, {"name": "browser_click", "description": "Click."}]
-    tools = {tool.name: tool for tool in browser_tools(listed, None)}
+    tools = {tool.name: tool for tool in browser_tools(listed, None, "windows")}
     assert tools["browser_new_page"].description == f"Open a page. {SNAPSHOT} {CHROME} {RETURNS}"
     assert tools["browser_click"].description == f"Click. {RETURNS}"
