@@ -9,6 +9,7 @@ import type {
   Pending,
   RunEvent,
 } from "@/lib/api"
+import { snapshotIn, targetsOf } from "@/lib/browser-page"
 import { describeAction, formatDuration } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import type { Messages } from "@/locales/zh-Hant"
@@ -19,6 +20,7 @@ export type Step = {
   thought: string
   call?: ModelEvent["tool_calls"][number] // what the model asked for, before its result arrives
   action?: ActionEvent
+  targets?: string[] // the names of the page's elements a browser step acts on, as the agent had read them
   finished?: string[] // for a step of the plan reported done: what the plan calls each
   // It needed approval first (the composer asks: middleware/approvals.py): whether auto review looks at it first, as the
   // user had it when the step came up, and whether it has yet; how it was answered, by whom ("auto": auto review,
@@ -276,6 +278,8 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
   const handing: Extract<Item, { kind: "task" }>[] = []
   // Each task's latest step still waiting for its action.
   const open = new Map<Task, Step | null>()
+  // The page snapshots each task's browser tools returned, oldest first: where what its next steps act on is named.
+  const pages = new Map<Task, string[]>()
   // It waits for the user from `time` (a step asked of them, the desktop they have) until it goes on: after
   // `seconds`, by the runtime's count from when they took the desktop, or since it began waiting.
   const wait = (work: Task, time: number) => {
@@ -526,6 +530,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
           key,
           thought: event.text.trim(),
           call,
+          targets: targetsOf(call.args, pages.get(work) ?? []),
           ...(call.name === FINISH_STEP && {
             finished: (Array.isArray(call.args.steps)
               ? (call.args.steps as string[])
@@ -641,18 +646,22 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
         }
         const work = workOf(event)
         if (!work) break
+        const seen = pages.get(work) ?? []
+        const targets = targetsOf(event.args, seen)
         const step = open.get(work)
         if (step && !step.action && step.call?.name === event.tool) {
-          step.action = event
+          Object.assign(step, { action: event, targets })
         } else {
           work.entries.push({
             kind: "step",
             key,
-            step: { key, thought: "", action: event },
+            step: { key, thought: "", action: event, targets },
           })
         }
+        const snapshot = snapshotIn(event.tool, event.result)
+        if (snapshot) pages.set(work, [...seen, snapshot])
         open.set(work, null)
-        pushShots(thread, event, messages)
+        pushShots(thread, event, messages, targets)
         break
       }
       case "confirm": {
@@ -818,16 +827,28 @@ export function phasesOf(entries: TaskEntry[]): (TaskEntry | Phase)[] {
   return out
 }
 
-/** What a step does: the tool it ran, or was asked to, with its arguments. */
+/** What a step does: the tool it ran, or was asked to, with its arguments and the names of what it acts on. */
 export const stepTool = (step: Step) => ({
   tool: step.action?.tool ?? step.call?.name ?? "",
   args: step.action?.args ?? step.call?.args ?? {},
+  targets: step.targets ?? [],
 })
+
+/** What a step does, in a few words. */
+export function stepLabel(step: Step): string {
+  const { tool, args, targets } = stepTool(step)
+  return describeAction(tool, args, t().actions, targets).label
+}
 
 /** A step that failed: an error, not an action held back on purpose (which has its reason). */
 /** An action's images join the run's screenshots, which the viewer steps through, under the step's words. */
-function pushShots(thread: Thread, event: ActionEvent, messages: Messages) {
-  const label = `#${event.n} ${describeAction(event.tool, event.args, messages.actions).label}`
+function pushShots(
+  thread: Thread,
+  event: ActionEvent,
+  messages: Messages,
+  targets: string[] = []
+) {
+  const label = `#${event.n} ${describeAction(event.tool, event.args, messages.actions, targets).label}`
   for (const name of actionShots(event))
     thread.screenshots.push({ name, label })
 }
@@ -858,16 +879,16 @@ export function lastAsked(task: Task): string | null {
  * within its shortest time on show (`lately`, its key) is still said, so one over at once doesn't only flicker by.
  */
 export function doingNow(task: Task, lately: string | null = null): string {
-  const call = stepUnderWay(task)?.call
-  if (call?.name === ASK) return t().run.work.waiting.answer
-  if (call) return describeAction(call.name, call.args).label
+  const under = stepUnderWay(task)
+  if (under?.call?.name === ASK) return t().run.work.waiting.answer
+  if (under) return stepLabel(under)
   const last = task.entries.findLast((entry) => entry.kind === "step")
   const done =
     lately !== null && last?.kind === "step" && last.key === lately
-      ? last.step.call
+      ? last.step
       : null
-  return done && done.name !== ASK
-    ? describeAction(done.name, done.args).label
+  return done?.call && done.call.name !== ASK
+    ? stepLabel(done)
     : t().run.busy.model
 }
 

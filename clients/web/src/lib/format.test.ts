@@ -184,6 +184,99 @@ describe("a file copy step", () => {
   })
 })
 
+describe("a browser step", () => {
+  const label = (tool: string, args = {}, targets: string[] = [], say = en) =>
+    describeAction(`browser_${tool}`, args, say.actions, targets).label
+
+  it("names the element it acts on, where the page gave it a name", () => {
+    const fill = { uid: "2_2", value: "ana@example.com" }
+    expect(label("click", { uid: "2_4" }, ["Sign in"])).toBe("Click “Sign in”")
+    expect(label("click", { uid: "2_4", dblClick: true }, ["Q3"])).toBe(
+      "Double-click “Q3”"
+    )
+    expect(label("fill", fill, ["Email"])).toBe(
+      "Type “ana@example.com” in “Email”"
+    )
+    expect(label("click", { uid: "2_4" }, [""])).toBe("Click on the page")
+    expect(label("fill", fill)).toBe("Type “ana@example.com”")
+  })
+
+  it("names up to three fields of a form, of more two, and counts them when one is unknown", () => {
+    const form = (targets: string[]) =>
+      [en, zhHant].map((say) =>
+        label(
+          "fill_form",
+          { elements: targets.map((_, n) => ({ uid: `1_${n}`, value: "x" })) },
+          targets,
+          say as typeof en
+        )
+      )
+    expect(form(["Name", "Team", "Date"])).toEqual([
+      "Fill in “Name”, “Team”, “Date”",
+      "填寫「Name」「Team」「Date」",
+    ])
+    expect(form(["Name", "Team", "Date", "Site"])).toEqual([
+      "Fill in “Name”, “Team” and 2 more",
+      "填寫「Name」「Team」等 4 個欄位",
+    ])
+    expect(form(["Name", ""])).toEqual(["Fill in 2 fields", "填寫 2 個欄位"])
+  })
+
+  it("says a page by its site, and an address without one as it is", () => {
+    expect(label("new_page", { url: "https://example.com/a?b=c" })).toBe(
+      "Open example.com"
+    )
+    expect(
+      label("navigate_page", { type: "url", url: "http://10.0.0.1:81/x" })
+    ).toBe("Go to 10.0.0.1:81")
+    expect(label("new_page", { url: "about:blank" })).toBe("Open about:blank")
+    expect(label("navigate_page", { type: "back" })).toBe("Go back a page")
+  })
+
+  it("says what it waits for", () => {
+    expect(label("wait_for", { text: ["Welcome", "Error"] })).toBe(
+      "Wait for “Welcome” or “Error”"
+    )
+  })
+
+  it("joins the kinds of the other steps in a group's title", () => {
+    expect(
+      describeActions(
+        ["browser_new_page", "browser_navigate_page", "browser_click"]
+          .concat("left_click", "browser_fill_form", "browser_evaluate_script")
+          .map((tool) => ({ tool, args: {} }))
+      )
+    ).toBe("Opened pages, clicked, filled in forms, ran scripts")
+  })
+
+  it("opens on its call, without the tab's number and the approval, and its result", () => {
+    expect(
+      stepCode(
+        "browser_evaluate_script",
+        { pageId: 1, function: "() => 18", needs_confirmation: false },
+        "18\n"
+      )
+    ).toEqual({ code: "() => 18", output: "18" })
+    expect(
+      stepCode(
+        "browser_click",
+        {
+          pageId: 1,
+          uid: "2_4",
+          needs_confirmation: true,
+          consequence: "Pays",
+        },
+        "Error: gone\nTake a new snapshot.",
+        true
+      )
+    ).toEqual({ code: "uid: 2_4", output: "Take a new snapshot." })
+    expect(stepCode("browser_list_pages", {}, "1: example.com")).toEqual({
+      code: "",
+      output: "1: example.com",
+    })
+  })
+})
+
 describe("an OCR step", () => {
   it("says the file, its pages as ranges and where the text was saved", () => {
     expect(

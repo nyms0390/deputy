@@ -259,6 +259,29 @@ export const zhHant = {
       toComputer: (files: string) => `複製${spaced(files)}到電腦`,
       fromComputer: (files: string) => `從電腦複製${spaced(files).trimEnd()}`,
     },
+    // On a web page: its elements by their names there, "" for one without.
+    browser: {
+      open: (site: string) => `開啟${spaced(site).trimEnd()}`,
+      goTo: (site: string) => `前往${spaced(site).trimEnd()}`,
+      back: "回上一頁",
+      forward: "到下一頁",
+      reload: "重新載入頁面",
+      listTabs: "列出分頁",
+      switchTab: "切換分頁",
+      read: "讀取頁面",
+      waitFor: (texts: string[]) =>
+        `等待${texts.map((text) => `「${text}」`).join("或")}出現`,
+      click: (name: string, double: boolean) =>
+        `${double ? "雙擊" : "點擊"}${name ? `「${name}」` : "頁面"}`,
+      typeIn: (text: string, name: string) => `在「${name}」輸入「${text}」`,
+      fillIn: (names: string[], count: number) =>
+        `填寫${names.map((name) => `「${name}」`).join("")}` +
+        (count > names.length ? `等 ${count} 個欄位` : ""),
+      fillFields: (count: number) => `填寫 ${count} 個欄位`,
+      script: "在頁面執行程式碼",
+      accept: "接受對話框",
+      dismiss: "關閉對話框",
+    },
     // What a group of steps did, each kind once: "點擊、輸入文字、按鍵".
     kinds: {
       plan: "查看計劃",
@@ -276,6 +299,12 @@ export const zhHant = {
       copy: "複製檔案",
       view: "查看圖片",
       read: "辨識文字",
+      openPage: "開啟頁面",
+      readPage: "讀取頁面",
+      tab: "切換分頁",
+      form: "填寫表單",
+      script: "執行程式碼",
+      dialog: "回應對話框",
     },
     kindList: (kinds: string[]) => kinds.join("、"),
   },
