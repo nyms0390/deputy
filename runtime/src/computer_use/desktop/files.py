@@ -1,7 +1,7 @@
 """Computer files contract: the files on the computer an agent works on, for copies to and from the conversation's
 working folder (tools.files).
 
-WindowsFiles (native.files) goes through the Windows Tools host, and LinuxFiles (computers.linux_files) through the
+WindowsFiles (native.files) goes through the Windows Tools host, and LinuxFiles (computers.linux_desktop) through the
 socket a Linux desktop serves. A computer with neither has no copy tools."""
 
 from typing import Protocol

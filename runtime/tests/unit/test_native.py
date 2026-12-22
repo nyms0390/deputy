@@ -16,14 +16,16 @@ from computer_use.computers import Status
 from computer_use.config import RunChoices
 from computer_use.native import HostError
 from computer_use.desktop.screen import capture
-from computer_use.native.execution import MAX_OUTPUT_CHARACTERS, PROGRAM_SECONDS, Commands, page_report, report
+from computer_use.desktop.commands import MAX_OUTPUT_CHARACTERS, PROGRAM_SECONDS, report
+from computer_use.native.execution import Commands, page_report
 from computer_use.native import lease as leases
 from computer_use.native.lease import Lease
 from computer_use.native.mcp import Connection, McpChannel, check_certificate
 from computer_use.desktop.files import MAX_COPY_BYTES
 from computer_use.native.files import MAX_PIECED_BYTES, READ_BYTES, WRITE_BYTES, WindowsFiles
 from computer_use.tools.files import file_tools
-from computer_use.tools.native import CHROME, RETURNS, SNAPSHOT, browser_tools, command_tools
+from computer_use.tools.commands import command_tools
+from computer_use.tools.native import CHROME, RETURNS, SNAPSHOT, browser_tools
 
 from conftest import approval_file
 from conftest import run_turn, use_script
@@ -281,7 +283,7 @@ def test_a_report_says_how_the_command_ended():
 
 
 def test_a_command_can_be_held_for_approval_like_other_input(executor, control):
-    [tool] = command_tools(commands(Host(), control, executor)[0])
+    [tool] = command_tools(commands(Host(), control, executor)[0], "windows")
     schema = tool.tool_call_schema.model_json_schema()
     assert tool.name == "run_command" and "needs_confirmation" in schema["required"] and "consequence" in schema["properties"]
     assert schema["properties"]["timeout"]["maximum"] == 600 and schema["properties"]["command"]["maxLength"] == 32000

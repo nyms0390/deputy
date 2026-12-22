@@ -2,41 +2,14 @@
 with the screen after them."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 
-from computer_use.computers import ComputerError
+from computer_use.desktop.commands import MAX_OUTPUT_CHARACTERS, PROGRAM_SECONDS, REPLY_MARGIN_SECONDS, report
 from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.native import HostError
 from computer_use.native.lease import Lease
 
-# What a command printed, as the model reads it: its end, where the errors are.
-MAX_OUTPUT_CHARACTERS = 12_000
-# How much longer than the command's own deadline its reply is waited for.
-REPLY_MARGIN_SECONDS = 15
 # The host's deadline for one browser call.
 BROWSER_SECONDS = 60
-# How long the screen is watched for what a command opens to show; it is shown as soon as it has drawn.
-PROGRAM_SECONDS = 3.0
-
-
-def report(result: dict) -> str:
-    """How a command ended and what it printed."""
-    seconds = f"{result['durationMs'] / 1000:.1f} s"
-    match result["state"]:
-        case "timed_out":
-            first = f"Stopped after {seconds}: the command did not finish in time."
-        case "cancelled":
-            first = f"Stopped after {seconds}: the desktop changed hands."
-        case _ if result.get("error"):
-            first = f"The command could not be started: {result['error']}"
-        case _:
-            first = f"Exit code {result['exitCode']} after {seconds}."
-    output = result.get("output") or ""
-    cut = len(output) - MAX_OUTPUT_CHARACTERS
-    if cut > 0 or result.get("outputTruncated"):
-        output = output[-MAX_OUTPUT_CHARACTERS:]
-        first += " Only the end of its output is shown."
-    return f"{first}\n{output.rstrip()}" if output.strip() else f"{first}\n(no output)"
 
 
 def page_report(result: dict) -> str:
@@ -112,16 +85,9 @@ class Commands:
                 text, failed = f"Outcome unknown: {unknown} ({error}). Check before running it again.", True
             else:
                 text, failed = told(result), bool(result.get("isError"))
-            # Whatever the call did, the screen the model saw is no longer the one to compare with.
-            self.executor.clear_unchanged()
             if not shown:
-                self.executor.unshown = True
+                self.executor.acted_unshown()
                 return ActionResult(not failed, text)
-            try:
-                # What a command opens draws after it ends: shown once it has, not a look before.
-                shot = await self.executor.settled(PROGRAM_SECONDS) if opens else None
-                return replace(await self.executor.observe(text, shot), ok=True)
-            except ComputerError as error:
-                return ActionResult(True, f"{text}\nNo screenshot: {error}")
+            return await self.executor.acted(text, PROGRAM_SECONDS if opens else None)
         finally:  # an approval covers the one call it was given for
             self.executor.approved = False

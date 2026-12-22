@@ -32,6 +32,6 @@ COPY open-app /usr/local/bin/open-app
 # The apps' own looks: the icons and font of the desktop, a dark terminal, a tidy file manager (home/).
 COPY --chown=desktop:desktop home/ /home/desktop/
 RUN install -d -o desktop -g desktop /home/desktop/Documents /home/desktop/Downloads
-COPY files.py /usr/local/lib/desktop/files.py
+COPY serve.py /usr/local/lib/desktop/serve.py
 COPY start.sh /usr/local/bin/start-desktop
 CMD ["start-desktop"]

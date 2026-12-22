@@ -324,7 +324,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--computer", nargs="+", metavar="MODEL [EFFORT]",
                              help="the computer-use agent's model and effort")
         command.add_argument("--no-commands", action="store_true",
-                             help="mouse and keyboard only: no commands run on Windows")
+                             help="mouse and keyboard only: no commands run on the computer")
         command.add_argument("--desktop", metavar="ID",
                              help="a saved computer the goal names, connected as a task needs it (default: none "
                                   "named; with several saved, the agent names one)")
