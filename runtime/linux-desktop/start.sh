@@ -11,6 +11,9 @@
 # once the desktop is up again. Both are root's alone to read and write, so the user "desktop" can neither answer nor
 # learn the token.
 #
+# The runtime copies files in and out through files-<display number>.sock in the socket folder, which files.py serves
+# as the user "desktop" and only root can open.
+#
 # DISPLAY=auto takes the first display from :91 to :98 that no other desktop on the socket folder has, for the machines
 # of a pool, which are told apart by their display alone (start-vm.linux.example.sh); :99 stays outside them. A display
 # is a desktop's for as long as it runs: it holds a lock on it, in a folder of the socket folder that is root's alone.
@@ -47,6 +50,18 @@ fi
 install -d -m 700 "${clean%/*}"
 [ -d "$clean" ] || { rm -rf "$clean.new" && cp -a "$home" "$clean.new" && mv "$clean.new" "$clean"; }
 chown -R desktop:desktop "$clean"  # a copy from before the user id changed
+
+# The socket is made in root's own folder and then moved to its name, over whatever a user or a container that stopped
+# left there, so that no one can take the name first.
+serve_files() {
+  local made=$locks/files-$number.sock
+  rm -f "$made"
+  python3 -I /usr/local/lib/desktop/files.py "$made" desktop 9>&- &
+  files=$!
+  until [ -S "$made" ]; do kill -0 "$files" 2> /dev/null || return 1; sleep 0.1; done
+  until mv -fT "$made" "$sockets/files-$number.sock" 2> /dev/null; do rm -rf "$sockets/files-$number.sock"; done
+}
+serve_files || echo "the desktop's files are not served" >&2
 
 # The display admits holders of a cookie that only root has, and, by who they are, root and this desktop's user.
 rm -f "/tmp/.X$number-lock" "$sockets/X$number"  # left by a container that stopped
@@ -101,6 +116,7 @@ asked() {
 afresh || true  # a container started again keeps its last user's files
 desktop || true
 while kill -0 "$xvfb" 2> /dev/null; do
+  kill -0 "$files" 2> /dev/null || serve_files || true
   token=$(asked || true)
   if [ -n "$token" ] && [ "$token" != "$(cat "$done" 2> /dev/null || true)" ] && afresh && desktop; then
     answer=$(mktemp "$sockets/.fresh-$number.XXXXXX")

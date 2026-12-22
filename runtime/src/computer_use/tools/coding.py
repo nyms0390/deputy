@@ -115,8 +115,8 @@ def coding_tools(
         "Returns the exit code and what the commands printed, stdout and stderr together, cut in the middle when long. "
         "Commands still running when the timeout ends are stopped. A file in the folder that your reply links in "
         f"Markdown by its full path, such as [primes.txt](sandbox:{folder}/primes.txt), is one the user downloads from "
-        "there; a picture linked so is shown. On a Windows computer that has its command tools, the computer agent "
-        "can copy files and folders between that computer and this folder."
+        "there; a picture linked so is shown. On a Windows computer that has its command tools, or a Linux desktop "
+        "that shares its files, the computer agent can copy files and folders between that computer and this folder."
     ))
     async def bash(
         script: Annotated[str, Field(description="The commands, run with bash in your working folder.")],

@@ -4,7 +4,7 @@ FROM debian:trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        xvfb openbox tint2 lxterminal pcmanfm chromium hsetroot x11-utils x11-xserver-utils xauth papirus-icon-theme librsvg2-common picom wmctrl procps \
+        xvfb openbox tint2 lxterminal pcmanfm chromium hsetroot x11-utils x11-xserver-utils xauth papirus-icon-theme librsvg2-common picom wmctrl procps python3 \
         fonts-noto-core fonts-noto-cjk dbus-x11 ca-certificates \
     && rm -rf /var/lib/apt/lists/* /usr/share/icons/Papirus-Dark /usr/share/icons/Papirus-Light /usr/share/icons/ePapirus* \
     && useradd --create-home --shell /bin/bash desktop
@@ -32,5 +32,6 @@ COPY open-app /usr/local/bin/open-app
 # The apps' own looks: the icons and font of the desktop, a dark terminal, a tidy file manager (home/).
 COPY --chown=desktop:desktop home/ /home/desktop/
 RUN install -d -o desktop -g desktop /home/desktop/Documents /home/desktop/Downloads
+COPY files.py /usr/local/lib/desktop/files.py
 COPY start.sh /usr/local/bin/start-desktop
 CMD ["start-desktop"]

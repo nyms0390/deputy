@@ -104,6 +104,12 @@ class Executor:
         """Start counting afresh: the screen changed some other way, e.g. the user worked on it."""
         self.unchanged, self.repeats, self._last_unchanged = 0, 0, None
 
+    def acted_unshown(self) -> None:
+        """A tool call that acted on the computer without input or a screen, such as a file copy, has ended: its
+        approval is spent, and the screen is shown before the next model call."""
+        self.clear_unchanged()
+        self.unshown, self.approved = True, False
+
     async def shown(self) -> Frame | None:
         """The screen the next action is checked against: the one last given to the model, or a batch step's."""
         if isinstance(self._shown, Image.Image):

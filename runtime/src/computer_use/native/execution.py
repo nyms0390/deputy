@@ -62,9 +62,9 @@ class Commands:
         return await self._call(send, report, "the command may have run", opens=opens)
 
     async def quiet(self, command: str, timeout: int) -> dict | ActionResult:
-        """A command the runtime runs for a tool of its own (tools.native's file copies): its result as the host
+        """A command the runtime runs for a tool of its own (native.files' copies): its result as the host
         returned it, with no screen after it; or why it was not sent or its outcome is unknown. The caller ends its
-        tool call with `done`."""
+        tool call with the executor's `acted_unshown`."""
         return await self.host("exec.run", {"command": command, "timeoutMs": timeout * 1000}, timeout)
 
     def offers(self, method: str) -> bool:
@@ -84,13 +84,6 @@ class Commands:
             if not error.sent:
                 return ActionResult(False, f"Not executed: {error}")
             return ActionResult(False, f"Outcome unknown: the call may have run ({error}).")
-
-    def done(self) -> None:
-        """A tool call made of quiet commands has ended: its approval is spent, and the screen is shown before the
-        next model call, as after a browser call."""
-        self.executor.clear_unchanged()
-        self.executor.unshown = True
-        self.executor.approved = False
 
     async def browse(self, name: str, args: dict) -> ActionResult:
         """A browser call's text alone: the screen comes once before the next model call (middleware.desktop), not after

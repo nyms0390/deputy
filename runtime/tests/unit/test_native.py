@@ -20,9 +20,10 @@ from computer_use.native.execution import MAX_OUTPUT_CHARACTERS, PROGRAM_SECONDS
 from computer_use.native import lease as leases
 from computer_use.native.lease import Lease
 from computer_use.native.mcp import Connection, McpChannel, check_certificate
-from computer_use.tools.native import (
-    CHROME, MAX_COPY_BYTES, MAX_PIECED_BYTES, READ_BYTES, RETURNS, SNAPSHOT, WRITE_BYTES, browser_tools, command_tools, file_tools,
-)
+from computer_use.desktop.files import MAX_COPY_BYTES
+from computer_use.native.files import MAX_PIECED_BYTES, READ_BYTES, WRITE_BYTES, WindowsFiles
+from computer_use.tools.files import file_tools
+from computer_use.tools.native import CHROME, RETURNS, SNAPSHOT, browser_tools, command_tools
 
 from conftest import approval_file
 from conftest import run_turn, use_script
@@ -459,7 +460,7 @@ async def test_opening_a_page_brings_its_snapshot(executor, control):
 
 
 class Disk(Host):
-    """A host whose commands are the file copies' own (tools.native.file_tools), carried out on `files`, by full path,
+    """A host whose commands are the file copies' own (native.files.WindowsFiles), carried out on `files`, by full path,
     as PowerShell would: a path that is not absolute is in the user's profile folder."""
 
     HOME = "C:\\Users\\me"
@@ -529,7 +530,7 @@ class Disk(Host):
 async def copies(host, control, executor, code_runner) -> dict:
     run, lease = commands(host, control, executor)
     await lease.step()
-    tools = {each.name: each for each in file_tools(run, code_runner, "t1", "r1")}
+    tools = {each.name: each for each in file_tools(WindowsFiles(run), executor, code_runner, "t1", "r1")}
 
     async def call(name: str, **args):
         return await tools[name].ainvoke({"type": "tool_call", "id": "c1", "name": name,
@@ -563,7 +564,7 @@ async def test_a_file_is_copied_whole_from_the_computer_to_the_working_folder_an
 async def test_a_host_with_file_calls_moves_a_file_itself_with_no_command_for_each_piece(
     executor, control, code_runner, monkeypatch,
 ):
-    monkeypatch.setattr("computer_use.tools.native.FILE_BYTES", 40_000)
+    monkeypatch.setattr("computer_use.native.files.FILE_BYTES", 40_000)
     report = bytes(range(256)) * 400  # 102,400 bytes: three pieces each way
     host = Disk(**{"report.pdf": report, "empty.txt": b""})
     host.capabilities = ["describe", "exec.run", "file.read", "file.write"]
@@ -587,8 +588,8 @@ async def test_a_host_with_file_calls_moves_a_file_itself_with_no_command_for_ea
 async def test_a_call_takes_more_when_the_host_moves_files_itself_and_its_description_says_how_much(
     executor, control, code_runner, monkeypatch,
 ):
-    monkeypatch.setattr("computer_use.tools.native.MAX_PIECED_BYTES", 1000)
-    monkeypatch.setattr("computer_use.tools.native.MAX_COPY_BYTES", 5000)
+    monkeypatch.setattr("computer_use.native.files.MAX_PIECED_BYTES", 1000)
+    monkeypatch.setattr("computer_use.native.files.MAX_COPY_BYTES", 5000)
     code_runner.files["out.bin"] = b"y" * 3000
 
     async def tried(capabilities: list[str]) -> tuple:
@@ -608,7 +609,7 @@ async def test_the_copy_tools_state_the_limit_of_the_host_the_task_has(executor,
         host.capabilities = capabilities
         run, lease = commands(host, control, executor)
         await lease.step()
-        return [each.description for each in file_tools(run, code_runner, "t1", "r1")]
+        return [each.description for each in file_tools(WindowsFiles(run), executor, code_runner, "t1", "r1")]
 
     assert all("100 files a call, 100.0 MB in all" in text for text in await described(["exec.run", "file.read", "file.write"]))
     assert all("100 files a call, 20.0 MB in all" in text for text in await described(["exec.run"]))
@@ -620,7 +621,7 @@ async def test_the_copy_tools_state_the_limit_of_the_host_the_task_has(executor,
     await lease.start()
     try:
         assert lease.target is None
-        assert all("100.0 MB in all" in each.description for each in file_tools(run, code_runner, "t1", "r1"))
+        assert all("100.0 MB in all" in each.description for each in file_tools(WindowsFiles(run), executor, code_runner, "t1", "r1"))
     finally:
         await lease.close()
     assert (MAX_COPY_BYTES, MAX_PIECED_BYTES) == (100 * 2**20, 20 * 2**20)
@@ -630,7 +631,7 @@ async def test_a_copy_that_cannot_be_made_says_why_and_leaves_nothing(executor, 
     host = Disk(**{"big.bin": b"x" * 2000, "notes.txt": b"notes"})
     host.folders.add("C:\\Users\\me\\Desktop")
     copy = await copies(host, control, executor, code_runner)
-    monkeypatch.setattr("computer_use.tools.native.MAX_PIECED_BYTES", 1000)
+    monkeypatch.setattr("computer_use.native.files.MAX_PIECED_BYTES", 1000)
     code_runner.files.update({"big.csv": b"y" * 2000, "small.csv": b"1,2"})
 
     missing = await copy["copy_to_folder"](paths=["gone.txt"])
@@ -689,8 +690,8 @@ async def test_a_call_copies_nothing_when_the_files_are_too_many_too_large_or_la
     host = Disk(**{"A\\same.txt": b"a" * 600, "B\\same.txt": b"b" * 700, "C\\1.txt": b"1", "C\\2.txt": b"2", "C\\3.txt": b"3"})
     host.folders |= {"C:\\Users\\me\\A", "C:\\Users\\me\\B", "C:\\Users\\me\\C"}
     copy = await copies(host, control, executor, code_runner)
-    monkeypatch.setattr("computer_use.tools.native.MAX_PIECED_BYTES", 1000)
-    monkeypatch.setattr("computer_use.tools.native.MAX_COPY_FILES", 2)
+    monkeypatch.setattr("computer_use.native.files.MAX_PIECED_BYTES", 1000)
+    monkeypatch.setattr("computer_use.tools.files.MAX_COPY_FILES", 2)
 
     heavy = await copy["copy_to_folder"](paths=["A", "B"])
     many = await copy["copy_to_folder"](paths=["C"])
