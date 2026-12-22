@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The display $DISPLAY names (:99 unless set, so a second desktop beside the first takes another) on the socket folder
+# The display $DISPLAY names (:99 unless set; compose sets auto, below) on the socket folder
 # it shares with the runtime, then the desktop's own programs, run as the user "desktop". Other desktops may share that
 # folder too, so the display takes only root (the runtime, and this script) and this desktop's own user, who has a user
 # id of its own for that (2000 + the display's number), so that no other desktop's user is this one.
@@ -12,7 +12,7 @@
 # learn the token.
 #
 # DISPLAY=auto takes the first display from :91 to :98 that no other desktop on the socket folder has, for the machines
-# of a pool, which are told apart by their display alone (start-vm.linux.example.sh); :99 stays the default's. A display
+# of a pool, which are told apart by their display alone (start-vm.linux.example.sh); :99 stays outside them. A display
 # is a desktop's for as long as it runs: it holds a lock on it, in a folder of the socket folder that is root's alone.
 set -euo pipefail
 

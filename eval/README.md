@@ -73,7 +73,7 @@ Before each task, `run` checks that the desktop is connected, available and matc
 
 ### On Linux
 
-Start the Linux desktop (`docker compose --profile linux up -d` in `runtime/`), save it as an x11 computer and connect it, then run the Linux tasks on it:
+Start the Linux desktop (`docker compose --profile linux up -d` in `runtime/`), save it as an x11 computer at `:91` and connect it, then run the Linux tasks on it:
 
 ```bash
 export CU_EVAL_DESKTOP=linux        # the saved computer's id, when more than one is connected
@@ -81,7 +81,7 @@ eval/ev reset --accept              # once: the clean desktop is the dock on its
 eval/ev run count-linux web-form-linux --trials 3
 ```
 
-The setup runs in the container `computer-use-linux-desktop-1`; set `CU_EVAL_CONTAINER` for another, such as a second desktop started with `DISPLAY=:98`.
+The setup runs in the container `computer-use-linux-vm-1`, which is the desktop on `:91` when only one runs; set `CU_EVAL_CONTAINER` for another.
 
 Close unrelated windows yourself before testing. If only the wallpaper changed, update the baseline with `eval/ev reset --accept`.
 

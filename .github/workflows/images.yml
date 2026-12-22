@@ -59,7 +59,7 @@ jobs:
             .services.runtime.image = strenv(images) + "/runtime:" + strenv(GITHUB_REF_NAME) |
             .services["code-runner"].image = strenv(images) + "/code-runner:" + strenv(GITHUB_REF_NAME) |
             .services.web.image = strenv(images) + "/web:" + strenv(GITHUB_REF_NAME) |
-            .services["linux-desktop"].image = strenv(images) + "/linux-desktop:" + strenv(GITHUB_REF_NAME)' compose.yaml
+            .services["linux-vm"].image = strenv(images) + "/linux-desktop:" + strenv(GITHUB_REF_NAME)' compose.yaml
           MONGO_ROOT_PASSWORD=x MONGO_RUNTIME_PASSWORD=x docker compose config --quiet
           tar -czf "$RUNNER_TEMP/deploy.tar.gz" --transform "s|^|${GITHUB_REPOSITORY#*/}/|" compose.yaml .env.example mongo
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/deploy.tar.gz" --verify-tag --title "$GITHUB_REF_NAME" --notes-from-tag
