@@ -47,7 +47,7 @@ WINSETUP = EVAL / "winsetup.py"  # sent to the container, which only sees runtim
 TASKS_FILE = EVAL / "tasks.jsonl"
 RUNTIME = EVAL.parent / "runtime"
 # The Linux desktop's container, where a Linux task's setup runs as its user.
-LINUX_CONTAINER = os.environ.get("CU_EVAL_CONTAINER") or "computer-use-linux-desktop-1"
+LINUX_CONTAINER = os.environ.get("CU_EVAL_CONTAINER") or "computer-use-linux-vm-1"
 SYSTEMS = ("windows", "linux")
 # The eval's own server, running the version it tests beside the one the web page uses; compose.yaml publishes it.
 EVAL_PORT = 8001

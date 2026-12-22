@@ -61,7 +61,7 @@ services:
       - ./data:/app/data  # screenshots, attached files and each computer's control state, readable from the Mac
       - code-runner:/run/code-runner  # the code runner's socket
       - rdp-certs:/root/.config/freerdp  # RDP hosts' certificates, trusted on first use, kept across rebuilds
-      - x11:/tmp/.X11-unix  # the Linux desktop's display, :99
+      - x11:/tmp/.X11-unix  # the Linux desktops' displays, :91 on
     depends_on:
       mongo: {condition: service_healthy}
 
@@ -74,28 +74,24 @@ services:
       - "${CU_BIND:-127.0.0.1}:8080:80"
     depends_on: [runtime]
 
-  # A Linux desktop the agent can work on, with a dock of Chromium, a terminal and a file manager: save it with the CLI
-  # as a computer of kind x11 at display :99 (runtime/README.md). Only its display is shared with the runtime; its own
-  # network reaches the internet, not the runtime or the database.
-  # Started with `docker compose --profile linux up -d`.
-  linux-desktop:
+  # Linux desktops the agent can work on, with a dock of Chromium, a terminal and a file manager: CU_VM_COUNT of them
+  # (one when unset), each on the first free display from :91. They are a pool's machines (CU_VM_COUNT, and no
+  # CU_VM_USERNAME; start-vm.linux.example.sh), or else saved with the CLI as computers of kind x11 (runtime/README.md).
+  # Only their displays are shared with the runtime; their own network reaches the internet, not the runtime or the
+  # database. Started with `docker compose --profile linux up -d`.
+  linux-vm:
     build: linux-desktop
     image: computer-use-linux-desktop:local
     profiles: [linux]
     init: true
     networks: [desktop]
-    volumes:
-      - x11:/tmp/.X11-unix
-    restart: unless-stopped
-
-  # The machines of a pool of Linux desktops (CU_VM_COUNT, and no CU_VM_USERNAME): CU_VM_COUNT desktops, each on the
-  # first free display from :91, which start-vm.linux.example.sh tells the runtime.
-  linux-vm:
-    extends: linux-desktop  # the same image, built the same way
     environment:
       DISPLAY: auto
+    volumes:
+      - x11:/tmp/.X11-unix
     deploy:
-      replicas: ${CU_VM_COUNT:-0}
+      replicas: ${CU_VM_COUNT:-1}
+    restart: unless-stopped
 
   # Isolated code runner: no network, runtime files or secrets.
   # The shared socket carries requests; working folders live on the workspace volume.

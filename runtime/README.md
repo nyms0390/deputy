@@ -52,12 +52,14 @@ Several can be connected at once, each with one task at a time; a message can na
 domain) or as an X display (a Linux desktop). Passwords are sealed with `CU_SECRET_KEY` and never sent back; without
 the key, computers save without them. Changing a computer's address or user drops its saved password.
 
-- **A Linux desktop:** `docker compose --profile linux up -d` starts one, with a dock of Chromium, a terminal and a file
-  manager. The page adds Remote Desktop computers only, so save it with the CLI:
-  `computer-use save-desktop linux --name Linux --kind x11 --address :99`. Only its display is shared with the runtime,
-  and it admits only the runtime and the desktop's own user, not other desktops beside it; its own network does not
-  reach the runtime or the database. A second one beside it takes another display:
-  `docker compose run -d -e DISPLAY=:89 linux-desktop`, saved at address `:89` (`:91` to `:98` are a pool's).
+- **A Linux desktop:** `docker compose --profile linux up -d` starts one (service `linux-vm`; `CU_VM_COUNT` of them
+  when set), with a dock of Chromium, a terminal and a file manager, on display `:91`. Without a pool, save it with the
+  CLI, as the page adds Remote Desktop computers only:
+  `computer-use save-desktop linux --name Linux --kind x11 --address :91` (remove it before turning a Linux pool on:
+  `:91` is then VM 1). Only its display is shared with the runtime, and it admits only the runtime and the desktop's
+  own user, not other desktops beside it; its own network does not reach the runtime or the database. `CU_VM_COUNT=0`
+  starts none. One beside a Windows pool, or a second one: `docker compose run -d -e DISPLAY=:99 linux-vm`, saved at
+  `:99`. An install that had the former `linux-desktop` service drops its container with `up -d --remove-orphans`.
 - **A computer for every user:** "Share with everyone" in a computer's form, or `computer-use save-desktop <id> …
   --shared`, offers a saved computer to all users, who see it among their own. One user has it at a time: from their
   first task on it, or from connecting it, until they disconnect it or leave it unused for 15 minutes,
@@ -104,7 +106,7 @@ the key, computers save without them. Changing a computer's address or user drop
   maps machine N to display `:9N`, and `docker compose --profile linux up -d` starts `CU_VM_COUNT` desktops for them
   (service `linux-vm`, up to 8), each on the first free display from `:91`, again whenever the stack starts; after
   lowering the count, `up -d --force-recreate linux-vm` closes the gaps. It starts them for a Windows pool as well, so
-  leave out `--profile linux` there. A restart of the runtime leaves started machines as they are. The agents are not offered the machines one by
+  leave out `--profile linux` there (see above for one Linux desktop beside it). A restart of the runtime leaves started machines as they are. The agents are not offered the machines one by
   one: they see the pool as one computer, id `vm`, and the runtime gives a task that names it the machine its user
   already has, else one that is started and nobody's; when there is none, the task does not start and the agent is
   told so. The page and the CLI list every machine, and a machine the user's message names is used as named. No
