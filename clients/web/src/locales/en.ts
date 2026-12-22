@@ -224,6 +224,14 @@ export const en: Messages = {
         `Read text in ${path}${pages ? `, pages ${pages}` : ""}${saved ? `, saved to ${saved}` : ""}`,
     },
     ocrScreen: "Read text on the screen",
+    copy: {
+      all: "all files",
+      files: (names, count) =>
+        names.join(", ") +
+        (count > names.length ? ` and ${count - names.length} more` : ""),
+      toComputer: (files) => `Copy ${files} to the computer`,
+      fromComputer: (files) => `Copy ${files} from the computer`,
+    },
     // What a group of steps did, each kind once: "Clicked, typed text, pressed keys".
     kinds: {
       plan: "read the plan",
@@ -238,6 +246,7 @@ export const en: Messages = {
       takeover: "asked you to take over",
       run: "ran commands",
       write: "wrote files",
+      copy: "copied files",
       view: "looked at images",
       read: "read text",
     },

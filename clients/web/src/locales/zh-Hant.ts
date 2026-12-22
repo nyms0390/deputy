@@ -13,6 +13,12 @@ const SCROLL: Record<string, string> = {
   right: "向右",
 }
 
+// A space between Chinese and what is not, at either end of words put into a sentence.
+const spaced = (words: string) =>
+  words
+    .replace(/^(?!\p{Script=Han})/u, " ")
+    .replace(/(?<!\p{Script=Han})$/u, " ")
+
 export const zhHant = {
   common: {
     close: "關閉",
@@ -245,6 +251,14 @@ export const zhHant = {
         `辨識 ${path} 的文字${pages ? `，第 ${pages} 頁` : ""}${saved ? `，存到 ${saved}` : ""}`,
     },
     ocrScreen: "辨識畫面文字",
+    // Files between the computer and the conversation: the names shown, of how many in all.
+    copy: {
+      all: "所有檔案",
+      files: (names: string[], count: number) =>
+        names.join("、") + (count > names.length ? ` 等 ${count} 個項目` : ""),
+      toComputer: (files: string) => `複製${spaced(files)}到電腦`,
+      fromComputer: (files: string) => `從電腦複製${spaced(files).trimEnd()}`,
+    },
     // What a group of steps did, each kind once: "點擊、輸入文字、按鍵".
     kinds: {
       plan: "查看計劃",
@@ -259,6 +273,7 @@ export const zhHant = {
       takeover: "請你接管",
       run: "執行指令",
       write: "寫入檔案",
+      copy: "複製檔案",
       view: "查看圖片",
       read: "辨識文字",
     },

@@ -6,6 +6,7 @@ import {
   CheckCircleIcon,
   ClickIcon,
   ClockIcon,
+  CopyIcon,
   CursorPositionIcon,
   DocumentIcon,
   DragIcon,
@@ -52,8 +53,21 @@ const keys = (text: unknown) =>
 
 // A path as the working folder holds it: without the folder's own path, which an agent may write in front.
 function inFolder(path: string): string {
-  return path.replace(/^\/workspace\/[^/]+\//, "")
+  return path.replace(/^\/workspace\/[^/]+(\/|$)/, "")
 }
+
+// The files and folders a call names; one recorded before it took several has one path.
+function pathsOf(args: Args): string[] {
+  const paths = Array.isArray(args.paths) ? args.paths : [args.path ?? ""]
+  return paths.map(String)
+}
+
+// A file or folder by its own name, without the folders it is in, written the Windows way or the Linux one; "" for the
+// working folder itself, which has none to show.
+const nameOf = (path: string) =>
+  inFolder(path)
+    .split(/[\\/]/)
+    .findLast((part) => part && part !== ".") ?? ""
 
 // A call as the agent made it, an argument a line, its pages as ranges; arguments left out are not shown.
 function callLines(args: Args): string {
@@ -181,12 +195,27 @@ export function describeAction(
       }
     // Several files, or the pages of a PDF; a call recorded before it took several has one path.
     case "view_image": {
-      const paths = Array.isArray(args.paths)
-        ? args.paths.map((path) => inFolder(String(path)))
-        : [inFolder(String(args.path ?? ""))]
+      const paths = pathsOf(args).map(inFolder)
       return {
         icon: ScreenshotIcon,
         label: say.code.view(paths.join(", "), pageRanges(args.pages)),
+      }
+    }
+    // Files copied between the computer and the conversation's folder: their names, and which way they went. Up to three
+    // are named; of more, two and how many are left.
+    case "copy_from_folder":
+    case "copy_to_folder": {
+      const names = pathsOf(args).map((path) => nameOf(path) || say.copy.all)
+      const files = say.copy.files(
+        names.length > 3 ? names.slice(0, 2) : names,
+        names.length
+      )
+      return {
+        icon: CopyIcon,
+        label:
+          tool === "copy_from_folder"
+            ? say.copy.toComputer(files)
+            : say.copy.fromComputer(files),
       }
     }
     // OCR (tools/ocr.py): of a file in the working folder, by its pages and where the text went, or of the screen.
@@ -233,6 +262,9 @@ const KINDS: Record<string, keyof ReturnType<typeof t>["actions"]["kinds"]> = {
   wait: "wait",
   request_takeover: "takeover",
   bash: "run",
+  run_command: "run",
+  copy_from_folder: "copy",
+  copy_to_folder: "copy",
   write_file: "write",
   view_image: "view",
   ocr: "read",
@@ -260,7 +292,7 @@ function afterFirstLine(text: string) {
   return end < 0 ? "" : text.slice(end + 1)
 }
 
-/** Command output, written file, text read or the call made for the code, OCR and image steps. Omit exit code 0;
+/** Command output, written file, text read or the call made for the code, OCR, image and file copy steps. Omit exit code 0;
  * keep nonzero codes at the start. A failed command's first line is its error, shown apart, so only what it printed
  * after follows. Other steps have no code details. */
 export function stepCode(
@@ -284,6 +316,16 @@ export function stepCode(
     case "ocr":
       return {
         code: callLines(args),
+        output: (failed
+          ? afterFirstLine(output ?? "")
+          : (output ?? "")
+        ).trimEnd(),
+      }
+    // The full paths, then where each copy is, or after a failure those copied before it.
+    case "copy_from_folder":
+    case "copy_to_folder":
+      return {
+        code: callLines({ paths: pathsOf(args), to: args.to }),
         output: (failed
           ? afterFirstLine(output ?? "")
           : (output ?? "")
