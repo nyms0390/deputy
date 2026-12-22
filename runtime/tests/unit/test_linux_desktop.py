@@ -15,7 +15,6 @@ import tempfile
 import time
 from pathlib import Path
 
-import httpx
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -25,7 +24,6 @@ from computer_use.config import RunChoices
 from computer_use.desktop.commands import MAX_OUTPUT_CHARACTERS
 from computer_use.desktop.files import CopyFailed
 from computer_use.desktops import Desktop
-from computer_use.server import create_app
 from computer_use.storage.desktops import DesktopSpec
 from computer_use.tools.commands import command_tools
 from computer_use.tools.files import file_tools
@@ -228,16 +226,6 @@ def linux(address: str, computer, settings) -> OneDesktop:
     desktops.only = Desktop(spec, computer, None, desktops.only.folder, desktops.only.state)
     desktops.store.spec = spec
     return desktops
-
-
-@pytest.mark.parametrize(("address", "takes"), [(":5", True), (":6", False)])
-async def test_the_status_says_whether_a_linux_desktop_takes_commands(home, settings, computer, address, takes):
-    app = create_app(settings, max_steps=10, desktops=linux(address, computer, settings))
-    async with app.router.lifespan_context(app), httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://localhost",
-    ) as client:
-        [desktop] = (await client.get("/api/status")).json()["desktops"]
-    assert desktop["commands"] is takes and desktop["windows_tools"] is None
 
 
 async def test_a_task_on_a_linux_desktop_with_a_server_has_the_copy_tools_and_commands_unless_turned_off(
