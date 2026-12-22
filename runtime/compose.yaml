@@ -77,8 +77,8 @@ services:
   # Linux desktops the agent can work on, with a dock of Chromium, a terminal and a file manager: CU_VM_COUNT of them
   # (one when unset), each on the first free display from :91. They are a pool's machines (CU_VM_COUNT, and no
   # CU_VM_USERNAME; start-vm.linux.example.sh), or else saved with the CLI as computers of kind x11 (runtime/README.md).
-  # Only their displays, and a socket for file copies and commands, are shared with the runtime; their own network
-  # reaches the internet, not the runtime or the database. Started with `docker compose --profile linux up -d`.
+  # Only their displays, and a socket for file copies, commands and browser calls, are shared with the runtime; their
+  # own network reaches the internet, not the runtime or the database. Started with `docker compose --profile linux up -d`.
   linux-vm:
     build: linux-desktop
     image: computer-use-linux-desktop:local

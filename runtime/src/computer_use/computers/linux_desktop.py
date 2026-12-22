@@ -16,7 +16,8 @@ from computer_use.desktop.control import Control
 from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.desktop.files import COPY_SECONDS, MAX_COPY_BYTES, CopyFailed, stopped
 
-# How often a running command's desktop is looked at for the user having taken it: the command is stopped this soon after.
+# How often the desktop is looked at for the user having taken it, while a command or browser call runs: that is stopped
+# this soon after.
 TAKEN_POLL_SECONDS = 0.25
 
 
@@ -133,13 +134,17 @@ class LinuxCommands:
 
 
 class Refused(Exception):
-    """A command the desktop's server did not start."""
+    """What the desktop's server did not start."""
+
+
+async def until_taken(control: Control) -> None:
+    while control.read().allows_input("agent"):
+        await asyncio.sleep(TAKEN_POLL_SECONDS)
 
 
 async def stop_once_taken(control: Control, answer: httpx.Response) -> None:
     """Close the runtime's side of the connection once the agent no longer has the desktop: the server then stops the
     command and still answers with what it printed."""
-    while control.read().allows_input("agent"):
-        await asyncio.sleep(TAKEN_POLL_SECONDS)
+    await until_taken(control)
     with suppress(OSError):  # it ended meanwhile
         answer.extensions["network_stream"].get_extra_info("socket").shutdown(socket.SHUT_WR)

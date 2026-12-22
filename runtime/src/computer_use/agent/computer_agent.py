@@ -15,6 +15,7 @@ from computer_use.agent.review import Verdict, action_records, review_step
 from computer_use.agent.subagent import Result, Subagent, TaskContext
 from computer_use.agent.trajectory import Trajectory
 from computer_use.computers import ComputerError
+from computer_use.computers.linux_browser import LinuxBrowser
 from computer_use.computers.linux_desktop import DesktopSocket, LinuxCommands, LinuxFiles
 from computer_use.config import Approvals
 from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, DesktopBusy, RunLock, release_input
@@ -43,8 +44,8 @@ from computer_use.tools.commands import command_tools
 from computer_use.tools.common import image_block
 from computer_use.tools.desktop import content, desktop_tools, takeover_tool
 from computer_use.sandbox import CodeRunner
+from computer_use.tools.browser import browser_tools
 from computer_use.tools.files import file_tools
-from computer_use.tools.native import browser_tools
 from computer_use.tools.ocr import ocr_tools
 
 
@@ -111,6 +112,8 @@ class ComputerAgent(Subagent):
         self.control = desktop.control
         self.judge = judge
         self.windows = desktop.tools if context.choices.commands else None
+        linux = DesktopSocket(desktop.spec.address) if desktop.spec.kind == "x11" else None
+        self.linux = linux if linux is not None and linux.served() else None
         self.ocr = ocr
         # Read per step, so a change the user makes mid-run applies.
         self.approvals = approvals
@@ -168,11 +171,14 @@ class ComputerAgent(Subagent):
             return await review_step(build_chat_model(reviewer, settings), context, step, png, sources)
 
         executor = Executor(self.computer, self.control, self.judge)  # fresh for each task, so nothing carries over
+        commands = self.context.choices.commands
+        browser = LinuxBrowser(self.linux, executor) if self.linux is not None and commands else None
         try:
             if self.windows is not None:
                 await self.windows.start()
             # After the lease is taken: the host lists its browser tools only to the lease's holder.
-            tools, guard = self._equipped(executor, told, review, await self._host_tools())
+            listed = await (self._host_tools() if browser is None else browser.listed())
+            tools, guard = self._equipped(executor, told, review, listed, browser)
             start = HumanMessage(content=content(await executor.observe(f"{text}\n\n{FIRST_SCREEN}")))
             await self.log.input(start, "observe")
             choice = chosen(settings, self.agent, agents)
@@ -187,6 +193,8 @@ class ComputerAgent(Subagent):
             return reply, await self._after(executor)
         finally:  # let go of whatever the task left held down, after its last screen
             await release_input(self.control, self.computer, "agent")
+            if browser is not None:
+                browser.close()
             if self.windows is not None:
                 await self.windows.close()
 
@@ -201,13 +209,13 @@ class ComputerAgent(Subagent):
 
     def _equipped(
         self, executor: Executor, told: Inbox, review: Callable[[str, bytes | None], Awaitable[Verdict]],
-        listed: list[dict],
+        listed: list[dict], browser: LinuxBrowser | None,
     ) -> tuple[list[BaseTool], DesktopMiddleware]:
         """A task's tools, and the guard that holds, stops and re-observes around them."""
         settings = self.context.settings
         confirm = Confirmations(self.desktop.approvals, self.control, executor, self.log, review,
                                 lambda: self.approvals() == "auto")
-        native, files = self._on_the_computer(executor, listed)
+        native, files = self._on_the_computer(executor, listed, browser)
         if self.runner is not None and files is not None:
             native += file_tools(files, executor, self.runner, self.context.thread, self.log.run)
         reading = ocr_tools(executor, self.ocr) if self.ocr else []
@@ -219,16 +227,21 @@ class ComputerAgent(Subagent):
         return tools, DesktopMiddleware(executor, self.control, self.log, settings.web_url, confirm, told,
                                         self.desktop.spec.name)
 
-    def _on_the_computer(self, executor: Executor, listed: list[dict]) -> tuple[list[BaseTool], ComputerFiles | None]:
+    def _on_the_computer(
+        self, executor: Executor, listed: list[dict], browser: LinuxBrowser | None,
+    ) -> tuple[list[BaseTool], ComputerFiles | None]:
         """The tools that act on the computer without its mouse and keyboard, and its files, for copies: none on one
         with no way to them."""
         if self.windows is not None:
             commands = Commands(self.windows, executor)
-            return [*command_tools(commands, "windows"), *browser_tools(listed, commands)], WindowsFiles(commands)
-        if self.desktop.spec.kind != "x11" or not (socket := DesktopSocket(self.desktop.spec.address)).served():
+            return [*command_tools(commands, "windows"), *browser_tools(listed, commands, "windows")], WindowsFiles(commands)
+        if self.linux is None:
             return [], None
-        allowed = self.context.choices.commands
-        return command_tools(LinuxCommands(socket, executor), "linux") if allowed else [], LinuxFiles(socket, executor)
+        files = LinuxFiles(self.linux, executor)
+        if browser is None:  # the user turned commands off
+            return [], files
+        commands = LinuxCommands(self.linux, executor)
+        return [*command_tools(commands, "linux"), *browser_tools(listed, browser, "linux")], files
 
     async def _after(self, executor: Executor) -> ActionResult:
         try:

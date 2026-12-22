@@ -17,3 +17,4 @@ own commit message should still say so when it is written.
 | #39 | computer.listed_computers' sentence on the pool of virtual machines (one id for all of them, which machine a task gets, when its disk is replaced); computer.no_vm_free; desktop_offline's and desktop_not_reset's detail for a machine that is not started | 2026-12-18 |
 | #45 | copy_to_folder and copy_from_folder offered on Linux desktops ("home folder" for relative paths); bash's sentence on which computers can exchange files with the working folder | 2026-12-22 |
 | #47 | run_command offered on Linux desktops: its description there and "bash" for its command | 2026-12-22 |
+| #48 | browser_* tools offered on Linux desktops: the sentence on which browser they drive there, and the results for a call with no answer and for pages that cannot be reached | 2026-12-22 |
