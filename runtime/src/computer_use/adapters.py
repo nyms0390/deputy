@@ -75,11 +75,14 @@ def build_vms(settings: Settings) -> VmPool | None:
     """The deployment's pool of virtual machines; None when it has none."""
     if not settings.vm_count:
         return None
-    if settings.vm_command is None or not settings.vm_username or settings.vm_password is None:
-        raise ValueError("CU_VM_COUNT needs CU_VM_COMMAND, CU_VM_USERNAME and CU_VM_PASSWORD")
+    if settings.vm_command is None:
+        raise ValueError("CU_VM_COUNT needs CU_VM_COMMAND")
+    password = settings.vm_password.get_secret_value() if settings.vm_password else ""
+    if bool(settings.vm_username) != bool(password):  # Windows needs both; Linux desktops neither
+        raise ValueError("CU_VM_USERNAME and CU_VM_PASSWORD go together")
     sealer = Sealer(settings.secret_key.get_secret_value()) if settings.secret_key else None
     return VmPool(settings.vm_command, settings.vm_count, settings.data_dir / "desktops", settings.vm_username,
-                  settings.vm_password.get_secret_value(), settings.vm_domain, sealer)
+                  password, settings.vm_domain, sealer)
 
 
 class Stores(NamedTuple):

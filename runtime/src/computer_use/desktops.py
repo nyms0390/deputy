@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from computer_use.computers import OS, Computer, ComputerError, Status
+from computer_use.computers.x11 import start_afresh
 from computer_use.desktop.control import ApprovalFile, Control, ControlFile, DesktopBusy, HoldFile, RunLock
 from computer_use.desktop.executor import RECONNECT_SIGN_IN_SECONDS
 from computer_use.files.local import atomic_write
@@ -447,7 +448,8 @@ class Desktops:
 
     async def _reset(self, user: str, spec: DesktopSpec) -> str | None:
         """Run the reset script on shared desktop `spec`, which `user` is getting onto, through its Windows Tools
-        host, as the user signed in there; why it did not run to its end, if it did not, also logged. A virtual
+        host, as the user signed in there, or have a Linux desktop start afresh; why it did not run to its end, if it
+        did not, also logged. A virtual
         machine of the pool is started afresh instead: one that was not when its last user left it."""
         if self.vms is not None and self.vms.has(spec.id):
             self.vms.forget(spec.id)
@@ -461,6 +463,8 @@ class Desktops:
         return problem
 
     async def _run_reset(self, user: str, spec: DesktopSpec) -> str | None:
+        if spec.kind == "x11":  # a Linux desktop puts itself back as its image has it, with no script to run
+            return await start_afresh(spec.address)
         if self.reset_script is None:
             return None
         try:

@@ -88,6 +88,15 @@ services:
       - x11:/tmp/.X11-unix
     restart: unless-stopped
 
+  # The machines of a pool of Linux desktops (CU_VM_COUNT, and no CU_VM_USERNAME): CU_VM_COUNT desktops, each on the
+  # first free display from :91, which start-vm.linux.example.sh tells the runtime.
+  linux-vm:
+    extends: linux-desktop  # the same image, built the same way
+    environment:
+      DISPLAY: auto
+    deploy:
+      replicas: ${CU_VM_COUNT:-0}
+
   # Isolated code runner: no network, runtime files or secrets.
   # The shared socket carries requests; working folders live on the workspace volume.
   code-runner:

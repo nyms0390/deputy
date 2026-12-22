@@ -4,7 +4,7 @@ FROM debian:trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        xvfb openbox tint2 lxterminal pcmanfm chromium hsetroot x11-utils papirus-icon-theme librsvg2-common picom wmctrl \
+        xvfb openbox tint2 lxterminal pcmanfm chromium hsetroot x11-utils x11-xserver-utils xauth papirus-icon-theme librsvg2-common picom wmctrl procps \
         fonts-noto-core fonts-noto-cjk dbus-x11 ca-certificates \
     && rm -rf /var/lib/apt/lists/* /usr/share/icons/Papirus-Dark /usr/share/icons/Papirus-Light /usr/share/icons/ePapirus* \
     && useradd --create-home --shell /bin/bash desktop
