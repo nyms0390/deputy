@@ -36,7 +36,7 @@ from computer_use.desktop.actions import CONFIRMABLE
 from computer_use.agent.trajectory import Trajectory
 from computer_use.agent.history import in_call_order, with_media
 from computer_use.middleware.common import without_screenshots
-from computer_use.computers import ComputerError, Frame, Status
+from computer_use.computers import ComputerError, Frame, Layout, Status
 from computer_use.desktops import Desktop, Desktops
 from computer_use.storage.desktops import DesktopSpec
 from computer_use.storage import MAIN, TURN, Runs
@@ -341,6 +341,7 @@ class FakeComputer:
         self.fail_next: str | None = None
         self.connected = True
         self.screen = lambda: fixture_png(self.CODE)
+        self.windows: Layout | None = None  # the desktop says nothing of its windows
 
     async def close(self):
         self.closed = True
@@ -353,6 +354,9 @@ class FakeComputer:
 
     async def image(self):
         return Image.open(io.BytesIO(self.screen())).convert("RGB")
+
+    async def layout(self):
+        return self.windows
 
     async def _record(self, *call) -> None:
         if self.fail_next:

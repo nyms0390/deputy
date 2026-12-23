@@ -1,7 +1,7 @@
 """Validate and dispatch every agent action through one controlled path.
 
 Input requires agent ownership, a connected desktop and a screen matching the
-last observation. The control lock prevents takeover racing with dispatch.
+last observation: the same windows where the input goes, and the same pixels. The control lock prevents takeover racing with dispatch.
 Actions return a settled screenshot; interrupted input releases held keys and
 buttons. Batches stop at the first failed or blocked action."""
 
@@ -14,7 +14,7 @@ from functools import partial
 
 from PIL import Image
 
-from computer_use.computers import Combo, Computer, ComputerError, Frame, Point
+from computer_use.computers import Combo, Computer, ComputerError, Frame, Layout, Point
 from computer_use.events import ActionReason
 from computer_use.desktop.actions import BATCHABLE, CLICKS
 from computer_use.desktop.control import Control, ControlState, let_go
@@ -66,13 +66,18 @@ class Disconnected(Exception):
 
 
 class Executor:
-    def __init__(self, computer: Computer, control: Control, judge: ScreenJudge | None = None):
+    def __init__(
+        self, computer: Computer, control: Control, judge: ScreenJudge | None = None,
+        layout: Callable[[], Awaitable[Layout | None]] | None = None,  # what tells its windows, if not the computer
+    ):
         self.computer = computer
         self.control = control
         self.judge = judge
+        self.layout = layout or computer.layout
         # The screen last given to the model, or one a batch step left for the next; its PNG made once asked for.
         self._shown: Frame | Image.Image | None = None
         self._seen: Image.Image | None = None  # that screen in gray, to compare later screens with
+        self._windows: Layout | None = None  # the windows on that screen, where the desktop can tell
         self.shown_at: float | None = None  # when it was given, on the clock Control's `since` uses
         self.unchanged = 0  # input actions in a row that left that screen as it was
         self.repeats = 0  # of those, the latest action and its repeats right before it
@@ -127,25 +132,32 @@ class Executor:
 
     async def observe(self, note: str, shot: Shot | None = None) -> ActionResult:
         """A note and the screen (fresh unless given), which the model decides its next action from."""
-        image, self._seen = shot or await capture(self.computer)
+        image, self._seen = shot or await self._look()
         frame = await asyncio.to_thread(Frame.encode, image)
         self._shown, self.shown_at, self.unshown = frame, time.time(), False
         return ActionResult(True, describe(note, frame, await self.computer.status()), frame)
+
+    async def _look(self, shot: Shot | None = None) -> Shot:
+        """The screen to show next, with the windows on it kept to compare with. They are read first: one that opens
+        meanwhile is then in the picture and not among them, which holds back the next input rather than letting it
+        through. So a shot taken before is taken again, unless the desktop cannot tell its windows."""
+        self._windows = await self.layout()
+        return shot if shot is not None and self._windows is None else await capture(self.computer)
 
     async def _done(self, note: str, shot: Shot | None = None) -> ActionResult:
         """What an action did, with the screen it left: observed, or while `passing` only kept, as the next step
         compares with it and the model sees just the last step's."""
         if not self.passing:
             return await self.observe(note, shot)
-        self._shown, self._seen = shot or await capture(self.computer)
+        self._shown, self._seen = shot or await self._look()
         self.shown_at, self.unshown = time.time(), False
         return ActionResult(True, note)
 
     async def settled(self, seconds: float) -> Shot:
         """The screen once a change since the one last shown has drawn, waited for at most `seconds`."""
         if self._seen is None:
-            return await capture(self.computer)
-        return await settle(self.computer, self._seen, seconds)
+            return await self._look()
+        return await self._look(await settle(self.computer, self._seen, seconds))
 
     async def wait_for_connection(self) -> float | None:
         """Block while the desktop is disconnected and until its session has drawn; return how long it was gone, or
@@ -242,10 +254,11 @@ class Executor:
         self, send: Callable[[], Awaitable[None]], note: str, points: Sequence[Point] = (), expect_change: bool = True,
         *, no_change_seconds: float | None = None,
     ) -> ActionResult:
-        """Send input if the screen still looks as the model saw it (around `points`, where a pointer action lands,
-        or anywhere for keys); return the screen once it is still."""
+        """Send input if the windows it goes to are still those the model saw, and the screen still looks the same
+        (around `points`, where a pointer action lands, or anywhere for keys); return the screen once it is still."""
         seen, now = self._seen, await gray(self.computer)
-        if seen is not None and await self._stale(seen, now, points):
+        # The windows last: comparing the pictures can take seconds, in which one may open.
+        if seen is not None and (await self._stale(seen, now, points) or await self._other_window(points)):
             # The model takes seconds to decide; an app that finished loading meanwhile can put something else under
             # the click, or in front of the window keys would go to.
             self.clear_unchanged()
@@ -263,7 +276,7 @@ class Executor:
                 await let_go(self.computer)
                 raise
         wait = SETTLE_SECONDS if no_change_seconds is None else min(no_change_seconds, SETTLE_SECONDS)
-        shot = await settle(self.computer, now, wait)
+        shot = await self._look(await settle(self.computer, now, wait))
         if not expect_change:
             return await self._done(note, shot)
         after = shot[1]
@@ -290,6 +303,22 @@ class Executor:
             note = "Not executed: the user had control after your last screenshot. This is the current screen; decide again."
             return replace(await self.observe(note), ok=False, reason="userActed")
         return None
+
+    async def _other_window(self, points: Sequence[Point]) -> bool:
+        """Whether the input would reach another window than when the model saw the screen, approved or not: one that
+        came to the front or, under a pointer target, one that opened or moved there; for keys, also whether the
+        keyboard went elsewhere. No where the desktop could not say, then or now."""
+        seen = self._windows
+        if seen is None or (now := await self.layout()) is None:
+            return False
+        if _differ(seen.front, now.front):
+            return True
+        if not points:
+            return seen.menu != now.menu or _differ(seen.focus, now.focus)
+        # The points are pixels of the screenshot, which a desktop drawn at another size does not share.
+        if not seen.size == now.size == (self._seen.width, self._seen.height):
+            return False
+        return any(seen.at(point) != now.at(point) for point in points)
 
     async def _stale(self, seen: Image.Image, now: Image.Image, points: Sequence[Point]) -> bool:
         """Whether the screen moved on from what the model saw: around the pointer targets or, for keys, enough for
@@ -394,6 +423,11 @@ class Executor:
         await asyncio.sleep(duration)
         return await self._done(f"Waited {duration:g} seconds.")
 
+
+
+def _differ(seen: int | None, now: int | None) -> bool:
+    """Whether these are two windows; with none named, as while one gives way to the next, there is nothing to tell."""
+    return seen is not None and now is not None and seen != now
 
 
 def _modifiers(text: str | None) -> list[str]:
