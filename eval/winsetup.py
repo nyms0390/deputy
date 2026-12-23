@@ -53,14 +53,18 @@ Remove-Item 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunM
 {reply} ({marker} + ' ' + $result + $read)
 """
 # The test's pages, served to the browser on this computer alone. What a page sends to /event is kept as a line of
-# events.jsonl, which is made once the server listens. It outlives the script that starts it, until the next test's
-# server takes its place or an hour has passed.
+# events.jsonl, which is made once the server listens. It outlives the script that starts it, until the next test asks
+# it to /stop or an hour has passed. The next one waits for the port, which Windows may free a moment later.
 SERVER = """\
 $ErrorActionPreference = 'Stop'
 $root = $env:EV_SITE
-$listener = New-Object Net.HttpListener
-$listener.Prefixes.Add('http://localhost:8731/')
-$listener.Start()
+$until = (Get-Date).AddSeconds(15)
+while ($true) {
+    $listener = New-Object Net.HttpListener
+    $listener.Prefixes.Add('http://localhost:8731/')
+    try { $listener.Start(); break } catch { if ((Get-Date) -ge $until) { throw } }
+    Start-Sleep -Milliseconds 300
+}
 $events = Join-Path $root 'events.jsonl'
 [IO.File]::WriteAllText($events, '')
 $end = (Get-Date).AddHours(1)
@@ -70,7 +74,10 @@ while ((Get-Date) -lt $end) {
     $request, $response = $next.Result.Request, $next.Result.Response
     try {
         $page = Join-Path $root ([IO.Path]::GetFileName($request.Url.LocalPath))
-        if ($request.HttpMethod -eq 'POST') {
+        if ($request.HttpMethod -eq 'POST' -and $request.Url.LocalPath -eq '/stop') {
+            $end = Get-Date
+            $response.StatusCode = 204
+        } elseif ($request.HttpMethod -eq 'POST') {
             $body = (New-Object IO.StreamReader($request.InputStream, [Text.Encoding]::UTF8)).ReadToEnd()
             [IO.File]::AppendAllText($events, $body + "`n")
             $response.StatusCode = 204
@@ -146,15 +153,16 @@ def step_script(step: dict) -> str:
             )
         case "open":
             return f"Start-Process {target}"
-        case "serve":  # by its text, as a policy can refuse to run script files; the one before it gives up its port
+        case "serve":  # by its text, as a policy can refuse to run script files; the one before it is asked to stop
             return (
                 f"$env:EV_SITE = {target}; $env:EV_SERVER = Join-Path $ev '.site\\serve.ps1'; "
-                "$id = Join-Path $ev '.site\\server.id'; $log = Join-Path $env:EV_SITE 'events.jsonl'; "
-                "if (Test-Path $id) { Get-Process -Id (Get-Content $id) -ErrorAction SilentlyContinue | "
-                "Where-Object { $_.Name -eq 'powershell' } | Stop-Process -Force; Start-Sleep -Seconds 1 }; "
+                "$log = Join-Path $env:EV_SITE 'events.jsonl'; "
+                "$stop = [Net.WebRequest]::Create('http://localhost:8731/stop'); $stop.Method = 'POST'; "
+                "$stop.ContentLength = 0; $stop.Proxy = $null; $stop.Timeout = 5000; "
+                "try { $stop.GetResponse().Close() } catch { }; "  # none runs, on most first tests
                 f"Remove-Item $log -ErrorAction SilentlyContinue; [IO.File]::WriteAllText($env:EV_SERVER, {ps(SERVER)}); "
-                "(Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-Command', "
-                "'iex([IO.File]::ReadAllText($env:EV_SERVER))').Id | Set-Content $id; "
+                "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "
+                "'iex([IO.File]::ReadAllText($env:EV_SERVER))'; "
                 "foreach ($i in 1..100) { if (Test-Path $log) { break }; Start-Sleep -Milliseconds 200 }; "
                 "if (-not (Test-Path $log)) { throw 'the page server did not start' }"
             )

@@ -338,6 +338,13 @@ def test_a_linux_read_finds_files_folders_and_what_is_not_there(tmp_path):
     assert json.loads(proc.stdout) == ["AP8=", None, ["Archive/", "Archive/會議 1.txt"], None]
 
 
+def test_a_windows_page_server_gives_way_to_the_next_without_a_process_id():
+    """An id kept in a file came back empty on a real computer, and every later test's setup failed."""
+    serve = winsetup.step_script({"type": "serve", "path": "ev/.site/run"})
+    assert "http://localhost:8731/stop" in serve and "server.id" not in serve and "-Id" not in serve
+    assert "LocalPath -eq '/stop'" in winsetup.SERVER
+
+
 def test_the_pages_are_served_where_the_goals_say():
     port = testset.SITE_URL.rpartition(":")[2]
     assert f"localhost:{port}/" in winsetup.SERVER and f'"127.0.0.1", {port}' in linuxsetup.SERVER
