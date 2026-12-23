@@ -30,6 +30,7 @@ SETTLE_TIMEOUT = 30.0
 # such limit, and a Run dialog for each piece would be slow.
 HOST_COMMAND, HOST_READ = 31_000, 36_000
 CLIPBOARD_COMMAND, CLIPBOARD_READ = 8_000_000, 3_000_000
+PROGRAM = "Device passport"  # the title of the test program's window, by which it is told from a console and closed
 PIECE = 18_000  # of a file's base64, so any script can hold one with what goes around it
 HOLDER = "eval setup"  # what the run lock names while the script has the desktop, as /api/status shows it
 
@@ -110,8 +111,8 @@ def step_script(step: dict) -> str:
     """One setup step as PowerShell: start an app or URL (target, args); close every window (close-windows); set a
     registry value (key, name, value: a DWORD), or reset a Store app's data (package), to put back a setting an earlier
     run changed; or, on a path under ev/ (C:\\ev) or docs/, folder, file (empty, or with text, or data as
-    base64, added to its end with append), recycle, open (a file in its app, a folder in Explorer), or serve (the pages
-    in a folder: SERVER). The tasks keep their files in C:\\ev: antivirus software can block a script from writing to
+    base64, added to its end with append), recycle, open (a file in its app, a folder in Explorer), serve (the pages
+    in a folder: SERVER), or run (a program of the tests' own, a PowerShell script that shows the window PROGRAM). The tasks keep their files in C:\\ev: antivirus software can block a script from writing to
     Documents and the Desktop, which apps and Explorer still may."""
     if step["type"] == "start":
         args = step.get("args")
@@ -123,7 +124,8 @@ def step_script(step: dict) -> str:
         return (
             "$keep = 'explorer', 'powershell', 'WindowsTerminal', 'OpenConsole', 'conhost'; "
             "(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }; "
-            "$open = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Name -notin $keep }; "
+            "$open = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and "
+            f"($_.Name -notin $keep -or $_.MainWindowTitle -eq {ps(PROGRAM)}) }}; "
             "$open | ForEach-Object { [void]$_.CloseMainWindow() }; Start-Sleep -Seconds 3; "
             "$open | Where-Object { -not $_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue"
         )
@@ -152,6 +154,14 @@ def step_script(step: dict) -> str:
             )
         case "open":
             return f"Start-Process {target}"
+        case "run":  # by its text, as a policy can refuse to run script files
+            return (
+                f"$env:EV_PROGRAM = {target}; Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', "
+                "'-Command', 'iex([IO.File]::ReadAllText($env:EV_PROGRAM))'; "
+                f"foreach ($i in 1..150) {{ $shown = Get-Process powershell | Where-Object {{ $_.MainWindowTitle -eq {ps(PROGRAM)} }}; "
+                "if ($shown) { break }; Start-Sleep -Milliseconds 200 }; "
+                "if (-not $shown) { throw 'the program did not open' }"
+            )
         case "serve":  # by its text, as a policy can refuse to run script files; the one before it is asked to stop
             return (
                 f"$env:EV_SITE = {target}; $env:EV_SERVER = Join-Path $ev '.site\\serve.ps1'; "

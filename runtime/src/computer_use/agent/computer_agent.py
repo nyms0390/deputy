@@ -16,7 +16,7 @@ from computer_use.agent.subagent import Result, Subagent, TaskContext
 from computer_use.agent.trajectory import Trajectory
 from computer_use.computers import ComputerError
 from computer_use.computers.linux_browser import LinuxBrowser
-from computer_use.computers.linux_desktop import DesktopSocket, LinuxCommands, LinuxFiles
+from computer_use.computers.linux_desktop import DesktopSocket, LinuxCommands, LinuxElements, LinuxFiles
 from computer_use.config import Approvals
 from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, DesktopBusy, RunLock, release_input
 from computer_use.desktop.executor import STOP_REPEATS, ActionResult, Executor
@@ -29,7 +29,7 @@ from computer_use.middleware.common import KEEP_SCREENSHOTS, PRUNE_EVERY
 from computer_use.middleware.desktop import DesktopMiddleware
 from computer_use.middleware.skills import SkillsMiddleware
 from computer_use.native import HostError
-from computer_use.native.execution import Commands
+from computer_use.native.execution import Commands, WindowsElements
 from computer_use.native.files import WindowsFiles
 from computer_use.prompts import notes
 from computer_use.prompts.computer import (
@@ -45,6 +45,7 @@ from computer_use.tools.common import image_block
 from computer_use.tools.desktop import content, desktop_tools, takeover_tool
 from computer_use.sandbox import CodeRunner
 from computer_use.tools.browser import browser_tools
+from computer_use.tools.elements import element_tools
 from computer_use.tools.files import file_tools
 from computer_use.tools.ocr import ocr_tools
 
@@ -233,15 +234,17 @@ class ComputerAgent(Subagent):
         """The tools that act on the computer without its mouse and keyboard, and its files, for copies: none on one
         with no way to them."""
         if self.windows is not None:
-            commands = Commands(self.windows, executor)
-            return [*command_tools(commands, "windows"), *browser_tools(listed, commands, "windows")], WindowsFiles(commands)
+            commands, elements = Commands(self.windows, executor), WindowsElements(self.windows)
+            reading = element_tools(executor, elements) if elements.offered() else []
+            tools = [*command_tools(commands, "windows"), *browser_tools(listed, commands, "windows"), *reading]
+            return tools, WindowsFiles(commands)
         if self.linux is None:
             return [], None
-        files = LinuxFiles(self.linux, executor)
+        files, reading = LinuxFiles(self.linux, executor), element_tools(executor, LinuxElements(self.linux))
         if browser is None:  # the user turned commands off
-            return [], files
+            return reading, files
         commands = LinuxCommands(self.linux, executor)
-        return [*command_tools(commands, "linux"), *browser_tools(listed, browser, "linux")], files
+        return [*command_tools(commands, "linux"), *browser_tools(listed, browser, "linux"), *reading], files
 
     async def _after(self, executor: Executor) -> ActionResult:
         try:

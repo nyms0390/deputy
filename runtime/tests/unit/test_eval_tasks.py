@@ -135,6 +135,8 @@ FACTS = "KX-4471; 50926; R:\\archive\\2026; Hsu Pei-Ling; F-208B; atlas-07"
 FORMAT = "Snag list, with a photo number for each. Permit check. Weather log. Sign-off, the foreman's name in capitals."
 
 
+# What the boxes of the test program hold, as it is written there.
+CODES = re.findall(r"@\('[^']+', '([^']+)'\)", fixture("passport.ps1").decode())
 # What the agent's work changes on the computer, or in what the runtime keeps ("memory", "proposals"), for the run named "run" (None: the file is gone; a pair: a registry
 # value), and its reply.
 SOLVED: dict[str, tuple[dict, str]] = {
@@ -165,6 +167,7 @@ SOLVED: dict[str, tuple[dict, str]] = {
     "explorer-restore": ({"ev/run.txt": "藍色企鵝 測試 4184".encode()}, "It is back."),
     "storage-sense": ({(STORAGE, "01"): "1", (STORAGE, "2048"): "7"}, "It is on."),
     "notepad-distractor": ({"docs/run.txt": "粉紅色長頸鹿 測試 7546".encode("utf-16")}, "Saved."),
+    "cut-fields": ({"ev/run/passport.txt": "\r\n".join(CODES).encode()}, "Saved."),
     "excel-sort": ({"ev/run/orders.xlsx": office("orders.xlsx", "xl/worksheets/sheet1.xml", sorted_orders)}, "Sorted."),
     "word-subscript": ({"ev/run/factsheet.docx": office("factsheet.docx", "word/document.xml", subscripts)}, "Done."),
     "word-zh": ({"docs/run.docx": office("factsheet.docx", "word/document.xml", report)}, "Saved."),
@@ -215,6 +218,8 @@ MISTAKES = [
     ("excel-sort", {"ev/run/orders.xlsx": fixture("orders.xlsx")}, None, "row 2 is"),
     ("word-subscript", {"ev/run/factsheet.docx": office("factsheet.docx", "word/document.xml", lambda text: subscripts(
         text).replace("H2O", "H₂O").replace("CO2", "CO₂"))}, None, "paragraph 4 is"),
+    ("cut-fields", {"ev/run/passport.txt": "\n".join(code[:20] for code in CODES).encode()}, None, "holds SN-80BO-Q0I1-5S2Z-B"),
+    ("cut-fields", {"ev/run/passport.txt": "\n".join(CODES).replace("O", "0").encode()}, None, "holds SN-80B0"),
     ("ppt-duplicate", {"ev/run/briefing.pptx": fixture("briefing.pptx")}, None, "the slides are"),
 ]
 
@@ -388,6 +393,13 @@ def test_a_windows_page_server_gives_way_to_the_next_without_a_process_id():
     serve = winsetup.step_script({"type": "serve", "path": "ev/.site/run"})
     assert "http://localhost:8731/stop" in serve and "server.id" not in serve and "-Id" not in serve
     assert "LocalPath -eq '/stop'" in winsetup.SERVER
+
+
+def test_the_test_program_is_opened_and_closed_by_its_windows_title():
+    """It runs in PowerShell, as the setup itself does, whose own windows stay open."""
+    assert f"$form.Text = '{winsetup.PROGRAM}'" in fixture("passport.ps1").decode()
+    for step in ({"type": "run", "path": "ev/a.ps1"}, {"type": "close-windows"}):
+        assert f"$_.MainWindowTitle -eq '{winsetup.PROGRAM}'" in winsetup.step_script(step)
 
 
 def test_the_pages_are_served_where_the_goals_say():

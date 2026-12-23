@@ -75,6 +75,25 @@ describe("describeActions", () => {
     ).toBe("Copied files, ran commands")
   })
 
+  it("says a window read in words, by the text looked for, and shows what it told", () => {
+    expect(
+      describeActions([
+        { tool: "read_ui", args: {} },
+        { tool: "run_command", args: {} },
+      ])
+    ).toBe("Read a window, ran commands")
+    expect(describeAction("read_ui", {}).label).toBe("Read the window")
+    expect(describeAction("read_ui", { find: "Save" }).label).toBe(
+      "Look for “Save” in the window"
+    )
+    expect(
+      describeAction("read_ui", { find: `Save\n${"x".repeat(60)}` }).label
+    ).toMatch(/^Look for “Save.{36,40}” in the window$/)
+    expect(stepCode("read_ui", {}, 'window "Notes" (640, 375)')?.output).toBe(
+      'window "Notes" (640, 375)'
+    )
+  })
+
   it("says a skill read in words, by the skill's name and the file", () => {
     const args = { name: "windows-basics" }
     expect(

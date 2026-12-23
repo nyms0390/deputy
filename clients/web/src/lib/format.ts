@@ -328,6 +328,14 @@ export function describeAction(
             ),
           }
         : { icon: ScreenshotIcon, label: say.ocrScreen }
+    // What a window tells screen readers (tools/elements.py): all of it, or what has a text in it.
+    case "read_ui":
+      return {
+        icon: DocumentIcon,
+        label: say.window(
+          typeof args.find === "string" ? inline(args.find, 40) : ""
+        ),
+      }
     // A skill (middleware/skills.py): its instructions, or a file they point to.
     case "read_skill":
       return {
@@ -372,6 +380,7 @@ const KINDS: Record<string, keyof ReturnType<typeof t>["actions"]["kinds"]> = {
   write_file: "write",
   view_image: "view",
   ocr: "read",
+  read_ui: "window",
   read_skill: "skill",
   read_blackboard: "plan",
   browser_new_page: "openPage",
@@ -443,6 +452,15 @@ export function stepCode(
     case "ocr":
       return {
         code: callLines(args),
+        output: (failed
+          ? afterFirstLine(output ?? "")
+          : (output ?? "")
+        ).trimEnd(),
+      }
+    // What the window told; its label says the call.
+    case "read_ui":
+      return {
+        code: "",
         output: (failed
           ? afterFirstLine(output ?? "")
           : (output ?? "")
