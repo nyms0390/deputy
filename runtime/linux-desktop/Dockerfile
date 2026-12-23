@@ -12,14 +12,16 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         xvfb openbox tint2 lxterminal pcmanfm chromium hsetroot x11-utils x11-xserver-utils xauth papirus-icon-theme librsvg2-common picom wmctrl procps python3 \
         fonts-noto-core fonts-noto-cjk dbus-x11 ca-certificates \
+        at-spi2-core dbus-bin gir1.2-atspi-2.0 python3-gi python3-xlib \
     && rm -rf /var/lib/apt/lists/* /usr/share/icons/Papirus-Dark /usr/share/icons/Papirus-Light /usr/share/icons/ePapirus* \
     && useradd --create-home --shell /bin/bash desktop
 
 # Chromium's own sandbox needs privileges the container does not have; the container is its sandbox, so Chromium need
 # not warn of the flag on every window. A container stopped with Chromium open is no crash to offer restoring from.
+# It tells assistive tools of its windows and pages from the start (serve.py's elements), not only once one asks.
 # The browser tools (serve.py) drive it through its DevTools port, which only this container's own loopback has.
 ENV CHROMIUM_PORT=9222
-RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage --no-first-run --hide-crash-restore-bubble --remote-debugging-port=$CHROMIUM_PORT"' \
+RUN echo 'export ACCESSIBILITY_ENABLED=1 CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage --no-first-run --hide-crash-restore-bubble --force-renderer-accessibility --remote-debugging-port=$CHROMIUM_PORT"' \
         > /etc/chromium.d/container \
     && mkdir -p /etc/chromium/policies/managed \
     && echo '{"CommandLineFlagSecurityWarningsEnabled": false}' > /etc/chromium/policies/managed/container.json
