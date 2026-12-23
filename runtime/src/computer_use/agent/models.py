@@ -6,6 +6,7 @@ from functools import cached_property, lru_cache
 from anthropic import AnthropicFoundry, AsyncAnthropicFoundry
 from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessageChunk
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
@@ -18,11 +19,41 @@ MODEL_TIMEOUT = 120
 MODEL_RETRIES = 2
 
 
+# Each provider summarizes a conversation on its side, in the call whose request reaches this many tokens, so a long
+# conversation goes on past the context window instead of failing there. Anthropic's default trigger, below the 272K
+# tokens where OpenAI's long-context prices start (catalog.py). A fixed threshold, against "leave the decisions to the
+# model": the owner chose it without an eval A/B, as it changes no text the agents read.
+COMPACT_TOKENS = 150_000
+
+
+def from_latest_compaction(items: list, compacts: Callable[[dict], bool], kept: Callable[[dict], bool]) -> list:
+    """The request's items from the latest that `compacts` on, after the earlier ones that are `kept`. A compaction
+    stands for everything before it, and the runtime replays the whole conversation each turn."""
+    latest = max((index for index, item in enumerate(items) if compacts(item)), default=None)
+    if latest is None:
+        return items
+    return [item for item in items[:latest] if kept(item)] + items[latest:]
+
+
+def has_summary(message: dict) -> bool:
+    """An Anthropic message holding a compaction that wrote a summary; one without is ignored by the API."""
+    blocks = message.get("content")
+    return isinstance(blocks, list) and any(
+        isinstance(block, dict) and block.get("type") == "compaction" and block.get("content") for block in blocks
+    )
+
+
 class FullResolutionChatOpenAI(ChatOpenAI):
-    """Sends screenshots with detail="original" to preserve pixel coordinates."""
+    """Sends screenshots with detail="original" to preserve pixel coordinates, and the conversation from its latest
+    compaction on."""
 
     def _get_request_payload(self, input_, *, stop=None, **kwargs) -> dict:
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        if isinstance(payload.get("input"), list):
+            payload["input"] = from_latest_compaction(
+                payload["input"], lambda item: item.get("type") == "compaction",
+                lambda item: item.get("role") in ("system", "developer"),
+            )
         for item in payload.get("input", []):
             blocks = item.get("output") if item.get("type") == "function_call_output" else item.get("content")
             for block in blocks if isinstance(blocks, list) else []:
@@ -31,9 +62,29 @@ class FullResolutionChatOpenAI(ChatOpenAI):
         return payload
 
 
+def with_compaction(usage: dict | None, anthropic_usage) -> dict | None:
+    """A reply's usage with the tokens of the compaction that ran in its call, which Anthropic bills but leaves out of
+    the reply's own counts (they come apart, as iterations)."""
+    passes = [each for each in getattr(anthropic_usage, "iterations", None) or [] if each.type == "compaction"]
+    if usage is None or not passes:
+        return usage
+    read = sum(each.cache_read_input_tokens or 0 for each in passes)
+    written = sum(each.cache_creation_input_tokens or 0 for each in passes)
+    taken = sum(each.input_tokens for each in passes) + read + written
+    given = sum(each.output_tokens for each in passes)
+    details = dict(usage.get("input_token_details") or {})
+    details["cache_read"] = (details.get("cache_read") or 0) + read
+    details["cache_creation"] = (details.get("cache_creation") or 0) + written
+    return {
+        **usage, "input_tokens": usage["input_tokens"] + taken, "output_tokens": usage["output_tokens"] + given,
+        "total_tokens": usage["total_tokens"] + taken + given, "input_token_details": details,
+    }
+
+
 class AgentChatAnthropic(ChatAnthropic):
-    """Anthropic's chat model with the system prompt cached on its own, and failed tool results with screenshots sent
-    without the is_error flag.
+    """Anthropic's chat model with the system prompt cached on its own, failed tool results with screenshots sent
+    without the is_error flag, the conversation from its latest compaction on, a streamed compaction kept whole, and
+    the compaction's tokens counted with the reply.
 
     Anthropic reads a cache only where an earlier call marked one. The conversation's mark moves with its newest block,
     and pruned screenshots change the conversation under it; the system prompt's mark survives them. Anthropic error
@@ -50,7 +101,26 @@ class AgentChatAnthropic(ChatAnthropic):
                 if block.get("type") == "tool_result" and block.get("is_error") and isinstance(block.get("content"), list):
                     if any(part.get("type") != "text" for part in block["content"]):
                         del block["is_error"]
+        payload["messages"] = from_latest_compaction(payload.get("messages", []), has_summary, lambda message: False)
         return payload
+
+    def _make_message_chunk_from_anthropic_event(self, event, **kwargs):
+        """LangChain keeps a streamed compaction's summary but not the signature and tool changes its start brings,
+        which the block must be sent back with."""
+        chunk, start = super()._make_message_chunk_from_anthropic_event(event, **kwargs)
+        block = getattr(event, "content_block", None) if event.type == "content_block_start" else None
+        if chunk is None and getattr(block, "type", None) == "compaction":
+            fields = block.model_dump(exclude={"content"}, exclude_none=True)
+            chunk = AIMessageChunk(content=[{**fields, "index": event.index}])
+        if chunk is not None and event.type == "message_delta":
+            chunk.usage_metadata = with_compaction(chunk.usage_metadata, event.usage)
+        return chunk, start
+
+    def _format_output(self, data, **kwargs):
+        result = super()._format_output(data, **kwargs)
+        message = result.generations[0].message
+        message.usage_metadata = with_compaction(message.usage_metadata, data.usage)
+        return result
 
 
 # Microsoft Entra ID scopes: Azure OpenAI's, and Microsoft Foundry's for Claude.
@@ -101,7 +171,7 @@ MAIN_AGENT = "main"
 # Screenshot pruning rewrites the prompt prefix, invalidating later thinking signatures.
 # Drop mismatched blocks so Claude reasons again; requires the beta below.
 THINKING = {"type": "adaptive", "display": "summarized", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
-BETAS = ["thinking-binding-controls-2026-08-01"]
+BETAS = ["thinking-binding-controls-2026-08-01", "compact-2026-01-12"]
 
 
 def listed(settings: Settings) -> dict[str, str]:
@@ -189,6 +259,7 @@ def build_chat_model(
             "model": name,
             "use_responses_api": True,
             "reasoning_effort": choice.effort,
+            "context_management": [{"type": "compaction", "compact_threshold": COMPACT_TOKENS}],
             "timeout": timeout,
             "max_retries": retries,
             "disable_streaming": not stream,
@@ -207,6 +278,9 @@ def build_chat_model(
             "reasoning_effort": choice.effort,
             "thinking": THINKING,
             "betas": BETAS,
+            "context_management": {
+                "edits": [{"type": "compact_20260112", "trigger": {"type": "input_tokens", "value": COMPACT_TOKENS}}]
+            },
             # Anthropic caches only up to a marked block, so mark the end of the prompt on every call, as OpenAI does
             # unasked. Pruned screenshots change the prompt before the newest messages; the system prompt's own mark
             # (AgentChatAnthropic) outlasts them.

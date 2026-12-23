@@ -409,6 +409,8 @@ export const en: Messages = {
         "The model service's usage limit was reached. Try again later.",
       "E-MODEL-DOWN":
         "The model service is busy or having problems. Try again later.",
+      "E-CONTEXT-FULL":
+        "This conversation got longer than the model can read at once. Start a new conversation to go on.",
       "E-MODEL-REQUEST": "The model service turned down the request.",
       "E-CALL-LIMIT":
         "The agent called the model too many times without replying, so it was stopped.",

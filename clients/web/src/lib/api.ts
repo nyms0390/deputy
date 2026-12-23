@@ -12,6 +12,7 @@ export type ErrorCode =
   | "E-MODEL-KEY"
   | "E-MODEL-LIMIT"
   | "E-MODEL-DOWN"
+  | "E-CONTEXT-FULL"
   | "E-MODEL-REQUEST"
   | "E-CALL-LIMIT"
   | "E-UNKNOWN"
