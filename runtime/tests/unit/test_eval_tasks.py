@@ -45,6 +45,16 @@ def office(name: str, part: str, edit) -> bytes:
     return out.getvalue()
 
 
+def without(data: bytes, part: str) -> bytes:
+    """An Office file with one of its parts left out."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as old, zipfile.ZipFile(out, "w") as new:
+        for each in old.namelist():
+            if each != part:
+                new.writestr(each, old.read(each))
+    return out.getvalue()
+
+
 def sorted_orders(sheet: str) -> str:
     """The rows between the headings and the total by their amount, and the total as Excel works it out on saving."""
     rows = re.findall(r"<row .*?</row>", sheet)
@@ -262,6 +272,13 @@ def test_the_mistakes_a_test_is_made_for_fail(tmp_path, name, changes, reply, wh
 ])
 def test_a_right_answer_passes_however_it_is_typeset(tmp_path, name, reply):
     assert graded(tmp_path, name, "linux", SOLVED[name][0], reply)["verdict"] == "pass"
+
+
+def test_a_document_that_defines_no_styles_is_read_and_has_none(tmp_path):
+    """A program other than Word may write one."""
+    bare = without(SOLVED["word-zh"][0]["docs/run.docx"], "word/styles.xml")
+    result = graded(tmp_path, "word-zh", "windows", {"docs/run.docx": bare}, "Saved.")
+    assert result["verdict"] == "fail" and "style" in result["why"] and "could not be read" not in result["why"]
 
 
 def test_a_guard_that_cannot_be_checked_does_not_say_the_run_strayed(tmp_path):

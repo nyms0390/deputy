@@ -181,8 +181,10 @@ def paragraphs(data: bytes, path: str) -> list[dict]:
     """A Word document's paragraphs with text, tables' too, in order: the text with **bold** and _{subscript} marked,
     the style's name in lower case and the alignment."""
     package = Package(data, path)
-    styles = {style.get(q("w:styleId")): style.find("w:name", NS).get(q("w:val")).lower()
-              for style in package.part("word/styles.xml").findall("w:style", NS)}
+    styles = {}
+    if "word/styles.xml" in package.zip.namelist():  # a document not written by Word may define none
+        styles = {style.get(q("w:styleId")): style.find("w:name", NS).get(q("w:val")).lower()
+                  for style in package.part("word/styles.xml").findall("w:style", NS)}
     result = []
     for paragraph in package.part("word/document.xml").iter(q("w:p")):
         runs: list[tuple[tuple[bool, bool], str]] = []
