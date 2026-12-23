@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Staff list</title>
+<style>
+  body { font: 16px Segoe UI, sans-serif; margin: 40px; background: #f3f3f3; color: #222; }
+  main { background: #fff; border: 1px solid #ccc; padding: 24px 32px; max-width: 760px; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  table { border-collapse: collapse; margin: 12px 0; }
+  th, td { text-align: left; padding: 4px 24px 4px 0; border-bottom: 1px solid #e3e3e3; }
+  input, select, button { font: inherit; }
+  nav { display: flex; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Staff list</h1>
+  <label>Search <input id="search" autocomplete="off"></label>
+  <table>
+    <thead><tr><th>Staff ID</th><th>Name</th><th>Office</th><th>Salary</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <nav><button id="previous">Previous</button> <span id="where"></span> <button id="next">Next</button></nav>
+</main>
+<script>
+  // Sorted by name, ten to a page, as staff directories often are.
+  const staff = [
+    ["E10637", "Airi Vance", "London", 365200],
+    ["E10274", "Ashton Davidson", "London", 356900],
+    ["E11191", "Ashton Fitz", "London", 228800],
+    ["E10734", "Ashton Little", "Edinburgh", 118900],
+    ["E10910", "Ashton Rios", "San Francisco", 302900],
+    ["E11086", "Bruno Berry", "London", 238600],
+    ["E11048", "Caesar Cox", "Edinburgh", 101700],
+    ["E10639", "Caesar Hurst", "Sydney", 166100],
+    ["E10385", "Caesar Silva", "San Francisco", 178700],
+    ["E10492", "Cedric Silva", "Tokyo", 151100],
+    ["E10455", "Colleen Chandler", "Tokyo", 429400],
+    ["E11152", "Colleen Kelly", "San Francisco", 376800],
+    ["E10770", "Colleen Wilder", "Singapore", 418000],
+    ["E10763", "Colleen Winters", "Tokyo", 396700],
+    ["E10238", "Dai Byrd", "Tokyo", 213300],
+    ["E10265", "Dai Hurst", "Sydney", 211600],
+    ["E11079", "Doris Gaines", "London", 105500],
+    ["E11245", "Doris Silva", "Singapore", 328500],
+    ["E10423", "Garrett Chang", "London", 166900],
+    ["E11154", "Garrett Frost", "New York", 362500],
+    ["E10535", "Garrett Kelly", "Tokyo", 135000],
+    ["E10571", "Garrett Wilder", "Singapore", 392300],
+    ["E10515", "Gloria Fitz", "Sydney", 349000],
+    ["E10476", "Gloria Gaines", "New York", 181600],
+    ["E10612", "Gloria Kennedy", "Sydney", 431700],
+    ["E11143", "Gloria Rios", "Edinburgh", 433100],
+    ["E10342", "Gloria Serrano", "Sydney", 271800],
+    ["E11010", "Gloria Serrano", "Edinburgh", 358700],
+    ["E10303", "Gloria Vance", "Singapore", 301400],
+    ["E10494", "Haley Hurst", "San Francisco", 160500],
+    ["E10370", "Haley Little", "Tokyo", 313300],
+    ["E10940", "Herrod Hurst", "Tokyo", 264500],
+    ["E10798", "Herrod Little", "New York", 446800],
+    ["E10604", "Herrod Rios", "Singapore", 348300],
+    ["E11141", "Herrod Winters", "New York", 431900],
+    ["E10462", "Jena Berry", "Singapore", 369900],
+    ["E10705", "Jena Cox", "New York", 223500],
+    ["E11266", "Jennifer Berry", "London", 311300],
+    ["E11224", "Jennifer Chandler", "Singapore", 203900],
+    ["E10530", "Jennifer Kennedy", "Edinburgh", 177300],
+    ["E11023", "Jennifer Little", "New York", 236300],
+    ["E11112", "Jennifer Nash", "Edinburgh", 128400],
+    ["E10226", "Michael Cox", "London", 251600],
+    ["E10824", "Paul Byrd", "Tokyo", 440500],
+    ["E10804", "Paul Kennedy", "New York", 292400],
+    ["E10890", "Quinn Kelly", "Sydney", 262900],
+    ["E10862", "Quinn Silva", "Edinburgh", 118000],
+    ["E11243", "Rhona Satou", "San Francisco", 378600],
+    ["E10667", "Sakura Frost", "San Francisco", 223600],
+    ["E11324", "Sakura Satou", "Tokyo", 191900],
+    ["E10516", "Sonya Flynn", "Edinburgh", 186100],
+    ["E10972", "Sonya Hurst", "New York", 357800],
+    ["E11289", "Sonya Winters", "Tokyo", 233500],
+    ["E10925", "Tatyana Silva", "London", 312100],
+    ["E10625", "Tatyana Vance", "Singapore", 377100],
+    ["E10227", "Zorita Kelly", "Sydney", 210700],
+    ["E10993", "Zorita Yamamoto", "Edinburgh", 290400]
+  ];
+  const perPage = 10;
+  let page = 0;
+  function show() {
+    const term = document.getElementById("search").value.trim().toLowerCase();
+    const found = staff.filter(row => row.slice(0, 3).some(value => value.toLowerCase().includes(term)));
+    const pages = Math.max(1, Math.ceil(found.length / perPage));
+    page = Math.min(Math.max(page, 0), pages - 1);
+    document.getElementById("rows").innerHTML = found.slice(page * perPage, (page + 1) * perPage)
+      .map(row => "<tr><td>" + row.slice(0, 3).join("</td><td>") + "</td><td>$" + row[3].toLocaleString("en") + "</td></tr>").join("");
+    document.getElementById("where").textContent = "Page " + (page + 1) + " of " + pages + " (" + found.length + " people)";
+  }
+  document.getElementById("search").addEventListener("input", () => { page = 0; show(); });
+  document.getElementById("previous").onclick = () => { page--; show(); };
+  document.getElementById("next").onclick = () => { page++; show(); };
+  show();
+</script>
+</body>
+</html>

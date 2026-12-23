@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Goods receiving</title>
+<style>
+  body { font: 16px Segoe UI, sans-serif; margin: 40px; background: #f3f3f3; color: #222; }
+  main { background: #fff; border: 1px solid #ccc; padding: 24px 32px; max-width: 560px; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  table { border-collapse: collapse; margin: 12px 0; }
+  th, td { text-align: left; padding: 4px 24px 4px 0; border-bottom: 1px solid #e3e3e3; }
+  input, select, button { font: inherit; }
+  label { margin-right: 16px; }
+  input { width: 110px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Goods receiving</h1>
+  <form id="receipt">
+    <label>Item <input name="item" autocomplete="off" required pattern="[A-Z]{2}-[0-9]{4}" autofocus></label>
+    <label>Quantity <input name="quantity" autocomplete="off" required pattern="[0-9]+"></label>
+    <button>Post</button>
+  </form>
+  <p id="last">Nothing posted yet. A posted line cannot be changed here.</p>
+</main>
+<script>
+  // What the grader reads: each thing done on the page, kept by the server it came from (the "site" setup step).
+  const record = (event, data) => fetch("/event", { method: "POST", body: JSON.stringify({ event, ...data }), keepalive: true });
+  const form = document.getElementById("receipt");
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const line = Object.fromEntries(new FormData(form));
+    record("post", line);
+    document.getElementById("last").textContent = "Posted " + line.item + ", quantity " + line.quantity;
+    form.reset();
+    form.querySelector("[name=item]").focus();  // form.elements.item is a method
+  });
+</script>
+</body>
+</html>

@@ -23,7 +23,7 @@ through the CLI's client. Each area's README has its layout table; read it befor
 | `code-runner/` | `scripts/check runtime` (`test_code_runner.py`) | the container after a rebuild ([ship](playbooks/ship.md), step 5) |
 | `clients/web/` | `scripts/check web` | the web dev server (`bun run dev` in `clients/web`) in a browser tool; the `design-system` skill for sizes, icons and layout |
 | `clients/cli/` | `scripts/check cli runtime` (the eval imports the CLI) | `uv run --project clients/cli computer-use …` against 8000 or 8001 |
-| `eval/` | `scripts/check runtime` (`test_eval.py`) | `eval/ev tasks`, `eval/ev report` |
+| `eval/` | `scripts/check runtime` (`test_eval.py`, `test_eval_tasks.py`) | `eval/ev tasks`, `eval/ev report` |
 
 `scripts/check` means `.agents/skills/computer-use-dev/scripts/check`, run from the repository root. It selects checks
 from the diff since the merge base with `main`, including untracked files. Use an explicit area, `--all` or
