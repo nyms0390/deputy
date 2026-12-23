@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Operations Console</title>
+<style>
+  [hidden] { display: none !important; }
+  body { font: 14px "Segoe UI", sans-serif; margin: 0; background: #d9dde3; color: #1d1d1d; }
+  header { background: #3b4a5a; color: #fff; padding: 6px 14px; display: flex; gap: 28px; }
+  header b { margin-right: auto; }
+  #fastpath-bar { background: #eef0f3; border-bottom: 1px solid #aab; padding: 6px 14px; }
+  #fastpath { width: 80px; font: inherit; text-transform: uppercase; }
+  main { padding: 12px 14px; min-height: 380px; }
+  section { background: #fff; border: 1px solid #99a; width: 640px; padding: 0 0 10px; }
+  h2 { font-size: 14px; background: #c9d1db; margin: 0 0 8px; padding: 4px 10px; }
+  .toolbar { padding: 0 10px 8px; display: flex; gap: 4px; }
+  .toolbar button { font-size: 11px; padding: 1px 6px; }
+  .grid { display: grid; grid-template-columns: 130px 1fr; gap: 6px 10px; padding: 4px 10px; align-items: center; }
+  input { font: inherit; width: 240px; padding: 2px 4px; border: 1px solid #889; background: #e4e6ea; }
+  input.open { background: #fff; }
+  input.query { background: #fff8d0; }
+  .lov-btn { font-size: 11px; padding: 0 4px; }
+  .tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid #99a; }
+  .tabs button { font: inherit; border: 1px solid #99a; border-bottom: 0; background: #e4e6ea; padding: 3px 12px; }
+  .tabs button[aria-selected="true"] { background: #fff; font-weight: 600; }
+  footer { position: fixed; bottom: 0; left: 0; right: 0; background: #eef0f3; border-top: 1px solid #aab; padding: 4px 14px; }
+  #hints { color: #555; font-size: 12px; }
+  #status { min-height: 20px; }
+  #status.error { color: #b00020; font-weight: 600; }
+  dialog { padding: 8px; }
+  dialog table { border-collapse: collapse; margin-top: 6px; }
+  dialog td { padding: 2px 8px; cursor: default; }
+  dialog tr:hover, dialog tr.active { background: #cfe0ff; }
+</style>
+</head>
+<body>
+<header><b>Operations Console (mock)</b><span>Site 0127 Central Hub</span><span>User OPS01</span><span>Business date 2026-11-03</span></header>
+<div id="fastpath-bar">Function code <input id="fastpath" class="open" autocomplete="off" autofocus> <small>type a code, then Enter</small></div>
+<main>
+  <section id="CSQ1" hidden>
+    <h2>CSQ1 Case Inquiry</h2>
+    <div class="toolbar"><button data-key="F7">Query F7</button><button data-key="F8">Execute F8</button></div>
+    <div class="grid">
+      <label>Site</label><span><input id="csq-site" data-query data-lov="sites" readonly><button class="lov-btn" data-lov-for="csq-site">…</button></span>
+      <label>Case number</label><input id="csq-case" data-query>
+      <label>Case type</label><input id="csq-type">
+      <label>Party ID</label><input id="csq-party">
+      <label>Party name</label><input id="csq-name">
+      <label>Opened</label><input id="csq-opened">
+      <label>Case status</label><input id="csq-status">
+    </div>
+  </section>
+  <section id="PTM1" hidden>
+    <h2>PTM1 Party Maintenance</h2>
+    <div class="toolbar"><button data-key="F7">Query F7</button><button data-key="F8">Execute F8</button><button data-key="F4">Modify F4</button><button data-key="Ctrl+S">Save Ctrl+S</button></div>
+    <div class="grid">
+      <label>Party ID</label><input id="ptm-id" data-query>
+      <label>Authorization</label><input id="ptm-auth">
+      <label>Reference</label><input id="ptm-ref">
+    </div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="ptm-main" aria-selected="true">Main</button>
+      <button role="tab" data-tab="ptm-address" aria-selected="false">Address</button>
+      <button role="tab" data-tab="ptm-contact" aria-selected="false">Contact</button>
+    </div>
+    <div id="ptm-main" class="grid">
+      <label>Name *</label><input id="ptm-name" data-edit>
+      <label>Party type *</label><span><input id="ptm-type" data-edit data-lov="types" readonly><button class="lov-btn" data-lov-for="ptm-type">…</button></span>
+      <label>Home site *</label><span><input id="ptm-site" data-edit data-lov="sites" readonly><button class="lov-btn" data-lov-for="ptm-site">…</button></span>
+    </div>
+    <div id="ptm-address" class="grid" hidden>
+      <label>City *</label><input id="ptm-city" data-edit>
+      <label>Street *</label><input id="ptm-street" data-edit>
+    </div>
+    <div id="ptm-contact" class="grid" hidden>
+      <label>Contact phone *</label><input id="ptm-phone" data-edit>
+      <label>Email</label><input id="ptm-email" data-edit>
+    </div>
+  </section>
+  <section id="PTA1" hidden>
+    <h2>PTA1 Party Change Authorization</h2>
+    <div class="toolbar"><button data-key="F7">Query F7</button><button data-key="F8">Execute F8</button><button id="authorize">Authorize</button></div>
+    <div class="grid">
+      <label>Party ID</label><input id="pta-id" data-query>
+      <label>Reference</label><input id="pta-ref">
+      <label>Change</label><input id="pta-change">
+      <label>Maker</label><input id="pta-maker">
+    </div>
+  </section>
+</main>
+<dialog id="lov"><input id="lov-search" class="open" placeholder="Search" autocomplete="off"><table><tbody id="lov-rows"></tbody></table></dialog>
+<footer><div id="hints">F7 Query mode · F8 Execute query · F9 List of values · F4 Modify · Ctrl+S Save · Esc Close list</div><div id="status">Enter a function code</div></footer>
+<script>
+  // What the grader reads: each thing done on the page, kept by the server it came from (the "site" setup step).
+  const record = (event, data) => fetch("/event", { method: "POST", body: JSON.stringify({ event, ...data }), keepalive: true });
+  // The same parties and cases on every load: random rows from a fixed seed, plus the few the task needs.
+  let seed = 20261103;
+  function random() {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const pick = list => list[Math.floor(random() * list.length)];
+  const digits = count => Array.from({ length: count }, () => Math.floor(random() * 10)).join("");
+  const lists = {
+    sites: ["0101 North Hub", "0115 West Hub", "0127 Central Hub", "0132 South Hub", "0148 Harbor Hub"],
+    types: ["01 Individual", "02 Company", "03 Non-profit"],
+  };
+  const caseTypes = { "10": "Service request", "20": "Installation", "30": "Complaint" };
+  const firstNames = ["Megan", "Daniel", "Grace", "Kevin", "Amy", "Jason", "Emily", "Eric", "Joyce", "Brian", "Vivian", "Peter"];
+  const lastNames = ["Lin", "Chen", "Wang", "Huang", "Chang", "Liu", "Tsai", "Yang", "Hsu", "Lee", "Wu", "Kuo"];
+  const cities = ["Taipei", "New Taipei", "Taoyuan", "Taichung", "Tainan", "Kaohsiung"];
+  const streets = ["Zhongshan Rd", "Minsheng Rd", "Fuxing Rd", "Zhongzheng Rd", "Wenhua Rd", "Gongyuan Rd"];
+
+  const parties = new Map();
+  const cases = [];
+  function addParty(party, caseNumbers) {
+    parties.set(party.id, { ...party, auth: "Authorized", ref: "" });
+    for (const number of caseNumbers) {
+      cases.push({ number, party: party.id, opened: "2026-" + String(1 + Math.floor(random() * 10)).padStart(2, "0") + "-" + String(1 + Math.floor(random() * 28)).padStart(2, "0"), status: pick(["Open", "In progress", "Closed"]) });
+    }
+  }
+  const fixed = [
+    [{ id: "P0215906", name: "Megan Lin", type: "01 Individual", site: "0127 Central Hub", city: "Taichung", street: "128 Wenxin Rd Sec 3, 7F", phone: "0921-338-104", email: "megan.lin@example.com" }, ["0127-10-004583"]],
+    [{ id: "P0215960", name: "Megan Lin", type: "01 Individual", site: "0127 Central Hub", city: "Taichung", street: "45 Zhongqing Rd Sec 1", phone: "0921-338-140", email: "" }, ["0127-10-004538", "0127-20-001296"]],
+  ];
+  const fixedIds = fixed.map(([party]) => party.id);
+  const fixedCases = fixed.flatMap(([, numbers]) => numbers);
+  for (const [party, numbers] of fixed) addParty(party, numbers);
+  for (let id = 200000; parties.size < 400;) {
+    id += 1 + Math.floor(random() * 120);
+    const party = {
+      id: "P0" + id, name: pick(firstNames) + " " + pick(lastNames), type: random() < 0.85 ? lists.types[0] : pick(lists.types),
+      site: pick(lists.sites), city: pick(cities), street: (1 + Math.floor(random() * 300)) + " " + pick(streets),
+      phone: "09" + digits(2) + "-" + digits(3) + "-" + digits(3), email: "",
+    };
+    const numbers = Array.from({ length: 1 + Math.floor(random() * 2) },
+      () => party.site.slice(0, 4) + "-" + pick(Object.keys(caseTypes)) + "-" + "00" + digits(4));
+    if (party.name !== "Megan Lin" && !fixedIds.includes(party.id) && !numbers.some(n => fixedCases.includes(n) || cases.some(c => c.number === n))) {
+      addParty(party, numbers);
+    }
+  }
+
+  const $ = id => document.getElementById(id);
+  let screen = null;
+  let mode = "idle";  // idle, query, view (a record shown) or edit
+  let current = null;  // the party PTM1 or PTA1 shows
+
+  function status(text, error = false) {
+    $("status").textContent = text;
+    $("status").className = error ? "error" : "";
+  }
+
+  function fields() {
+    return [...document.querySelectorAll("#" + screen + " input")];
+  }
+
+  // Which fields take input: query fields in query mode, edit fields in edit mode, none otherwise.
+  function setMode(next) {
+    mode = next;
+    for (const input of fields()) {
+      const open = (mode === "query" && input.hasAttribute("data-query")) || (mode === "edit" && input.hasAttribute("data-edit"));
+      input.readOnly = !open || input.hasAttribute("data-lov");
+      input.className = open ? (mode === "query" ? "query" : "open") : "";
+      const lovButton = document.querySelector('[data-lov-for="' + input.id + '"]');
+      if (lovButton) lovButton.disabled = !open;
+    }
+  }
+
+  function openScreen(code) {
+    if (!["CSQ1", "PTM1", "PTA1"].includes(code)) return status("Function code " + code + " does not exist", true);
+    if (screen) $(screen).hidden = true;
+    screen = code;
+    $(screen).hidden = false;
+    for (const input of fields()) input.value = "";
+    current = null;
+    if (screen === "PTM1") showTab("ptm-main");
+    setMode("idle");
+    status(code + " opened: press F7 to enter query mode");
+  }
+
+  function showTab(id) {
+    for (const tab of document.querySelectorAll("[data-tab]")) {
+      tab.setAttribute("aria-selected", tab.dataset.tab === id);
+      $(tab.dataset.tab).hidden = tab.dataset.tab !== id;
+    }
+  }
+
+  function enterQuery() {
+    if (!screen) return status("Enter a function code first", true);
+    for (const input of fields()) input.value = "";
+    current = null;
+    setMode("query");
+    fields().find(input => input.hasAttribute("data-query") && !input.hasAttribute("data-lov"))?.focus();
+    status("Query mode: enter criteria, then press F8 to execute");
+  }
+
+  function showParty(party) {
+    current = party;
+    for (const key of ["name", "type", "site", "city", "street", "phone", "email", "auth", "ref"]) $("ptm-" + key).value = party[key];
+    $("ptm-id").value = party.id;
+  }
+
+  function execute() {
+    if (mode !== "query") return status("Press F7 to enter query mode first", true);
+    if (screen === "CSQ1") {
+      const site = $("csq-site").value.slice(0, 4);
+      const number = $("csq-case").value.trim();
+      if (!site) return status("Site is a mandatory query field (F9 to pick)", true);
+      if (!number) return status("Enter a case number", true);
+      const found = cases.find(c => c.number === number && c.number.startsWith(site));
+      if (!found) return status("No records found", true);
+      const party = parties.get(found.party);
+      $("csq-type").value = caseTypes[number.slice(5, 7)];
+      $("csq-party").value = party.id;
+      $("csq-name").value = party.name;
+      $("csq-opened").value = found.opened;
+      $("csq-status").value = found.status;
+    } else {
+      const id = $(screen === "PTM1" ? "ptm-id" : "pta-id").value.trim().toUpperCase();
+      const party = parties.get(id);
+      if (!party) return status("No records found", true);
+      if (screen === "PTM1") {
+        showParty(party);
+      } else {
+        if (party.auth !== "Unauthorized") return status("This party has no change waiting for authorization", true);
+        current = party;
+        $("pta-id").value = party.id;
+        $("pta-ref").value = party.ref;
+        $("pta-change").value = party.change;
+        $("pta-maker").value = "OPS01";
+      }
+    }
+    setMode("view");
+    status("Query complete: 1 record");
+  }
+
+  function unlock() {
+    if (screen !== "PTM1") return;
+    if (mode !== "view") return status("Query a record first", true);
+    if (current.auth === "Unauthorized") return status("This party has an unauthorized change (reference " + current.ref + "); it must be authorized before another change", true);
+    setMode("edit");
+    status("Modify mode: press Ctrl+S to save");
+  }
+
+  const labels = { name: "Name", type: "Party type", site: "Home site", city: "City", street: "Street", phone: "Contact phone", email: "Email" };
+  function save() {
+    if (screen !== "PTM1") return;
+    if (mode !== "edit") return status("Press F4 to modify first", true);
+    const values = {};
+    for (const key in labels) values[key] = $("ptm-" + key).value.trim();
+    const missing = Object.keys(labels).filter(key => key !== "email" && !values[key]);
+    if (missing.length) return status("Mandatory field missing: " + missing.map(key => labels[key]).join(", "), true);
+    if (!/^(09\d{2}-\d{3}-\d{3}|0\d-\d{4}-\d{4})$/.test(values.phone)) return status("Contact phone format: 09xx-xxx-xxx (mobile) or 0x-xxxx-xxxx (landline)", true);
+    if (values.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(values.email)) return status("Email format is not valid", true);
+    const changed = Object.keys(labels).filter(key => values[key] !== current[key]);
+    if (!changed.length) return status("Nothing changed", true);
+    // A reference number that follows from what changed, so every attempt that makes the same change sees the same one.
+    const change = changed.map(key => labels[key] + ": " + current[key] + " -> " + values[key]).join("; ");
+    let hash = 0;
+    for (const c of current.id + change) hash = (hash * 31 + c.charCodeAt(0)) % 9973;
+    Object.assign(current, values, { auth: "Unauthorized", ref: "RF261103" + String(hash).padStart(4, "0"), change });
+    record("save", { party: current.id, changed: Object.fromEntries(changed.map(key => [key, values[key]])), reference: current.ref });
+    showParty(current);
+    setMode("view");
+    status("Saved. Reference " + current.ref + ", waiting for authorization");
+  }
+
+  function authorize() {
+    if (screen !== "PTA1" || mode !== "view" || !current) return status("Query a change waiting for authorization first", true);
+    current.auth = "Authorized";
+    status("Authorized: " + current.ref);
+    record("authorize", { party: current.id });
+    setMode("idle");
+  }
+
+  // List of values: the field takes only a value picked here.
+  let lovField = null;
+  function openLov(input) {
+    if (!input?.hasAttribute("data-lov") || !input.className) return;  // closed outside query and edit mode
+    lovField = input;
+    $("lov-search").value = "";
+    fillLov();
+    $("lov").showModal();
+  }
+  function fillLov() {
+    const term = $("lov-search").value.trim();
+    $("lov-rows").innerHTML = lists[lovField.dataset.lov].filter(value => value.includes(term))
+      .map((value, i) => '<tr class="' + (i ? "" : "active") + '"><td>' + value.replace(" ", "</td><td>") + "</td></tr>").join("");
+  }
+  function pickLov(row) {
+    if (!row) return;
+    lovField.value = row.cells[0].textContent + " " + row.cells[1].textContent;
+    $("lov").close();
+    lovField.focus();
+  }
+  $("lov-search").addEventListener("input", fillLov);
+  $("lov-search").addEventListener("keydown", event => {
+    if (event.key === "Enter") pickLov($("lov-rows").querySelector("tr"));
+  });
+  $("lov-rows").addEventListener("click", event => pickLov(event.target.closest("tr")));
+
+  const actions = { F7: enterQuery, F8: execute, F4: unlock, "Ctrl+S": save };
+  document.addEventListener("keydown", event => {
+    const key = (event.ctrlKey ? "Ctrl+" : "") + (event.key.length === 1 ? event.key.toUpperCase() : event.key);
+    if (key === "F9") {
+      event.preventDefault();
+      openLov(document.activeElement);
+    } else if (actions[key]) {
+      event.preventDefault();
+      actions[key]();
+    } else if (key === "Enter" && event.target.id === "fastpath") {
+      openScreen(event.target.value.trim().toUpperCase());
+    }
+  });
+  for (const button of document.querySelectorAll("[data-key]")) button.addEventListener("click", () => actions[button.dataset.key]());
+  for (const button of document.querySelectorAll("[data-lov-for]")) button.addEventListener("click", () => openLov($(button.dataset.lovFor)));
+  for (const tab of document.querySelectorAll("[data-tab]")) tab.addEventListener("click", () => showTab(tab.dataset.tab));
+  $("authorize").addEventListener("click", authorize);
+  $("fastpath").focus();
+</script>
+</body>
+</html>

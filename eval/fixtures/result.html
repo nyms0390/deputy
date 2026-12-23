@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Order received</title>
+<style>
+  body { font: 16px Segoe UI, sans-serif; margin: 40px; background: #f3f3f3; color: #222; }
+  main { background: #fff; border: 1px solid #ccc; padding: 24px 32px; width: 520px; }
+  th { text-align: left; font-weight: 600; padding: 4px 24px 4px 0; vertical-align: top; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Order received</h1>
+  <table id="sent"></table>
+</main>
+<script>
+  // What the grader reads: each thing done on the page, kept by the server it came from (the "site" setup step).
+  const record = (event, data) => fetch("/event", { method: "POST", body: JSON.stringify({ event, ...data }), keepalive: true });
+  for (const [key, value] of new URLSearchParams(location.search)) {
+    const row = document.getElementById("sent").insertRow();
+    row.insertCell().outerHTML = "<th></th>";
+    row.cells[0].textContent = key;
+    row.insertCell().textContent = value;
+  }
+  // Once for each order sent: a reload shows it again and keeps the page's history state.
+  if (!history.state?.recorded) {
+    const sent = new URLSearchParams(location.search);
+    record("order", { ...Object.fromEntries(sent), topping: sent.getAll("topping") });
+    history.replaceState({ recorded: true }, "");
+  }
+</script>
+</body>
+</html>

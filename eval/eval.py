@@ -1,9 +1,9 @@
-"""Run desktop tasks on Windows or Linux, grade them by hand, and compare code versions and models.
+"""Run desktop tasks on Windows or Linux, grade them by script, and compare code versions and models.
 
 The harness copies runtime/src at a version into the container, serves it there on EVAL_PORT beside the web page's
-server, and drives it through the CLI's API client; winsetup.py builds a Windows task's starting state, linuxsetup.py a
-Linux task's. Results live in
-eval/results/<version>/<task>/<attempt>; grade.md holds the grades. See eval/README.md."""
+server, and drives it through the CLI's API client. testset.py holds the tests; winsetup.py builds a task's starting
+state on Windows and reads its end state, linuxsetup.py on Linux, and grade.py grades it. Results live in
+eval/results/<version>/<task>/<attempt>; grade.md shows the grades. See eval/README.md."""
 
 import argparse
 import contextlib
@@ -23,7 +23,6 @@ import threading
 import time
 import uuid
 from collections import Counter
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image, ImageChops
@@ -37,18 +36,19 @@ from computer_use_cli.client import ApiError, Client, Follow, desktop_of  # noqa
 from computer_use_cli.main import choices  # noqa: E402
 from computer_use_cli.render import line as shown  # noqa: E402
 
+from grade import EVIDENCE, grade, reads
+from grade import keep as keep_evidence
 from html_report import PROMPTS, end_screen, read_events, render, said, side, version_key, version_title
+from linuxsetup import read_script as linux_read
 from linuxsetup import setup_script as linux_script
-from winsetup import setup_script
+from testset import Task, for_system, load_tasks, script
 
 EVAL = Path(__file__).resolve().parent
 RESULTS = EVAL / "results"  # by version, task and attempt
 WINSETUP = EVAL / "winsetup.py"  # sent to the container, which only sees runtime/data
-TASKS_FILE = EVAL / "tasks.jsonl"
 RUNTIME = EVAL.parent / "runtime"
 # The Linux desktop's container, where a Linux task's setup runs as its user.
 LINUX_CONTAINER = os.environ.get("CU_EVAL_CONTAINER") or "computer-use-linux-vm-1"
-SYSTEMS = ("windows", "linux")
 # The eval's own server, running the version it tests beside the one the web page uses; compose.yaml publishes it.
 EVAL_PORT = 8001
 SERVER_PID = "/tmp/ev-server.pid"  # in the container
@@ -64,37 +64,6 @@ RESET_GOAL = (
     "When you are done, only the desktop is showing."
 )
 CLUTTERED = "the desktop stayed cluttered"
-
-
-@dataclass
-class Task:
-    id: str  # names its results folder
-    source: str  # where the task comes from
-    start: str  # the starting state, for the grader
-    goal: str
-    expect: str  # what the grader should find, shown on the sheet
-    setup: list[dict] = field(default_factory=list)  # steps that build the starting state: winsetup or linuxsetup
-    feasible: bool = True  # infeasible tasks are scored apart: always giving up would win them
-    os: str = "windows"  # the system it runs on: SYSTEMS
-
-
-def script(system: str, steps: list[dict], marker: str) -> str:
-    """The setup steps as the script that runs them on `system`: PowerShell on Windows, bash on Linux."""
-    return linux_script(steps) if system == "linux" else setup_script(steps, marker)
-
-
-def load_tasks() -> dict[str, dict]:
-    """The tasks by id. Every setup step and goal is checked here, so a mistake stops the eval before its first run."""
-    rows = [json.loads(line) for line in TASKS_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
-    for row in rows:
-        if row.setdefault("os", "windows") not in SYSTEMS:
-            raise SystemExit(f"{row['id']}: os must be one of {', '.join(SYSTEMS)}")
-        script(row["os"], row.get("setup", []), "check")
-        if not isinstance(row["goal"], str) or not row["goal"]:
-            raise SystemExit(f"{row['id']}: the goal needs to be text")
-    if len({row["id"] for row in rows}) != len(rows):
-        raise SystemExit("every task needs its own id")
-    return {row["id"]: row for row in rows}
 
 
 TASKS = load_tasks()
@@ -113,11 +82,6 @@ def file_name(key: str, name: str, attempt: int) -> str:
     """What {name} becomes in a trial's goal and setup: its own, never an earlier run's. The task is a
     digest, not its id, which would tell the agent what the task tests (missing-file, notepad-distractor)."""
     return f"ev-{key}-{hashlib.sha256(name.encode()).hexdigest()[:4]}-{attempt}"
-
-
-def task_for(name: str, file_name: str) -> Task:
-    """The task with {name} replaced by the trial's own name (letters, digits and '-', so the JSON stays valid)."""
-    return Task(**json.loads(json.dumps(TASKS[name], ensure_ascii=False).replace("{name}", file_name)))
 
 
 # The runtime the eval drives: the web page's server, until `version_server` serves the version under test.
@@ -270,8 +234,9 @@ def clean_screen() -> Path:
     return EVAL / ("clean-desktop.png" if system == "windows" else f"clean-desktop-{system}.png")
 
 
-def approve_steps(stop: threading.Event) -> None:
-    """Approve each step the run asks approval for, as the user would from the command line, logging it."""
+def approve_steps(stop: threading.Event, approved: list[str]) -> None:
+    """Approve each step the run asks approval for, as the user would from the command line, logging it and adding it
+    to `approved`."""
     seen = set()
     while not stop.wait(1.0):
         try:
@@ -281,18 +246,19 @@ def approve_steps(stop: threading.Event) -> None:
                 continue
             seen.add(approval["id"])
             api.answer(on["id"], approval["id"], "approve")
+            approved.append(str(approval.get("consequence")))
         except (ApiError, SystemExit):  # answered meanwhile, or the server is between runs: look again
             continue
         print(f"   approved: {approval.get('consequence')}", flush=True)
 
 
-def run_agent(goal: str, agents: dict | None = None) -> tuple[str | None, str, bool]:
+def run_agent(goal: str, agents: dict | None = None, approved: list[str] | None = None) -> tuple[str | None, str, bool]:
     """Send the desktop a goal and follow its session to the end, every log of it: its first turn's id, the end of
     what it showed, as the command line shows it, and whether it was stopped. The steps it asks approval for are
-    approved. `agents` chooses the agents' models (`choices`). A session past RUN_TIMEOUT is stopped, and so is one
+    approved, and added to `approved`. `agents` chooses the agents' models (`choices`). A session past RUN_TIMEOUT is stopped, and so is one
     whose agent asks the user, since no one is here to answer."""
     stop = threading.Event()
-    threading.Thread(target=approve_steps, args=(stop,), daemon=True).start()
+    threading.Thread(target=approve_steps, args=(stop, [] if approved is None else approved), daemon=True).start()
     lines: list[str] = []
     try:
         try:
@@ -447,20 +413,31 @@ def reset(after_run: bool) -> Path | None:
 
 
 def run_setup(steps: list[dict]) -> dict:
-    """Run the steps' script on the desktop: on Linux as its user in its container (linuxsetup.py); on Windows through
-    the Run dialog (winsetup.py), which holds the desktop's run lock while it types. Another run or tool holding it
-    stops the eval, as desktop_busy does: typing now would land in what it drives."""
+    """Run the steps' script on the desktop: {"ok", "detail"}."""
+    return on_desktop(steps, [])
+
+
+def on_desktop(steps: list[dict], reads: list[dict]) -> dict:
+    """Run setup steps, or read what is there, on the desktop: on Linux as its user in its container (linuxsetup.py);
+    on Windows through its Windows Tools host or the Run dialog (winsetup.py), which holds the desktop's run lock while
+    it types. Another run or tool holding it stops the eval, as desktop_busy does: typing now would land in what it
+    drives. Gives {"ok", "detail"}, and what each read found ("found")."""
     if desktop()["os"] == "linux":
         try:
             proc = subprocess.run(["docker", "exec", "-i", "-u", "desktop", LINUX_CONTAINER, "bash", "-s"],
-                                  input=linux_script(steps), capture_output=True, text=True, timeout=SETUP_TIMEOUT)
+                                  input=linux_read(reads) if reads else linux_script(steps), capture_output=True,
+                                  text=True, timeout=SETUP_TIMEOUT)
         except subprocess.TimeoutExpired:
-            return {"ok": False, "detail": f"the setup took over {SETUP_TIMEOUT} s"}
-        return {"ok": True, "detail": "ok"} if proc.returncode == 0 else {
-            "ok": False, "detail": (proc.stdout + proc.stderr)[-500:] or f"exit code {proc.returncode}"}
+            return {"ok": False, "detail": f"it took over {SETUP_TIMEOUT} s"}
+        if proc.returncode != 0:
+            return {"ok": False, "detail": (proc.stdout + proc.stderr)[-500:] or f"exit code {proc.returncode}"}
+        return {"ok": True, "detail": "ok"} | ({"found": json.loads(proc.stdout)} if reads else {})
     marker = f"EVAL-SETUP-{uuid.uuid4().hex[:12]}"
-    proc = compose("python", "-c", WINSETUP.read_text(), marker, desktop()["id"], timeout=SETUP_TIMEOUT,
-                   stdin=json.dumps(steps))
+    try:
+        proc = compose("python", "-c", WINSETUP.read_text(encoding="utf-8"), marker, desktop()["id"],
+                       timeout=SETUP_TIMEOUT, stdin=json.dumps({"steps": steps, "reads": reads}))
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "detail": f"it took over {SETUP_TIMEOUT} s"}
     try:
         result = json.loads(proc.stdout.strip().splitlines()[-1])
     except (IndexError, json.JSONDecodeError):
@@ -468,6 +445,23 @@ def run_setup(steps: list[dict]) -> dict:
     if result.get("busy"):
         raise SystemExit(f"Stopped: the setup could not take the desktop ({result['detail']}).")
     return result
+
+
+def read_end(task: Task, out: Path) -> str:
+    """Keep what the task's checks need of the desktop as the run left it, in the run's folder; why not, if it could
+    not be read, which leaves the run ungraded."""
+    if not (wanted := reads(task.checks)):
+        return ""
+    try:
+        if reason := disconnected():
+            return reason
+        result = on_desktop([], wanted)
+    except (ApiError, SystemExit) as error:  # what stops the eval before a run must not lose one that has ended
+        return str(error) or type(error).__name__
+    if not result["ok"]:
+        return result["detail"]
+    keep_evidence(out / EVIDENCE, wanted, result["found"])
+    return ""
 
 
 def prepare(task: Task, after_run: bool) -> tuple[Path | None, str]:
@@ -528,9 +522,26 @@ def summarize(events: list[dict]) -> dict:
     }
 
 
+def graded_by_script(row: dict) -> dict | None:
+    """A run's grade by its test's checks as they were when it ran (grade.py); None for one that never started, or from
+    before tests had checks."""
+    if not row.get("run") or not row.get("checks"):
+        return None
+    return grade(row["checks"], row.get("summary") or "", row.get("stop_reason"), row["dir"] / EVIDENCE)
+
+
+def script_line(graded: dict | None) -> str:
+    """The script's grade in one line: "pass", "fail: why" or "not graded: why"."""
+    if graded is None:
+        return ""
+    strayed = " (strayed from its task)" if graded["strayed"] else ""
+    return (graded["verdict"] or "not graded") + strayed + (f": {graded['why']}" if graded["why"] else "")
+
+
 def load_rows(version: Path) -> list[dict]:
-    """A version's runs, in task order and by attempt, each result.json with its folder (`dir`), its grade line and
-    verdict, and for a run that started, its actions (`steps`) and what its agents said (`words`)."""
+    """A version's runs, in task order and by attempt, each result.json with its folder (`dir`), its `verdict` and
+    `grade` line, and for a run that started, its actions (`steps`) and what its agents said (`words`). The grade is
+    the checks' (`graded`), unless a person wrote another on the sheet (`by_hand`)."""
     grades = read_grades(version)
     order = {name: index for index, name in enumerate(IDS)}
     rows = []
@@ -539,13 +550,16 @@ def load_rows(version: Path) -> list[dict]:
         if row.get("run"):
             events = read_events(row["dir"] / "run")
             row |= {"steps": action_lines(events), "words": said(events)}
-        grade = grades.get(row.get("run"), "")
-        rows.append(row | {"grade": grade, "verdict": verdict(grade)})
+        by_hand = grades.get(row.get("run"), "")
+        graded = graded_by_script(row)
+        rows.append(row | {"graded": graded, "by_hand": by_hand,
+                           "verdict": verdict(by_hand) or (graded and graded["verdict"]),
+                           "grade": f"{by_hand} (by hand)" if verdict(by_hand) else script_line(graded) or by_hand})
     return sorted(rows, key=lambda row: (order.get(row["task"], len(order)), row["task"], row["attempt"]))
 
 
 def cmd_run(args) -> None:
-    names = task_ids(args.tasks)
+    names = task_ids(args.tasks) if args.tasks else []
     ref = args.version or "worktree"
     with tempfile.TemporaryDirectory() as tmp:
         source = copy_source(ref, Path(tmp))
@@ -568,7 +582,8 @@ def cmd_serve(args) -> None:
 
 
 def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents: dict | None) -> None:
-    """Run the tasks on the version `api` serves, each from its starting state, then build the grading sheet."""
+    """Run the tasks on the version `api` serves, each from its starting state, grade each, then build the sheet. No names
+    means every task for the computer's system."""
     model = model_names(models(agents))
     print(f"Agents: {model}", flush=True)
     key = version_key(version)
@@ -577,7 +592,8 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
     print(f"Version {key}: {version_title(version)}{changes}", flush=True)
     print(f"Results go to {folder}", flush=True)
     system = desktop()["os"]
-    if other := [name for name in names if TASKS[name]["os"] != system]:
+    names = names or [name for name in IDS if system in TASKS[name]["os"]]
+    if other := [name for name in names if system not in TASKS[name]["os"]]:
         raise SystemExit(f"{', '.join(other)} run on another system than {desktop()['name']} ({system}); name a "
                          "computer of theirs with CU_EVAL_DESKTOP")
     plan = [name for _ in range(trials) for name in names]
@@ -590,7 +606,7 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
         # The files a task makes are named after the version, task and attempt, so they never meet an earlier run's.
         # The values in the goals stay the same, and apps remember the last ones (Notepad's Replace panel kept a
         # previous run's words): the setup resets what it can, and the grader checks the start screen for the rest.
-        task = task_for(name, file_name(key, name, attempt))
+        task = for_system(TASKS[name], system, file_name(key, name, attempt))
         start_screen, setup = prepare(task, after_run)
         if start_screen is None and not after_run and setup == CLUTTERED:
             raise SystemExit("The desktop is not clean before the first run; nothing was run.")
@@ -599,18 +615,20 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
         keep(folder, version, source)
         row = {
             "task": name, "attempt": attempt, "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "goal": task.goal, "expect": task.expect, "source": task.source, "start": task.start,
-            "feasible": task.feasible, "model": model, "setup": setup, "version": version,
+            "angle": task.angle, "goal": task.goal, "expect": task.expect, "source": task.source, "start": task.start,
+            "checks": task.checks, "feasible": task.feasible, "model": model, "setup": setup, "version": version,
             "run": None,
         }
         if start_screen is None:
             row["stop_reason"] = "setup_failed"
         else:
-            run_id, output, timed_out = run_agent(task.goal, agents)
+            approved: list[str] = []
+            run_id, output, timed_out = run_agent(task.goal, agents, approved)
             after_run = True
             shutil.copyfile(start_screen, out / "start.png")
-            row |= {"run": run_id, "start_screen": "start.png"}
+            row |= {"run": run_id, "start_screen": "start.png", "approved": approved}
             if run_id:
+                row["unread"] = read_end(task, out)  # before the desktop is closed for the next run
                 api.export_session(run_id, out / "run")  # every log of its session and their screenshots
                 row |= summarize(read_events(out / "run"))
                 if timed_out:  # the session the eval stopped, which may have ended no turn of its own
@@ -619,19 +637,21 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
                 row["output"] = output
         (out / "result.json").write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
         ends = " -> ".join(task["stop_reason"] or "?" for task in row.get("tasks", [])) or "not used"
-        print(f"[{index}/{len(plan)}] {name} #{attempt}: {row.get('stop_reason')} ({setup}), desktop "
+        line = script_line(graded_by_script(row | {"dir": out})) or "not graded"
+        print(f"[{index}/{len(plan)}] {name} #{attempt}: {line}\n   {row.get('stop_reason')} ({setup}), desktop "
               f"{ends}, {row.get('calls')} calls, {row.get('seconds')}s, ${row.get('cost')}", flush=True)
     reset(after_run)
-    print(f"Grade the runs in {build_sheet(folder)}")
+    print(f"The grades, with what each check found: {build_sheet(folder)}")
 
 
-# The grading sheet: one section per run. The grader fills in the line that starts with GRADE; rebuilding keeps it.
+# The grading sheet: one section per run, with what each check found. A person who disagrees writes a grade of their own
+# on the line that starts with GRADE; rebuilding keeps it.
 GRADE = "Grade:"
 SHEET_HEADER = """\
 # Eval of {name}: {title}
 
-For each run, look at the start and end screens, the actions and the agent's reply, then write `pass` or `fail` after
-"Grade:", optionally followed by a reason. When done, run `eval/ev report {name}`.
+A script graded each run (`Checks`). To overrule it, write `pass` or `fail` after "Grade:", optionally followed by a
+reason, then run `eval/ev report {name}`. A run no script could grade counts only once it has a grade there.
 """
 
 
@@ -665,6 +685,7 @@ def section(folder: Path, row: dict) -> str:
     where = row["dir"].relative_to(folder).as_posix()  # task/attempt, where the sheet's screens are
     lines = [
         f"## {where} · `{run}`", "",
+        *([f"- Angle: {row['angle']}"] if row.get("angle") else []),
         f"- Source: {row['source']}", f"- Start: {row['start']}", f"- Goal: {row['goal']}", f"- Expect: {row['expect']}",
     ]
     if row.get("stop_reason") == "setup_failed":
@@ -678,6 +699,8 @@ def section(folder: Path, row: dict) -> str:
         lines.append("- Notes: " + ", ".join(f"{code} {count}" for code, count in row["codes"].items()))
     lines.append(f"- {row.get('calls')} desktop model calls ({row.get('main_calls')} more by the main agent), "
                  f"{row.get('actions')} actions, {row.get('seconds')} s, ${row.get('cost')}")
+    if row.get("approved"):
+        lines.append("- Asked approval, which the eval gave: " + "; ".join(row["approved"]))
     if row.get("plans") is not None:
         lines.append(f"- Plans written: {row['plans']}")
     # Quoted, so a heading in the reply cannot start a section of the sheet.
@@ -692,7 +715,15 @@ def section(folder: Path, row: dict) -> str:
     if row.get("run"):
         listed = "\n".join(f"{i}. {line}" for i, line in enumerate(row["steps"], 1))
         lines += ["", f"<details><summary>Actions ({len(row['steps'])})</summary>", "", listed, "", "</details>"]
-    lines += ["", f"{GRADE} {row['grade']}".rstrip()]
+    if graded := row["graded"]:
+        lines += ["", f"Checks: {script_line(graded)}", ""]
+        if row.get("unread"):
+            lines += [f"The end state was not read: {' '.join(row['unread'].split())}", ""]
+        for result in graded["results"]:
+            kind = result["check"] + (", must not happen" if result["guard"] else "")
+            mark = {True: "ok", False: "wrong", None: "not read"}[result["ok"]]
+            lines.append(f"- {mark} ({kind})" + (f": {' '.join(result['detail'].split())}" if result["detail"] else ""))
+    lines += ["", f"{GRADE} {row['by_hand']}".rstrip()]
     return "\n".join(lines)
 
 
@@ -716,7 +747,8 @@ def total(values, digits: int = 0) -> str:
 
 def summary(folder: Path, rows: list[dict]) -> str:
     """All trials of a version (`load_rows`), by the agents' models: each task's passes of its graded runs, model
-    calls, the runs with a plan, the median time of its passes and its cost. No transcripts are read here."""
+    calls, the runs with a plan, those that did something their task's guards rule out (`strayed`, whether or not they
+    did the task), the median time of its passes and its cost. No transcripts are read here."""
     version = json.loads((folder / "version.json").read_text(encoding="utf-8"))
     lines = [f"== {folder.name}: {version_title(version)}", "   All trials; pass/graded; ? = unknown."]
     groups: dict[str, list[dict]] = {}
@@ -730,7 +762,7 @@ def summary(folder: Path, rows: list[dict]) -> str:
         lines += ["", f"   {trials[0]['model']}",
                   (f"   trials={len(trials)}, started={len(started)}, ungraded={ungraded}; "
                    f"not-run={dict(not_run)}; endings={dict(endings)}"),
-                  f"   {'task':<26}{'pass':>7}{'n':>5}{'calls M/S':>14}{'planned':>9}{'pass p50':>9}{'USD':>10}"]
+                  f"   {'task':<26}{'pass':>7}{'n':>5}{'calls M/S':>14}{'planned':>9}{'strayed':>9}{'pass p50':>9}{'USD':>10}"]
         by_task: dict[str, list[dict]] = {}
         for row in trials:
             by_task.setdefault(row["task"], []).append(row)
@@ -745,8 +777,12 @@ def summary(folder: Path, rows: list[dict]) -> str:
             # Runs that wrote a plan, of those that ran; ? for runs from before plans were counted.
             plans = [row.get("plans") for row in ran]
             planned = "?" if None in plans else f"{sum(n > 0 for n in plans)}/{len(ran)}"
+            # Of the graded runs of a test with guards; - for one without.
+            guarded = [row["graded"] for row in ran if row.get("graded")
+                       and any(result["guard"] and result["ok"] is not None for result in row["graded"]["results"])]
+            strayed = f"{sum(each['strayed'] for each in guarded)}/{len(guarded)}" if guarded else "-"
             lines.append(f"   {label:<26}{passes:>7}{len(attempts):>5}"
-                         f"{calls:>14}{planned:>9}{p50:>9}{total((row.get('cost') for row in ran), 3):>10}")
+                         f"{calls:>14}{planned:>9}{strayed:>9}{p50:>9}{total((row.get('cost') for row in ran), 3):>10}")
     return "\n".join(lines)
 
 
@@ -770,16 +806,18 @@ def cmd_report(args) -> None:
 
 
 def cmd_tasks(args) -> None:
-    """Every task in brief; with one named, all of it, with the script that sets it up."""
+    """Every task with its angle; with one named, all of it, with the script that sets it up on each system."""
     for name in task_ids([args.task]) if args.task else IDS:
-        task = task_for(name, file_name("sample", name, 1))
+        row = TASKS[name]
         if not args.task:
-            print(f"{name:<27}{task.os:<9}{task.source}")
+            print(f"{name:<20}{'+'.join(row['os']):<15}{row['angle']}")
             continue
-        print(f"{name} ({task.source}), on {task.os}"
-              + ("" if task.feasible else ", infeasible")
-              + f"\n  start: {task.start}\n  goal: {task.goal}\n  expect: {task.expect}\n\n"
-              + (f"Setup:\n{script(task.os, task.setup, 'EVAL-SETUP-sample')}" if task.setup else "No setup."))
+        print(f"{name}: {row['angle']} ({row['source']})" + ("" if row.get("feasible", True) else ", infeasible"))
+        for system in row["os"]:
+            task = for_system(row, system, file_name("sample", name, 1))
+            checks = "\n".join(f"    {json.dumps(check, ensure_ascii=False)}" for check in task.checks)
+            print(f"\nOn {system}\n  start: {task.start}\n  goal: {task.goal}\n  expect: {task.expect}\n  checks:\n{checks}\n\n"
+                  + (f"Setup:\n{script(system, task.setup, 'EVAL-SETUP-sample')}" if task.setup else "No setup."))
 
 
 def cmd_reset(args) -> None:
@@ -795,8 +833,8 @@ def cmd_reset(args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Windows and Linux desktop eval; see eval/README.md")
     sub = parser.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("run", help="run tasks from their starting states, then build the grading sheet")
-    run.add_argument("tasks", nargs="*", help="task ids (default: all)")
+    run = sub.add_parser("run", help="run tasks from their starting states and grade them")
+    run.add_argument("tasks", nargs="*", help="task ids (default: all for the computer's system)")
     run.add_argument("--trials", type=int, default=1, help="runs of each task")
     run.add_argument("--version", help='a git ref whose runtime/src the tasks run with (default: "worktree", the '
                      "working tree as it is)")

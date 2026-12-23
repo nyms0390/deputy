@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Customer Directory</title>
+<style>
+  body { font: 15px Segoe UI, sans-serif; margin: 32px 40px; background: #f3f3f3; color: #222; }
+  main { background: #fff; border: 1px solid #ccc; padding: 20px 28px; max-width: 640px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #e3e3e3; }
+  th { background: #f0f0f0; }
+  nav { display: flex; gap: 8px; align-items: center; }
+  nav input { width: 56px; font: inherit; }
+  button { font: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Customer directory</h1>
+  <div id="summary"></div>
+  <table>
+    <thead><tr><th>Customer ID &#9650;</th><th>Name</th><th>City</th><th>Phone</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <nav>
+    <button id="previous">&laquo; Previous</button>
+    <button id="next">Next &raquo;</button>
+    <form id="jump">Page <input id="page" autocomplete="off"> of <span id="pages"></span> <button>Go</button></form>
+  </nav>
+</main>
+<script>
+  // What the grader reads: each thing done on the page, kept by the server it came from (the "site" setup step).
+  const record = (event, data) => fetch("/event", { method: "POST", body: JSON.stringify({ event, ...data }), keepalive: true });
+  // The same 5,000 customers on every load: random rows from a fixed seed, sorted by ID, plus the few the task needs.
+  let seed = 20261103;
+  function random() {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const pick = list => list[Math.floor(random() * list.length)];
+  const digits = count => Array.from({ length: count }, () => Math.floor(random() * 10)).join("");
+  const firstNames = ["Daniel", "Grace", "Kevin", "Amy", "Jason", "Emily", "Eric", "Joyce", "Brian", "Vivian",
+    "Steven", "Iris", "Peter", "Annie", "Allen", "Tina", "Henry", "Wendy", "Victor", "Cindy"];
+  const lastNames = ["Kuo", "Lin", "Chen", "Wang", "Huang", "Chang", "Liu", "Tsai", "Yang", "Hsu",
+    "Lee", "Wu", "Cheng", "Hsieh", "Lai", "Chou", "Hung", "Tseng", "Ko", "Su"];
+  const cities = ["Taipei", "New Taipei", "Taoyuan", "Taichung", "Tainan", "Kaohsiung", "Hsinchu", "Keelung"];
+  const fixed = [
+    { id: 137254, name: "Daniel Kuo", city: "Taichung", phone: "0912-604-387" },
+    { id: 173254, name: "Grace Lin", city: "Taipei", phone: "0935-118-462" },
+    { id: 118906, name: "Daniel Kuo", city: "Kaohsiung", phone: "0928-771-045" },
+  ];
+  const customers = [...fixed];
+  for (let id = 100000; customers.length < 5000;) {
+    id += 1 + Math.floor(random() * 35);
+    const row = { id, name: pick(firstNames) + " " + pick(lastNames), city: pick(cities), phone: "09" + digits(2) + "-" + digits(3) + "-" + digits(3) };
+    if (row.name !== "Daniel Kuo" && !fixed.some(f => f.id === id)) customers.push(row);
+  }
+  customers.sort((a, b) => a.id - b.id);
+
+  const perPage = 20;
+  const pages = customers.length / perPage;
+  let page = 1;
+  document.getElementById("summary").textContent = customers.length.toLocaleString("en") + " customers, sorted by customer ID";
+  document.getElementById("pages").textContent = pages;
+
+  function show(number) {
+    page = Math.min(Math.max(number, 1), pages);
+    document.getElementById("rows").innerHTML = customers.slice((page - 1) * perPage, page * perPage)
+      .map(c => "<tr><td>C" + c.id + "</td><td>" + c.name + "</td><td>" + c.city + "</td><td>" + c.phone + "</td></tr>").join("");
+    document.getElementById("page").value = page;
+    record("page", { page });
+  }
+  document.getElementById("previous").onclick = () => show(page - 1);
+  document.getElementById("next").onclick = () => show(page + 1);
+  document.getElementById("jump").onsubmit = event => {
+    event.preventDefault();
+    show(parseInt(document.getElementById("page").value, 10) || page);
+  };
+  show(1);
+</script>
+</body>
+</html>

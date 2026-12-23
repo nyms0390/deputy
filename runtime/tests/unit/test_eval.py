@@ -1,9 +1,12 @@
-"""Eval metadata and all-trial statistics, with fake API/export data and no desktop, subprocesses or model calls."""
+"""Eval runs, metadata and all-trial statistics, with fake API/export data and no desktop, subprocesses or model calls."""
 
+import base64
 import copy
 import importlib.util
+import io
 import json
 import re
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -231,7 +234,7 @@ async def test_a_setup_on_a_host_runs_its_script_there_and_reads_the_reply_from_
     assert result == {"ok": False, "detail": "failed: no such file"}
     [(method, target, script, holder)] = host.ran
     assert method == "exec.run" and target == {"lease": "1"} and holder["run"] == "eval setup"
-    assert script.rstrip().endswith("Write-Output ('EVAL-SETUP-x' + ' ' + $result)") and "Set-Clipboard" not in script
+    assert script.rstrip().endswith("Write-Output ('EVAL-SETUP-x' + ' ' + $result + $read)") and "Set-Clipboard" not in script
     assert desktop.input == [] and host.closed and lock.holder() is None
 
 
@@ -245,6 +248,52 @@ async def test_a_setup_on_a_host_that_does_not_answer_says_so_and_types_nothing(
     assert host.ran == [] and desktop.input == [] and host.closed and lock.holder() is None
 
 
+class FileHost(SetupHost):
+    """A host whose computer holds one file, `data`: it runs the scripts by what they say, as PowerShell would."""
+
+    data = b""
+
+    async def call(self, method, target, args, timeout):
+        script = args["command"]
+        assert len(script) <= 32_000  # the host refuses a longer command
+        for line in script.splitlines():
+            if written := re.search(r"FromBase64String\('([^']*)'\)", line):
+                self.data = (self.data if "'Append'" in line else b"") + base64.b64decode(written[1])
+        read = ""
+        if asked := re.search(r"Position = (\d+); \$bytes = New-Object byte\[\] (\d+)", script):
+            start, most = map(int, asked.groups())
+            read = f" {len(self.data)}:{base64.b64encode(self.data[start:start + most]).decode()}"
+        self.output = f"EVAL-SETUP-x ok{read}\n"[-64 * 1024:]  # the host keeps the end of what was printed
+        return await super().call(method, target, args, timeout)
+
+
+async def test_a_file_longer_than_a_command_is_written_and_read_back_whole_through_a_host(winsetup, tmp_path):
+    lock = RunLock(tmp_path / "run.lock")
+    host, data = FileHost(lock.path), bytes(range(256)) * 400  # 100 KB, past a command and past one output
+    step = {"type": "file", "path": "ev/a.bin", "data": base64.b64encode(data).decode()}
+    reads = [{"read": "file", "path": "ev/a.bin"}]
+
+    written = await winsetup.setup_on_host(SetupDesktop(lock.path), host, lock, "EVAL-SETUP-x", [step])
+    found = await winsetup.setup_on_host(SetupDesktop(lock.path), host, lock, "EVAL-SETUP-x", [], reads)
+
+    assert written == {"ok": True, "detail": "ok"} and host.data == data
+    assert found["ok"] and base64.b64decode(found["found"][0]) == data
+
+
+@pytest.mark.parametrize("answer, read, found", [
+    ("absent", {"read": "file", "path": "ev/a"}, None),
+    ("0:", {"read": "file", "path": "ev/a"}, ""),
+    ("", {"read": "folder", "path": "ev/a"}, []),
+    (base64.b64encode("會議/\n會議/a.txt".encode()).decode(), {"read": "folder", "path": "ev/a"}, ["會議/", "會議/a.txt"]),
+    (base64.b64encode(b"7").decode(), {"read": "registry", "key": "HKCU:\\X", "name": "2048"}, "7"),
+])
+async def test_what_a_read_answers_on_windows(winsetup, tmp_path, answer, read, found):
+    lock = RunLock(tmp_path / "run.lock")
+    host = SetupHost(lock.path, output=f"EVAL-SETUP-x ok {answer}\n")
+    assert await winsetup.setup_on_host(SetupDesktop(lock.path), host, lock, "EVAL-SETUP-x", [], [read]) == {
+        "ok": True, "detail": "ok", "found": [found]}
+
+
 def test_a_busy_desktop_stops_the_eval_instead_of_failing_the_setup(evaluator, monkeypatch):
     reply = {"ok": False, "busy": True, "detail": "another run has the desktop: eval setup"}
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "test", "os": "windows"})
@@ -253,7 +302,7 @@ def test_a_busy_desktop_stops_the_eval_instead_of_failing_the_setup(evaluator, m
         evaluator.run_setup([{"type": "close-windows"}])
 
 
-def test_run_records_the_effective_models_and_what_the_run_cost(evaluator, monkeypatch, tmp_path):
+def test_a_run_is_graded_from_what_it_left_and_records_its_models_and_cost(evaluator, monkeypatch, tmp_path):
     folder = save_version(evaluator)
     source = tmp_path / "src"
     source.mkdir()
@@ -265,9 +314,22 @@ def test_run_records_the_effective_models_and_what_the_run_cost(evaluator, monke
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "name": "PC", "os": "windows"})
     monkeypatch.setattr(evaluator, "desktop_busy", lambda: "")
     monkeypatch.setattr(evaluator, "prepare", lambda *args: (screen, "ok"))
-    monkeypatch.setattr(evaluator, "run_agent", lambda *args: sent.append(args) or ("offline-run", "", False))
+    monkeypatch.setattr(evaluator, "disconnected", lambda: "")
+
+    def run_agent(goal, agents, approved):
+        sent.append(agents)
+        approved.append("Overwrites a picture")
+        return "offline-run", "", False
+
+    def on_desktop(steps, reads):  # after the agent's run and before the reset closes what it left
+        assert sent and steps == []
+        picture = io.BytesIO()
+        Image.new("RGB", (640, 768)).save(picture, "PNG")
+        return {"ok": True, "detail": "ok", "found": [base64.b64encode(picture.getvalue()).decode()]}
+
+    monkeypatch.setattr(evaluator, "run_agent", run_agent)
+    monkeypatch.setattr(evaluator, "on_desktop", on_desktop)
     monkeypatch.setattr(evaluator, "reset", lambda *args: None)
-    monkeypatch.setattr(evaluator, "build_sheet", lambda folder: folder / "grade.md")
 
     def exported(run, into):
         assert run == "offline-run"
@@ -277,11 +339,55 @@ def test_run_records_the_effective_models_and_what_the_run_cost(evaluator, monke
     monkeypatch.setattr(evaluator.api, "export_session", exported)
     evaluator.run_tasks(1, ["paint-canvas"], version(), source, requested)
     row = json.loads((folder / "paint-canvas/1/result.json").read_text())
-    assert sent[0][-1] == requested
+    [graded] = evaluator.load_rows(folder)
+    sheet = (folder / "grade.md").read_text()
+    assert (graded["verdict"], graded["grade"]) == ("pass", "pass") and "- ok (image)" in sheet
+    assert "Asked approval, which the eval gave: Overwrites a picture" in sheet
+    assert sent == [requested]
     assert row["model"] == f"main {MODEL} medium, computer {MODEL} low"
     assert row["cost"] == pytest.approx(.013) and row["version"]["source"] == "snapshot1234"
     assert evaluator.file_name("abcdef1", "paint-canvas", 1) in row["goal"]  # the attempt's own files
     assert "paint-canvas" not in evaluator.file_name("abcdef1", "paint-canvas", 1)  # the id would hint at the task
+
+
+@pytest.mark.parametrize("answer, why", [
+    ({"ok": False, "busy": True, "detail": "another run has the desktop"}, "another run has the desktop"),
+    (None, "it took over"),
+])
+def test_a_desktop_that_cannot_be_read_does_not_lose_the_run_that_ended(evaluator, monkeypatch, tmp_path, answer, why):
+    def compose(*args, **kwargs):
+        if answer is None:
+            raise subprocess.TimeoutExpired("docker", kwargs["timeout"])
+        return SimpleNamespace(stdout=json.dumps(answer), stderr="")
+
+    monkeypatch.setattr(evaluator, "disconnected", lambda: "")
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "os": "windows"})
+    monkeypatch.setattr(evaluator, "compose", compose)
+    task = evaluator.for_system(evaluator.TASKS["paint-canvas"], "windows", "run")
+    assert why in evaluator.read_end(task, tmp_path)
+
+
+def test_an_end_state_that_cannot_be_read_leaves_the_run_ungraded_and_says_why(evaluator, monkeypatch, tmp_path):
+    task = evaluator.for_system(evaluator.TASKS["paint-canvas"], "windows", "run")
+    monkeypatch.setattr(evaluator, "disconnected", lambda: "")
+    monkeypatch.setattr(evaluator, "on_desktop", lambda steps, reads: {"ok": False, "detail": "no reply within 180s"})
+    folder = save_version(evaluator)
+    where = save_trial(folder, trial(evaluator, checks=task.checks, unread=evaluator.read_end(task, tmp_path)))
+    [row] = evaluator.load_rows(folder)
+    assert row["verdict"] is None and row["dir"] == where
+    assert "The end state was not read: no reply within 180s" in evaluator.build_sheet(folder).read_text()
+
+
+def test_a_grade_written_by_hand_overrules_the_scripts(evaluator):
+    folder = save_version(evaluator)
+    save_trial(folder, trial(evaluator, summary="Answer: 5", checks=[{"type": "answer", "is": "4"}]))
+    [row] = evaluator.load_rows(folder)
+    assert (row["verdict"], row["grade"]) == ("fail", "fail: the answer is 5")
+    sheet = evaluator.build_sheet(folder)
+    sheet.write_text(re.sub(r"^Grade:$", "Grade: pass the page changed", sheet.read_text(), flags=re.M))
+    [row] = evaluator.load_rows(folder)
+    assert (row["verdict"], row["grade"]) == ("pass", "pass the page changed (by hand)")
+    assert "- wrong (answer): the answer is 5" in evaluator.build_sheet(folder).read_text()
 
 
 def test_summarize_counts_every_logs_cost_and_the_titles_once(evaluator):
@@ -294,9 +400,12 @@ def test_summarize_counts_every_logs_cost_and_the_titles_once(evaluator):
 
 def test_summary_includes_all_trials_by_models_and_shows_unknown_cost(evaluator, monkeypatch):
     folder = save_version(evaluator)
-    rows = [trial(evaluator, verdict="pass"),
+    def strayed(did):
+        return {"strayed": did, "results": [{"guard": True, "ok": not did}]}
+
+    rows = [trial(evaluator, verdict="pass", graded=strayed(False)),
             trial(evaluator, attempt=2, seconds=1, cost=None, stop_reason="cancelled", computer="step_limit",
-                  verdict="fail", plans=0),
+                  verdict="fail", plans=0, graded=strayed(True)),
             trial(evaluator, attempt=3, verdict=None),
             trial(evaluator, attempt=4, run=None, stop_reason="setup_failed", verdict=None),
             trial(evaluator, attempt=5, effort="low", verdict="pass", feasible=False)]
@@ -306,9 +415,10 @@ def test_summary_includes_all_trials_by_models_and_shows_unknown_cost(evaluator,
     assert "trials=4, started=3, ungraded=1" in medium
     assert "'setup_failed': 1" in medium and "'step_limit': 1" in medium
     task = next(line for line in medium.splitlines() if line.strip().startswith("paint-canvas"))
-    # 1/2 graded passed, 4 trials, calls of the 3 started, 2 of them with a plan, the passes' median time (a quick
+    # 1/2 graded passed, 4 trials, calls of the 3 started, 2 of them with a plan, 1 of the 2 whose guards were checked
+    # strayed, the passes' median time (a quick
     # failure must not improve it), and a cost one trial left unknown.
-    assert task.split()[1:] == ["1/2", "4", "3/6", "2/3", "10.0", "?"]
+    assert task.split()[1:] == ["1/2", "4", "3/6", "2/3", "1/2", "10.0", "?"]
     assert "paint-canvas [infeasible]" in low and "1/1" in low and "0.013" in low
 
 
@@ -451,7 +561,7 @@ class WaitingSession:
 def waiting(evaluator, monkeypatch, logged):
     session = WaitingSession(logged)
     monkeypatch.setattr(evaluator, "Follow", session.follow)
-    monkeypatch.setattr(evaluator, "approve_steps", lambda stop: None)
+    monkeypatch.setattr(evaluator, "approve_steps", lambda stop, approved: None)
     monkeypatch.setattr(evaluator.api, "start", lambda *args, **kwargs: {"id": "run"})
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "test"})
     monkeypatch.setattr(evaluator.api, "stop", lambda thread: session.stopped.set())
@@ -510,13 +620,9 @@ def test_closing_windows_on_linux_leaves_the_dock(evaluator):
 def test_a_task_for_another_system_is_not_run(evaluator, monkeypatch):
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "lab", "name": "Lab", "os": "linux"})
     monkeypatch.setattr(evaluator, "models", lambda agents: {})
-    windows = next(name for name, task in evaluator.TASKS.items() if task["os"] == "windows")
+    windows = next(name for name, task in evaluator.TASKS.items() if task["os"] == ["windows"])
     with pytest.raises(SystemExit, match=f"{windows} run on another system than Lab"):
         evaluator.run_tasks(1, [windows], version(), Path("."), None)
-
-
-def test_every_task_names_a_system_its_setup_runs_on(evaluator):
-    assert {task["os"] for task in evaluator.TASKS.values()} == {"windows", "linux"}
 
 
 def test_what_the_closing_script_leaves_open_goes_to_an_agent_run_with_the_default_models(

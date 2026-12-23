@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Order a pizza</title>
+<style>
+  body { font: 16px Segoe UI, sans-serif; margin: 40px; background: #f3f3f3; color: #222; }
+  form { background: #fff; border: 1px solid #ccc; padding: 24px 32px; width: 520px; }
+  p { margin: 0 0 14px; }
+  fieldset { margin: 0 0 14px; }
+  input, textarea, button { font: inherit; }
+</style>
+</head>
+<body>
+<form action="result.html" method="get">
+  <h1>Order a pizza</h1>
+  <p><label>Customer name: <input name="custname"></label></p>
+  <p><label>Telephone: <input type="tel" name="custtel"></label></p>
+  <p><label>E-mail address: <input type="email" name="custemail"></label></p>
+  <fieldset>
+    <legend>Pizza Size</legend>
+    <p><label><input type="radio" name="size" value="small"> Small</label></p>
+    <p><label><input type="radio" name="size" value="medium"> Medium</label></p>
+    <p><label><input type="radio" name="size" value="large"> Large</label></p>
+  </fieldset>
+  <fieldset>
+    <legend>Pizza Toppings</legend>
+    <p><label><input type="checkbox" name="topping" value="bacon"> Bacon</label></p>
+    <p><label><input type="checkbox" name="topping" value="cheese"> Extra Cheese</label></p>
+    <p><label><input type="checkbox" name="topping" value="onion"> Onion</label></p>
+    <p><label><input type="checkbox" name="topping" value="mushroom"> Mushroom</label></p>
+  </fieldset>
+  <p><label>Preferred delivery time: <input type="time" min="11:00" max="21:00" step="900" name="delivery"></label></p>
+  <p><label>Delivery instructions: <textarea name="comments"></textarea></label></p>
+  <p><button>Submit order</button></p>
+</form>
+</body>
+</html>
