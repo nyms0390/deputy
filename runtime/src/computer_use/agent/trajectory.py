@@ -21,6 +21,16 @@ from computer_use.tools.common import extension_of, is_media, is_screenshot
 Listener = Callable[[RunId, dict], None]  # called with a run's id and each event as it is written
 
 
+def compacted(message: AIMessage) -> bool:
+    """A reply whose call summarized the conversation first: it holds the provider's compaction block
+    (OpenAI's encrypted item, or Anthropic's summary; one without a summary replaced nothing)."""
+    return isinstance(message.content, list) and any(
+        isinstance(block, dict) and block.get("type") == "compaction"
+        and bool(block.get("content") or block.get("encrypted_content"))
+        for block in message.content
+    )
+
+
 def text_of(message) -> str:
     if isinstance(message.content, str):
         return message.content
@@ -258,7 +268,10 @@ class Trajectory:
             self._count(usage, agent)
         record = await self._record(message, self._named(agent, "model"))
         model = {"model": self.models[agent]} if agent in self.models else {}
-        self._event("model", agent, text=message.text, tool_calls=calls, usage=usage, **model, message=record)
+        self._event(
+            "model", agent, text=message.text, tool_calls=calls, usage=usage, **model,
+            **({"compacted": True} if compacted(message) else {}), message=record,
+        )
 
     def cut(self) -> None:
         """A model call a stop cut off. The provider bills it, but a reply's usage comes only with its end, so the run's

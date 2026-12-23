@@ -299,6 +299,7 @@ export const en: Messages = {
     unusable:
       "Stopped: couldn't reach the desktop, so the agent could neither see nor use it.",
     runnerUnusable: "Stopped: couldn't reach the code runner.",
+    compacted: "Summarized the conversation so far to make room",
   },
 
   run: {

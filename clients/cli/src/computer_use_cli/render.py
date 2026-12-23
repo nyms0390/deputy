@@ -42,6 +42,10 @@ def line(event: dict) -> str | None:
             return f"      title: {event['text']}"
         case "task":
             return f"      {event['agent']} {event['state']}: {event['brief']}"
+        case "model" if event.get("compacted"):
+            said = event.get("text", "").strip()
+            return "\n".join(["      summarized the conversation so far to make room",
+                              *([f"      {'main' if main else 'model'}: {said}"] if said else [])])
         case "model" if event.get("text", "").strip():
             return f"      {'main' if main else 'model'}: {event['text'].strip()}"
         case "action" if main and event["tool"] == "ask_user" and event["status"] == "success":

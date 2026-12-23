@@ -6,11 +6,12 @@ import json
 from pathlib import Path
 from typing import get_args
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from computer_use.files.media import MEDIA_TYPES
 from computer_use.tools.desktop import desktop_tools, reply
-from computer_use.storage import FORMAT, TASK
+from computer_use.storage import FORMAT, MAIN, TASK
 from computer_use.computers import Frame
 from computer_use.desktop.actions import ACTIONS, BATCHABLE, CLICKS, CONFIRMABLE, KEYBOARD, NO_CONFIRMATION
 from computer_use.desktop.executor import ActionResult
@@ -31,6 +32,18 @@ def test_cli_and_runtime_show_the_same_action_arguments():
     assert shown_args(args) == expected
     event = {"type": "action", "n": 1, "tool": "computer_batch", "args": args, "status": "success"}
     assert line(event) == f"[  1] computer_batch {json.dumps(expected, ensure_ascii=False)}"
+
+
+@pytest.mark.parametrize("block, marked", [
+    ({"type": "compaction", "content": "Summary: 20 files read.", "signature": "sig"}, True),  # Anthropic
+    ({"type": "compaction", "id": "cmp_1", "encrypted_content": "opaque"}, True),  # OpenAI
+    ({"type": "compaction", "content": None}, False),  # Anthropic wrote no summary: nothing was replaced
+])
+async def test_a_reply_whose_call_summarized_the_conversation_is_marked(settings, block, marked):
+    log = await new_log(settings.data_dir)
+    await log.model(AIMessage(content=[block, {"type": "text", "text": "Done."}]), MAIN)
+
+    assert read_events(run_dir(settings, log.run))[-1].get("compacted") == (True if marked else None)
 
 
 async def test_shared_web_fixture_matches_runtime_writers(settings):
@@ -89,9 +102,12 @@ async def written_as_in(settings, log, events: list[dict]) -> None:
                 assert written.get(field) == event.get(field), field
         elif event["type"] == "model":
             calls = [{**call, "id": f"call-{n}"} for n, call in enumerate(event["tool_calls"])]
-            await log.model(AIMessage(content=event["text"], tool_calls=calls), event.get("agent"))
+            summary = [{"type": "compaction", "content": "Summary."}] if event.get("compacted") else []
+            content = [*summary, {"type": "text", "text": event["text"]}]
+            await log.model(AIMessage(content=content, tool_calls=calls), event.get("agent"))
             written = read_events(run_dir(settings, log.run))[-1]
             assert written.get("agent") == event.get("agent")
+            assert written.get("compacted") == event.get("compacted")
             for field in ("text", "tool_calls"):
                 assert written[field] == event[field], field
         elif event["type"] == "input":  # the user's message, with what they attached

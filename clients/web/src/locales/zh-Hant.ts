@@ -323,6 +323,7 @@ export const zhHant = {
     declined: (steps: string) => `已停止：你拒絕了 ${steps} 個步驟。`,
     unusable: "已停止：連不到桌面，看不到畫面也無法操作。",
     runnerUnusable: "已停止：連不到程式執行環境。",
+    compacted: "已將先前的對話整理成摘要，以騰出空間",
   },
 
   run: {

@@ -322,6 +322,7 @@ export type RunEvent = { time: number; task?: string } & (
       agent?: "main" // the main agent's; the computer-use agent's carry no tag
       text: string
       tool_calls: { name: string; args: Record<string, unknown> }[]
+      compacted?: true // its call summarized the conversation before it first
     }
   | {
       type: "action"

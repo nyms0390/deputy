@@ -48,6 +48,8 @@ export type TaskEntry =
   | { kind: "offline"; key: string; seconds: number | null; gaveUp?: true }
   // A rule the user taught that the task was handed over with (the runtime's memoryUsed note): one line each.
   | { kind: "memory"; key: string; id: string; text: string }
+  // Its model's call summarized the conversation first, to fit the model (a model event's `compacted`).
+  | { kind: "compacted"; key: string }
 
 /** Work handed over to an agent: the computer agent, or in older conversations the coding agent. */
 export type Task = {
@@ -97,6 +99,9 @@ export type Item =
   | { kind: "note"; key: string; text: string }
   // A step the main agent took with a tool of its own (OWN_TOOLS), where it took it.
   | { kind: "step"; key: string; step: Step }
+  // The main agent's call summarized the conversation first, to fit the model, where it did (a model event's
+  // `compacted`).
+  | { kind: "compacted"; key: string }
   // A message the user sent while the run worked, where an agent first read it.
   | {
       kind: "message"
@@ -463,7 +468,12 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
         break
       }
       case "model": {
+        // Its call summarized the conversation first: a line where it did, before what the reply says or does.
+        const compacted = event.compacted
+          ? { kind: "compacted" as const, key: `${key}-compacted` }
+          : null
         if (event.agent === "main") {
+          if (compacted) add(compacted, index - 0.5)
           remembered = null
           // As written, but for the end: a paragraph indented with full-width spaces keeps them, as it did while being
           // written (trim() takes those too).
@@ -519,6 +529,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
         }
         const work = workOf(event)
         if (!work) break
+        if (compacted) work.entries.push(compacted)
         // A turn that calls no tool is the end of the work: what it says is the result.
         if (event.tool_calls.length === 0) {
           if (event.text.trim()) work.result = event.text.trim()
@@ -807,7 +818,11 @@ export function phasesOf(entries: TaskEntry[]): (TaskEntry | Phase)[] {
   const out: (TaskEntry | Phase)[] = []
   let phase: Phase | null = null
   for (const entry of entries) {
-    if (entry.kind === "step" && isPlanLine(entry.step)) {
+    // The plan, and where the conversation was summarized: between groups, where folding one never hides them.
+    if (
+      entry.kind === "compacted" ||
+      (entry.kind === "step" && isPlanLine(entry.step))
+    ) {
       phase = null
       out.push(entry)
       continue
