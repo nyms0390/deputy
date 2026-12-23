@@ -1,5 +1,5 @@
 from computer_use.agent.computer_agent import text_entry_screens
-from computer_use.agent.history import action_lines
+from computer_use.agent.history import action_lines, task_steps
 
 
 def action(number, tool, args, result="", screenshot=None, status="success"):
@@ -58,3 +58,30 @@ def test_the_main_agent_hears_all_a_user_said_declining_a_step_and_how_long_they
     ])
     assert lines[0].endswith(f"the user declined it, saying: {note.strip()}")
     assert lines[1] == "The user had the desktop for 42 seconds, then gave it back."
+
+
+def shown(file):
+    return {"type": "input", "message": {"data": {"content": [
+        {"type": "text", "text": "The screen."}, {"type": "image", "file": file},
+    ]}}}
+
+
+def test_a_step_has_the_screen_seen_after_it_under_the_number_its_line_is_listed_by():
+    events = [
+        shown("initial.png"),
+        action(1, "browser_click", {"uid": "1"}, "Clicked."),
+        action(2, "browser_take_snapshot", {}, "The page\n" + "x" * 500),
+        shown("after-browser.png"),
+        {"type": "note", "code": "controlReturned", "text": "", "data": {"seconds": 5}},
+        shown("returned.png"),
+        action(3, "type", {"text": "y" * 500}, "Typed 500 characters.\nScreen 1280x800", "typed.png"),
+    ]
+    steps = task_steps(events)
+    assert [step.screens for step in steps] == [
+        ["initial.png"], [], ["after-browser.png"], ["returned.png"], ["typed.png"],
+    ]
+    assert [step.line for step in steps[1:]] == action_lines(events)
+    assert "x" * 500 in steps[2].text and "x" * 500 not in steps[2].line
+    assert "y" * 500 in steps[4].text and "y" * 500 not in steps[4].line
+    # The hand-over's own earlier screens go by the same numbers, the user's turn at the desktop counted.
+    assert text_entry_screens(events) == [(4, "returned.png")]
