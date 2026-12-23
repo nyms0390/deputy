@@ -2,14 +2,14 @@
 container (docker exec), as the user's own shell would. On Windows the same steps go through the Run dialog
 (winsetup.py); here nothing is typed on the screen.
 
-Paths under ev/, docs/ and desktop/ are ~/ev, ~/Documents and ~/Desktop. A start step's arguments that begin with one
+Paths under ev/ and docs/ are ~/ev and ~/Documents. A start step's arguments that begin with one
 of those are paths too, so `chromium ev/{name}/report.html` opens that file."""
 
 import base64
 import json
 import shlex
 
-FOLDERS = {"ev": "$HOME/ev", "docs": "$HOME/Documents", "desktop": "$HOME/Desktop"}
+FOLDERS = {"ev": "$HOME/ev", "docs": "$HOME/Documents"}
 # Apps started detached, then waited for: until a window shows and the screen has had a moment to draw.
 WINDOW_WAIT = "for _ in $(seq 100); do wmctrl -l | awk '$2 != -1' | grep -q . && break; sleep 0.1; done; sleep 2"
 
@@ -66,7 +66,7 @@ def path(text: str) -> str:
     """A setup path as bash: its folder's variable, then the rest quoted."""
     folder, _, rest = text.partition("/")
     if folder not in FOLDERS:
-        raise ValueError(f"paths start with ev/, docs/ or desktop/: {text}")
+        raise ValueError(f"paths start with ev/ or docs/: {text}")
     return f'"{FOLDERS[folder]}"/{shlex.quote(rest)}' if rest else f'"{FOLDERS[folder]}"'
 
 

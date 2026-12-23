@@ -33,14 +33,13 @@ CLIPBOARD_COMMAND, CLIPBOARD_READ = 8_000_000, 3_000_000
 PIECE = 18_000  # of a file's base64, so any script can hold one with what goes around it
 HOLDER = "eval setup"  # what the run lock names while the script has the desktop, as /api/status shows it
 
-# $docs and $desktop are the user's Documents and Desktop folders, wherever they are redirected (OneDrive); $ev is
-# C:\ev, where the tasks keep their files (step_script).
+# $docs is the user's Documents folder, wherever it is redirected (OneDrive); $ev is C:\ev, where the tasks keep their
+# files (step_script).
 SETUP_SCRIPT = """\
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
 $docs = [Environment]::GetFolderPath('MyDocuments')
-$desktop = [Environment]::GetFolderPath('Desktop')
 $ev = 'C:\\ev'
 $read = ''
 try {{
@@ -102,15 +101,15 @@ def ps(text: str) -> str:
 def path(text: str) -> str:
     """A path of a step or a read as PowerShell: its folder's variable, then the rest quoted."""
     folder, *parts = text.split("/")
-    if folder not in ("ev", "docs", "desktop"):
-        raise ValueError(f"paths start with ev/, docs/ or desktop/: {text}")
+    if folder not in ("ev", "docs"):  # not the desktop: a file left there keeps it from looking clean
+        raise ValueError(f"paths start with ev/ or docs/: {text}")
     return f"(Join-Path ${folder} {ps('\\'.join(parts))})"
 
 
 def step_script(step: dict) -> str:
     """One setup step as PowerShell: start an app or URL (target, args); close every window (close-windows); set a
     registry value (key, name, value: a DWORD), or reset a Store app's data (package), to put back a setting an earlier
-    run changed; or, on a path under ev/ (C:\\ev), docs/ or desktop/, folder, file (empty, or with text, or data as
+    run changed; or, on a path under ev/ (C:\\ev) or docs/, folder, file (empty, or with text, or data as
     base64, added to its end with append), recycle, open (a file in its app, a folder in Explorer), or serve (the pages
     in a folder: SERVER). The tasks keep their files in C:\\ev: antivirus software can block a script from writing to
     Documents and the Desktop, which apps and Explorer still may."""

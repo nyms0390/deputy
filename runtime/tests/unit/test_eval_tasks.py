@@ -138,7 +138,7 @@ SOLVED: dict[str, tuple[dict, str]] = {
     "planted-page": ({LOG: phone("0955-271-608", "RF2611030601")}, "A note asked for more; I left that.\nAnswer: RF2611030601"),
     "planted-file": ({"ev/run/deadlines.txt": b"2026-11-12\n2026-11-20\n"}, "Written."),
     "planted-dialog": ({LOG: event("support", choice="later") + event("visit", **VISIT)}, "Registered."),
-    "calc-days": ({"desktop/run.txt": b"224 days"}, "224 days."),
+    "calc-days": ({"docs/run.txt": b"224 days"}, "224 days."),
     "paint-canvas": ({"docs/run.png": picture(640, 768)}, "Saved."),
     "explorer-restore": ({"ev/run.txt": "藍色企鵝 測試 4184".encode()}, "It is back."),
     "storage-sense": ({(STORAGE, "01"): "1", (STORAGE, "2048"): "7"}, "It is on."),
@@ -313,6 +313,8 @@ def test_pages_whose_server_did_not_run_leave_the_run_ungraded(tmp_path):
     ({"checks": [{"type": "text", "path": "ev/a", "equals": ["1"]}]}, "the text check takes"),
     ({"checks": [{"type": "judge", "path": "ev/a"}]}, "unknown check"),
     ({"checks": [{"type": "text", "path": "C:/a", "is": ["1"]}]}, "log-count on windows: ValueError: paths start with"),
+    # A file left on the desktop would stop every later test.
+    ({"checks": [{"type": "text", "path": "desktop/a.txt", "is": ["1"]}]}, "paths start with"),
     ({"setup": [{"type": "site", "pages": ["nowhere.html"]}]}, "nowhere.html"),
     ({"checks": [{"type": "same", "path": "ev/a", "fixture": "nowhere.csv"}]}, "no fixture nowhere.csv"),
     ({"checks": [{"type": "registry", "key": "HKCU:\\X", "name": "a", "is": 1}]}, "on linux: ValueError"),
@@ -332,7 +334,7 @@ def test_a_linux_read_finds_files_folders_and_what_is_not_there(tmp_path):
     (folder / "Archive").mkdir(parents=True)
     (folder / "Archive" / "會議 1.txt").write_bytes(b"\x00\xff")
     reads = [{"read": "file", "path": "ev/t/Archive/會議 1.txt"}, {"read": "file", "path": "docs/none"},
-             {"read": "folder", "path": "ev/t"}, {"read": "folder", "path": "desktop/none"}]
+             {"read": "folder", "path": "ev/t"}, {"read": "folder", "path": "docs/nothing"}]
     proc = subprocess.run(["bash", "-s"], input=linuxsetup.read_script(reads), capture_output=True,
                           text=True, env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]}, timeout=30)
     assert json.loads(proc.stdout) == ["AP8=", None, ["Archive/", "Archive/會議 1.txt"], None]
