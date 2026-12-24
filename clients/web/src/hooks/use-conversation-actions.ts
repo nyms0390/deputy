@@ -20,6 +20,7 @@ import {
 import { sentWith, type Attachment } from "@/lib/attachments"
 import { currentChoices } from "@/lib/choices"
 import { t, useT } from "@/lib/i18n"
+import { runFromHash } from "@/lib/route"
 
 // What a 404 means depends on the action: one that continues a conversation, unless it says otherwise.
 function explain(error: unknown, missing = t().home.cantContinue): string {
@@ -214,12 +215,13 @@ export function useConversationActions({
     setJustSent((list) => list.filter((each) => each.message.id !== message.id))
   }
 
-  // True once deleted, for the sidebar to bring its row back if not.
+  // True once deleted, for the sidebar to bring its row back if not. The undo notice holds the deletion for seconds, so
+  // the address, not `thread` from when it was asked for, says whether the conversation is open by then.
   async function remove(conversation: string) {
     const deleted = await act(() => api.deleteConversation(conversation), {
       missing: say.home.deleted,
     })
-    if (deleted && conversation === thread) open(null)
+    if (deleted && runFromHash() === conversation) open(null)
     return deleted !== null
   }
 
