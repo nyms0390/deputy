@@ -16,6 +16,8 @@ uv run --project clients/cli computer-use resume [RUN]                    # send
 uv run --project clients/cli computer-use observe [--out FILE]            # save a screenshot of the desktop
 uv run --project clients/cli computer-use takeover / return               # take over the desktop / hand it back
 uv run --project clients/cli computer-use approve / reject [--message …]  # answer the step waiting for your approval
+uv run --project clients/cli computer-use skills [--show|--off|--on|--delete NAME]  # your skills, and the proposals waiting for you
+uv run --project clients/cli computer-use save-skill / decline-skill ID   # answer a skill proposal
 uv run --project clients/cli computer-use status [--idle]                 # who has the desktop, which runs are going
 uv run --project clients/cli computer-use agents                          # the agents at work, by the id stop takes
 uv run --project clients/cli computer-use stop ID                         # stop one agent; the others go on

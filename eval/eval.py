@@ -478,6 +478,54 @@ def prepare(task: Task, after_run: bool) -> tuple[Path | None, str]:
     return (observe() if result["ok"] else None), result["detail"]
 
 
+# Run in the container: gives the user the skills on its input and no other, or gives the user's own back. It writes
+# the files itself, a SKILL.md in a folder named after the skill under the user's skills folder (runtime
+# config.Settings.skills_folder), as a user who keeps one by hand does, so it runs the same on a version from before
+# users had skills, which ignores them. The eval's user is the person at the page, so their own skills are moved
+# aside whole for the test, where none of them is listed against the test's and none is written over. Giving them
+# back takes away only the skills the eval wrote, which it lists in a file beside them: one the person saved
+# meanwhile, at the page or after an eval that was killed, goes back with their others.
+SKILLS = """\
+import json, shutil, sys
+from computer_use.config import get_settings
+asked = json.load(sys.stdin)
+folder = get_settings().data_dir / "users" / asked["user"] / "skills"
+own, wrote = folder.with_name("skills.before-eval"), folder / ".eval"
+if own.exists():
+    if folder.exists():
+        for name in wrote.read_text(encoding="utf-8").split() if wrote.exists() else ():
+            shutil.rmtree(folder / name, ignore_errors=True)
+        wrote.unlink(missing_ok=True)
+        for saved in folder.iterdir():
+            kept = own / saved.name
+            shutil.rmtree(kept) if kept.is_dir() else kept.unlink(missing_ok=True)
+            saved.rename(kept)
+        folder.rmdir()
+    own.rename(folder)
+if asked["skills"]:
+    folder.rename(own) if folder.exists() else own.mkdir(parents=True)
+    folder.mkdir()
+    wrote.write_text("\\n".join(skill["name"] for skill in asked["skills"]), encoding="utf-8")
+    for skill in asked["skills"]:
+        (folder / skill["name"]).mkdir()
+        front = ["name: " + json.dumps(skill["name"]),
+                 "description: " + json.dumps(skill["description"], ensure_ascii=False)]
+        text = "\\n".join(["---", *front, "---", "", skill["instructions"].strip(), ""])
+        (folder / skill["name"] / "SKILL.md").write_text(text, encoding="utf-8")
+"""
+
+
+def user_skills(skills: list[dict]) -> str:
+    """Give the eval's user these skills in place of their own, or with none give their own back, which does nothing
+    when no test's skills are in their place; why not, if it failed."""
+    try:
+        asked = {"user": api.session()["id"], "skills": skills}
+        proc = compose("python", "-c", SKILLS, timeout=SETUP_TIMEOUT, stdin=json.dumps(asked))
+    except (ApiError, subprocess.TimeoutExpired) as error:
+        return f"the test's skills: {error}"
+    return f"the test's skills: {(proc.stdout + proc.stderr)[-500:]}" if proc.returncode else ""
+
+
 # Notes every run has: the goal it starts with.
 ROUTINE_NOTES = {"goal"}
 
@@ -598,7 +646,14 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
                          "computer of theirs with CU_EVAL_DESKTOP")
     plan = [name for _ in range(trials) for name in names]
     after_run = False  # no eval run has opened anything yet: a cluttered desktop is the user's to clear
+    # An eval that was killed in a test with skills left the user with that test's: every eval starts by giving the
+    # user's own back, and none goes on to another test while they are away.
+    stranded = user_skills([])
     for index, name in enumerate(plan, 1):
+        if stranded and (stranded := user_skills([])):
+            raise SystemExit(f"Stopped before run {index} of {len(plan)}: the user's own skills could not be given "
+                             f"back ({stranded}). They are in skills.before-eval beside the user's skills folder, "
+                             "and the next eval gives them back.")
         if reason := desktop_busy():
             raise SystemExit(f"Stopped before run {index} of {len(plan)}: {reason}.")
         task_dir = folder / name
@@ -619,12 +674,19 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
             "checks": task.checks, "feasible": task.feasible, "model": model, "setup": setup, "version": version,
             "run": None,
         }
-        if start_screen is None:
-            row["stop_reason"] = "setup_failed"
+        approved: list[str] = []
+        unsaved = ""
+        if start_screen is not None:
+            after_run = True  # the setup has opened what it opens, whether or not the agent is then run
+            try:  # given and given back in one place, so nothing between the two leaves the user with the test's
+                if not (unsaved := task.skills and user_skills(task.skills)):
+                    run_id, output, timed_out = run_agent(task.goal, agents, approved)
+            finally:
+                if task.skills:
+                    stranded = user_skills([])
+        if start_screen is None or unsaved:
+            row |= {"stop_reason": "setup_failed", "setup": unsaved or setup}
         else:
-            approved: list[str] = []
-            run_id, output, timed_out = run_agent(task.goal, agents, approved)
-            after_run = True
             shutil.copyfile(start_screen, out / "start.png")
             row |= {"run": run_id, "start_screen": "start.png", "approved": approved}
             if run_id:
@@ -638,8 +700,11 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
         (out / "result.json").write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
         ends = " -> ".join(task["stop_reason"] or "?" for task in row.get("tasks", [])) or "not used"
         line = script_line(graded_by_script(row | {"dir": out})) or "not graded"
-        print(f"[{index}/{len(plan)}] {name} #{attempt}: {line}\n   {row.get('stop_reason')} ({setup}), desktop "
+        print(f"[{index}/{len(plan)}] {name} #{attempt}: {line}\n   {row.get('stop_reason')} ({row['setup']}), desktop "
               f"{ends}, {row.get('calls')} calls, {row.get('seconds')}s, ${row.get('cost')}", flush=True)
+    if stranded:
+        print(f"The user's own skills were not given back ({stranded}): they are in skills.before-eval beside the "
+              "user's skills folder, and the next eval gives them back.", flush=True)
     reset(after_run)
     print(f"The grades, with what each check found: {build_sheet(folder)}")
 

@@ -188,7 +188,7 @@ class ComputerAgent(Subagent):
                 build_chat_model(choice, settings),
                 tools,
                 system_prompt(self.os), guard, start,
-                middleware=[SkillsMiddleware(self.agent, os=self.os)],
+                middleware=[SkillsMiddleware(self.agent, os=self.os, user=self.context.skills())],
             )
             return reply, await self._after(executor)
         finally:  # let go of whatever the task left held down, after its last screen

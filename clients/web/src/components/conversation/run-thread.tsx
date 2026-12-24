@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { RememberedChip } from "@/components/memory/lines"
+import { ProposedSkill } from "@/components/skills/card"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
@@ -506,6 +507,10 @@ export function RunThread({
             updated={item.updated}
           />
         )
+      case "skill":
+        return (
+          <ProposedSkill key={item.key} call={item.call} name={item.name} />
+        )
       case "question":
         return (
           <QuestionCard
@@ -576,6 +581,7 @@ export function RunThread({
     !fold &&
     items.some((item) => item.kind === "question") &&
     work.every((item) => item.kind === "commentary")
+  const proposed = (index: number) => items[index].kind === "skill"
   // In one list with the rows, so a reply keeps its key from draft to logged.
   const all = [
     thread.started !== null && work.length > 0 && !onlyAsked ? (
@@ -588,11 +594,13 @@ export function RunThread({
         onOpen={setWorkOpen}
       />
     ) : null,
+    // A proposed skill is the user's to answer, so it stays in view under the fold, where the final reply follows it.
     ...(fold
       ? [
           <WorkFold key="work" open={workOpen}>
-            {rows.slice(0, final)}
+            {rows.slice(0, final).filter((_, index) => !proposed(index))}
           </WorkFold>,
+          ...rows.slice(0, final).filter((_, index) => proposed(index)),
           ...rows.slice(final),
         ]
       : rows),

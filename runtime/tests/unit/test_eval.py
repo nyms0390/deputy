@@ -310,6 +310,7 @@ def test_a_run_is_graded_from_what_it_left_and_records_its_models_and_cost(evalu
     screen.write_bytes(b"fake screen; no image processing in this test")
     requested = {"computer": {"effort": "low"}}
     sent = []
+    monkeypatch.setattr(evaluator, "user_skills", lambda skills: "")
     monkeypatch.setattr(evaluator.api, "status", status)
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "name": "PC", "os": "windows"})
     monkeypatch.setattr(evaluator, "desktop_busy", lambda: "")
@@ -348,6 +349,180 @@ def test_a_run_is_graded_from_what_it_left_and_records_its_models_and_cost(evalu
     assert row["cost"] == pytest.approx(.013) and row["version"]["source"] == "snapshot1234"
     assert evaluator.file_name("abcdef1", "paint-canvas", 1) in row["goal"]  # the attempt's own files
     assert "paint-canvas" not in evaluator.file_name("abcdef1", "paint-canvas", 1)  # the id would hint at the task
+
+
+def in_container(settings):
+    """`compose` as the eval calls it, run here with the runtime's settings pointed at a data folder of the test's."""
+    def compose(*args, timeout, stdin=None, **_):
+        # Not subprocess.run, which these tests forbid the eval.
+        proc = subprocess.Popen([sys.executable, *args[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env={"CU_DATA_DIR": str(settings.data_dir), "PATH": ""})
+        out, err = proc.communicate(stdin, timeout=timeout)
+        return SimpleNamespace(returncode=proc.returncode, stdout=out, stderr=err)
+    return compose
+
+
+def test_a_tests_skills_are_the_users_only_ones_while_it_runs_and_their_own_come_back(evaluator, monkeypatch, settings):
+    """The files the eval writes are skills as the runtime reads them, for the user the runtime takes the eval for,
+    who is the person at the page: what they saved themselves is neither listed in the test nor lost by it."""
+    from computer_use.userskills import UserSkills
+
+    task = evaluator.for_system(evaluator.TASKS["skill-claim"], "linux", "run")
+    own = UserSkills(settings.skills_folder("u1"), settings.proposals_folder("u1"))
+    mine = {"expense-claims": "Every receipt is claimed in full.", "trips": "Trains before flights."}
+    for name, text in mine.items():
+        (settings.skills_folder("u1") / name).mkdir(parents=True)
+        (settings.skills_folder("u1") / name / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Mine\n---\n\n{text}\n", encoding="utf-8")
+    (settings.skills_folder("u1") / "expense-claims" / "rates.csv").write_text("meal,600\n", encoding="utf-8")
+    (settings.skills_folder("u1") / "trips" / ".off").write_text("", encoding="utf-8")
+    before = {path.relative_to(settings.data_dir): path.read_bytes()
+              for path in settings.data_dir.rglob("*") if path.is_file()}
+    monkeypatch.setattr(evaluator, "compose", in_container(settings))
+    monkeypatch.setattr(evaluator.api, "session", lambda: {"id": "u1"})
+
+    assert evaluator.user_skills(task.skills) == ""
+    [(skill, off)] = own.saved()
+    assert (skill.name, skill.description, off) == ("expense-claims", task.skills[0]["description"], False)
+    assert "Taxi receipts are never claimed" in own.read("expense-claims")
+    assert evaluator.user_skills(task.skills) == ""  # after an eval that was killed before giving back
+    assert [each.name for each in own.listed()] == ["expense-claims"]
+    # What the person saves at the page meanwhile is theirs too.
+    (settings.skills_folder("u1") / "new-one").mkdir()
+    (settings.skills_folder("u1") / "new-one" / "SKILL.md").write_text(
+        "---\nname: new-one\ndescription: Mine\n---\n\nNew.\n", encoding="utf-8")
+    before[Path("users/u1/skills/new-one/SKILL.md")] = (settings.skills_folder("u1") / "new-one" / "SKILL.md").read_bytes()
+
+    assert evaluator.user_skills([]) == ""
+    assert evaluator.user_skills([]) == ""  # twice takes nothing of the user's
+    assert {path.relative_to(settings.data_dir): path.read_bytes()
+            for path in settings.data_dir.rglob("*") if path.is_file()} == before
+    assert not settings.skills_folder("u1").with_name("skills.before-eval").exists()
+
+
+def test_a_user_without_skills_has_none_after_a_test_with_skills(evaluator, monkeypatch, settings):
+    from computer_use.userskills import UserSkills
+
+    task = evaluator.for_system(evaluator.TASKS["skill-claim"], "linux", "run")
+    own = UserSkills(settings.skills_folder("u1"), settings.proposals_folder("u1"))
+    monkeypatch.setattr(evaluator, "compose", in_container(settings))
+    monkeypatch.setattr(evaluator.api, "session", lambda: {"id": "u1"})
+
+    assert evaluator.user_skills(task.skills) == "" and len(own.listed()) == 1
+    assert evaluator.user_skills([]) == "" and own.saved() == []
+    assert not list(settings.data_dir.rglob("SKILL.md"))
+
+
+def test_no_tests_skill_is_named_as_a_built_in_skill_which_the_runtime_would_skip(evaluator):
+    from computer_use.userskills import built_in
+
+    assert not built_in() & {skill["name"] for task in evaluator.TASKS.values() for skill in task.get("skills", [])}
+
+
+def test_a_skill_named_like_a_yaml_word_is_still_that_skill(evaluator, monkeypatch, settings):
+    from computer_use.userskills import UserSkills
+
+    own = UserSkills(settings.skills_folder("u1"), settings.proposals_folder("u1"))
+    monkeypatch.setattr(evaluator, "compose", in_container(settings))
+    monkeypatch.setattr(evaluator.api, "session", lambda: {"id": "u1"})
+    skills = [{"name": name, "description": "Used: when asked", "instructions": "Say so."} for name in ("off", "010")]
+
+    assert evaluator.user_skills(skills) == ""
+    assert sorted(skill.name for skill in own.listed()) == ["010", "off"]
+
+
+def skill_run(evaluator, monkeypatch, tmp_path, user_skills, run_agent, tests=("skill-claim",)):
+    """Runs of tests, their desktop ready, with the eval's giving of skills and its agent replaced."""
+    monkeypatch.setattr(evaluator.api, "status", status)
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "name": "PC", "os": "linux"})
+    monkeypatch.setattr(evaluator, "desktop_busy", lambda: "")
+    monkeypatch.setattr(evaluator, "prepare", lambda *args: (tmp_path / "start.png", "ok"))
+    monkeypatch.setattr(evaluator, "reset", lambda after_run: None)
+    monkeypatch.setattr(evaluator, "user_skills", user_skills)
+    monkeypatch.setattr(evaluator, "run_agent", run_agent)
+    (tmp_path / "start.png").write_bytes(b"")
+    save_version(evaluator)
+    source = tmp_path / "src"
+    source.mkdir()
+    evaluator.run_tasks(1, list(tests), version(), source, None)
+
+
+def no_run(goal, agents, approved):
+    return None, "no run", False
+
+
+def names(skills):
+    return [skill["name"] for skill in skills]
+
+
+def test_an_eval_starts_by_giving_back_what_a_killed_one_left_and_a_test_gets_its_skills_for_its_run_only(
+        evaluator, monkeypatch, tmp_path):
+    calls = []
+
+    def run_agent(goal, agents, approved):
+        calls.append("run")
+        return no_run(goal, agents, approved)
+
+    skill_run(evaluator, monkeypatch, tmp_path, lambda skills: calls.append(names(skills)) or "", run_agent,
+              tests=("log-count", "skill-claim"))
+
+    assert calls == [[], "run", ["expense-claims"], "run", []]
+
+
+def test_a_test_whose_skills_cannot_be_given_is_not_run_and_the_users_own_are_given_back(
+        evaluator, monkeypatch, tmp_path, capsys):
+    calls = []
+
+    def user_skills(skills):
+        calls.append(names(skills))
+        return "the test's skills: Permission denied" if skills else ""
+
+    skill_run(evaluator, monkeypatch, tmp_path, user_skills, lambda *args: pytest.fail("the agent was run"))
+
+    [result] = (tmp_path / "results").rglob("result.json")
+    row = json.loads(result.read_text(encoding="utf-8"))
+    assert (row["stop_reason"], row["setup"], row["run"]) == ("setup_failed", "the test's skills: Permission denied", None)
+    assert calls == [[], ["expense-claims"], []]
+    assert "setup_failed (the test's skills: Permission denied)" in capsys.readouterr().out
+
+
+def test_no_test_follows_one_whose_skills_stay_in_place_of_the_users_own(evaluator, monkeypatch, tmp_path, capsys):
+    ran = []
+
+    def run_agent(goal, agents, approved):
+        ran.append(goal)
+        return no_run(goal, agents, approved)
+
+    def user_skills(skills):  # the test's are given, and never taken away
+        return "" if skills or not ran else "the test's skills: it took over 120 s"
+
+    with pytest.raises(SystemExit, match=r"before run 2 of 2: the user's own skills could not be given back \(the "
+                                         r"test's skills: it took over 120 s\)"):
+        skill_run(evaluator, monkeypatch, tmp_path, user_skills, run_agent, tests=("skill-claim", "log-count"))
+    assert len(ran) == 1
+
+
+def test_skills_left_in_place_by_the_last_test_are_said(evaluator, monkeypatch, tmp_path, capsys):
+    given = []
+
+    def user_skills(skills):
+        given.append(skills)
+        return "" if skills or len(given) == 1 else "the test's skills: it took over 120 s"
+
+    skill_run(evaluator, monkeypatch, tmp_path, user_skills, no_run)
+
+    assert "own skills were not given back (the test's skills: it took over 120 s)" in capsys.readouterr().out
+
+
+def test_the_users_own_skills_are_given_back_even_when_the_run_breaks(evaluator, monkeypatch, tmp_path):
+    calls = []
+
+    def run_agent(goal, agents, approved):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        skill_run(evaluator, monkeypatch, tmp_path, lambda skills: calls.append(names(skills)) or "", run_agent)
+    assert calls == [[], ["expense-claims"], []]
 
 
 @pytest.mark.parametrize("answer, why", [

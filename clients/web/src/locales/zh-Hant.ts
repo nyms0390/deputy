@@ -29,6 +29,38 @@ export const zhHant = {
     cancel: "取消",
   },
 
+  // The user's own skills (lib/skills.ts): a proposal's card in the conversation, and the settings page.
+  skills: {
+    fresh: "新技能",
+    change: "變更",
+    systems: { windows: "Windows", linux: "Linux" },
+    anySystem: "任何系統",
+    whole: "完整技能",
+    unchanged: (count: number) => `其餘 ${count} 行未變更`,
+    stale: "這項技能在提議之後已被修改。請拒絕後重新請助理提議。",
+    note: "儲存後，助理會在之後的任務中依照這項技能。",
+    decline: "拒絕",
+    save: "儲存技能",
+    saveChange: "儲存變更",
+    saved: "已儲存技能 ",
+    declined: "已拒絕技能 ",
+    proposed: "已提議技能 ",
+    failed: "無法變更技能，請再試一次",
+    waiting: "等待你決定",
+    review: "檢視",
+    yours: "你的技能",
+    yoursNote: "當工作符合技能的描述時，助理會讀取其中的指示。",
+    empty: "還沒有技能",
+    emptyHint:
+      "任務照你要的方式完成後，可以請助理把做法存成技能。在你按下儲存之前不會寫入任何內容。",
+    loadFailed: "無法載入技能",
+    on: (name: string) => `使用 ${name}`,
+    view: "檢視",
+    delete: "刪除",
+    deleteAsk: (name: string) => `要刪除「${name}」嗎？`,
+    deleteDetail: "技能和其中的檔案會一併刪除，無法復原。",
+  },
+
   signedOut: {
     token: "需要登入",
     tokenHow: "請用 runtime 啟動時印出的登入連結開啟這個頁面。",
@@ -664,6 +696,7 @@ export const zhHant = {
     // The memory page: what the agent learned from the user's interventions (lib/memory.ts), and its two switches, one
     // for writing and one for reading.
     memory: "記憶",
+    skills: "技能",
     memoryModes: {
       learn: {
         label: "從我的糾正中學習",

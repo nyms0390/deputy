@@ -85,7 +85,7 @@ def test_read_skill_reads_the_instructions_and_files_of_the_skill_only(tmp_path)
 @pytest.mark.usefixtures("the_log_is_the_whole_record")
 async def test_the_computer_agent_is_told_its_skills_and_reads_one(settings, computer, monkeypatch, tmp_path):
     write_skill(tmp_path / "computer", "windows", "---\nname: windows\ndescription: Windows.\n---\n\nUse the Run dialog (win+r).\n")
-    monkeypatch.setattr(computer_agent, "SkillsMiddleware", lambda agent, os: SkillsMiddleware(agent, tmp_path, os))
+    monkeypatch.setattr(computer_agent, "SkillsMiddleware", lambda agent, os, user: SkillsMiddleware(agent, tmp_path, os, user))
     computer_model, _ = use_script(monkeypatch, [
         reading("windows"),
         AIMessage(content="Read it."),
@@ -105,7 +105,7 @@ async def test_the_computer_agent_is_told_its_skills_and_reads_one(settings, com
 @pytest.mark.usefixtures("the_log_is_the_whole_record")
 async def test_the_main_agent_is_told_its_skills_and_reads_one(settings, computer, monkeypatch, tmp_path):
     write_skill(tmp_path / "main", "planning", skill_text("planning"))
-    monkeypatch.setattr(main_agent, "SkillsMiddleware", lambda agent: SkillsMiddleware(agent, tmp_path))
+    monkeypatch.setattr(main_agent, "SkillsMiddleware", lambda agent, user: SkillsMiddleware(agent, tmp_path, user=user))
     _, main_model = use_script(monkeypatch, [], main=[
         reading("planning"),
         AIMessage("Planned."),
@@ -120,9 +120,9 @@ async def test_the_main_agent_is_told_its_skills_and_reads_one(settings, compute
     assert [(action["tool"], action["status"]) for action in logged(result, "action", MAIN)] == [("read_skill", "success")]
 
 
-def test_the_desktop_skills_ship_with_the_computer_agent_alone():
-    assert "windows" in SkillsMiddleware("computer").section
-    assert not SkillsMiddleware("main").section
+def test_each_agent_ships_with_its_own_skills_only():
+    assert "- windows:" in SkillsMiddleware("computer").section and "- skill-creator:" not in SkillsMiddleware("computer").section
+    assert "- skill-creator:" in SkillsMiddleware("main").section and "- windows:" not in SkillsMiddleware("main").section
 
 
 def test_a_skill_for_another_system_is_left_out(tmp_path):

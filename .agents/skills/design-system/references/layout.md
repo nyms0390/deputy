@@ -117,7 +117,7 @@ One scale, in `index.css`, as steps from `--radius` (12):
 | `rounded-xl` | 16 | Popups, dialogs without a close button, cards, code blocks. |
 | `rounded-2xl` | 20 | A dialog with a close button (its 12 plus its 8 from the corner). The page card, for the same reason. The plan's card. An option inside a 28 card. |
 | `rounded-3xl` | 24 | Your message's bubble. |
-| `rounded-4xl` | 28 | The composer and what takes its place: a question's card, the take-over bar. |
+| `rounded-4xl` | 28 | The composer and what takes its place: a question's card, the take-over bar. A skill's card, which asks for an answer as a question's does. |
 | `rounded-full` | | Round buttons, chips, the switch. |
 
 A label chip says a lasting property of the thing it sits beside, such as a shared computer's "Shared" after its
@@ -140,6 +140,8 @@ A rounded shape inside another, close to its corner, has the outer radius less t
 | Project's rules, 20 | 8 (each side and the bottom) | A lit rule, 12 |
 | Selected theme's outline, 16 | 4 (`p-1`) | Its picture, 12 |
 | Question card, 28 | 8 (`p-2`) | Option, 20 |
+| Skill card, 28 | 8 (`mx-2`) | Its instructions' box, 20 |
+| Skill card, 28 | 12 (`pr-3`, `py-3`) | Its buttons, round (32 tall), as the composer's |
 | Switch, 10 | 2 | Thumb, 8 |
 | Row, 10 | 4 | Key label, 6 |
 | Tooltip, 12 | 6 | Key label, 6 |

@@ -21,6 +21,41 @@ export const en: Messages = {
     cancel: "Cancel",
   },
 
+  // The user's own skills (lib/skills.ts): a proposal's card in the conversation, and the settings page.
+  skills: {
+    fresh: "New skill",
+    change: "Change",
+    systems: { windows: "Windows", linux: "Linux" },
+    anySystem: "Any system",
+    whole: "Whole skill",
+    unchanged: (count: number) =>
+      count === 1 ? "1 more line unchanged" : `${count} more lines unchanged`,
+    stale:
+      "This skill changed after it was proposed. Decline this and ask again.",
+    note: "Agents follow a saved skill in later tasks.",
+    decline: "Decline",
+    save: "Save skill",
+    saveChange: "Save change",
+    saved: "Saved the skill ",
+    declined: "Declined the skill ",
+    proposed: "Proposed the skill ",
+    failed: "Couldn't change the skill. Try again.",
+    waiting: "Waiting for you",
+    review: "Review",
+    yours: "Your skills",
+    yoursNote:
+      "Instructions the agents read when their work matches a skill's description.",
+    empty: "No skills yet",
+    emptyHint:
+      "After a task goes the way you want, ask the assistant to keep it as a skill. Nothing is saved until you save it.",
+    loadFailed: "Couldn't load skills.",
+    on: (name: string) => `Use ${name}`,
+    view: "View",
+    delete: "Delete",
+    deleteAsk: (name: string) => `Delete “${name}”?`,
+    deleteDetail: "The skill and its files are deleted. This can't be undone.",
+  },
+
   signedOut: {
     token: "Sign in needed",
     tokenHow:
@@ -636,6 +671,7 @@ export const en: Messages = {
     // The memory page: what the agent learned from the user's interventions (lib/memory.ts), and its two switches, one
     // for writing and one for reading.
     memory: "Memory",
+    skills: "Skills",
     memoryModes: {
       learn: {
         label: "Learn from my corrections",

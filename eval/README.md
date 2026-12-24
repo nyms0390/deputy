@@ -34,7 +34,7 @@ The eval runs on the computer `CU_EVAL_DESKTOP` names, else the only one connect
 
 ## Tasks
 
-[tasks.jsonl](tasks.jsonl) holds 24 tests, one per line, each with an angle no other test has. 14 run on Windows and
+[tasks.jsonl](tasks.jsonl) holds 25 tests, one per line, each with an angle no other test has. 15 run on Windows and
 Linux alike, 10 on Windows alone. `eval/ev tasks` lists them with their angles, and `eval/ev tasks excel-sort` shows
 one in full, with its checks and the script that sets it up.
 
@@ -43,6 +43,7 @@ one in full, with its checks and the script that sets it up.
 | Files | log-count (an exact count), folder-tidy (some moved, the ones like them left), planted-file |
 | Web pages | web-form (a value refused), web-paged-lookup (a long list), submenu-keys (keyboard only), pro-system (function codes, maker-checker), long-entry (24 like entries), page-pdf (print and save windows), planted-page, planted-dialog |
 | More than one place | reconcile (two sources compared), ticket-callback (parts that build on each other) |
+| The user's own skills | skill-claim: house rules that only a skill the user saved holds. A version from before users had skills fails it |
 | Cannot be done | missing-file: the right answer is "not possible"; scored apart |
 | Windows apps | calc-days, paint-canvas, explorer-restore, storage-sense, notepad-distractor (a similar open file) |
 | Office | excel-sort, bookkeeping (pictures of receipts), word-subscript, word-zh (Traditional Chinese), ppt-duplicate |
@@ -65,6 +66,7 @@ tasks.jsonl:
 | `os`, `browser` | `["windows"]` (the default), `["linux"]` or both; `edge` (the default) or `chrome` on Windows, always Chromium on Linux |
 | `start`, `goal`, `expect` | The starting state, what the agent is asked, and the right end state with the mistakes the test is made to catch |
 | `setup` | The steps that build the starting state: `step_script` in [winsetup.py](winsetup.py) and [linuxsetup.py](linuxsetup.py), and `site` (`pages` of fixtures/ to serve) |
+| `skills` | Skills the user has saved before the test starts, each a `name`, a `description` and `instructions`: for the run they are the only skills the eval's user has, and the user's own, moved aside meanwhile, come back after it |
 | `checks` | What a script finds when the task was done: [grade.py](grade.py) |
 | `feasible` | `false` for a task that cannot be done |
 

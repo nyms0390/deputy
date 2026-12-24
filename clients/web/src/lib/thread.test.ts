@@ -400,6 +400,42 @@ describe("v4 event projection", () => {
     expect(thread.items.at(-1)).toBe(item)
   })
 
+  it("puts a skill the main agent proposed where it proposed it, and none for a proposal turned away", () => {
+    const propose = (n: number, status: "success" | "error"): RunEvent => ({
+      type: "action",
+      agent: "main",
+      n,
+      id: `call-${n}`,
+      tool: "propose_skill",
+      args: { name: "invoice-entry", description: "Entering invoices." },
+      status,
+      result: "",
+      screenshot: null,
+      time: 100 + n,
+    })
+    const thread = buildThread([
+      fixture[0],
+      propose(1, "error"),
+      propose(2, "success"),
+      {
+        type: "model",
+        agent: "main",
+        text: "Proposed.",
+        tool_calls: [],
+        time: 105,
+      },
+    ])
+    expect(thread.items).toMatchObject([
+      {
+        kind: "skill",
+        key: "skill-call-2",
+        call: "call-2",
+        name: "invoice-entry",
+      },
+      { kind: "reply", text: "Proposed." },
+    ])
+  })
+
   describe("memory", () => {
     const remember = (
       n: number,

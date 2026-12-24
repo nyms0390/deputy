@@ -2,6 +2,7 @@ import { useRef, useState, type ComponentType, type SVGProps } from "react"
 import { cn } from "cn"
 
 import {
+  DocumentIcon,
   GearIcon,
   MemoryIcon,
   MonitorIcon,
@@ -20,9 +21,16 @@ import { Model } from "@/components/settings/model"
 import { Permissions } from "@/components/settings/permissions"
 import { Account } from "@/components/settings/account"
 import { MemoryPage } from "@/components/settings/memory"
+import { SkillsPage } from "@/components/settings/skills"
 
 type SettingsPage =
-  "general" | "model" | "permissions" | "memory" | "computers" | "account"
+  | "general"
+  | "model"
+  | "permissions"
+  | "memory"
+  | "skills"
+  | "computers"
+  | "account"
 
 // Pages are named in the interface's language. A page is its entry here: its icon, and what it shows. The search
 // finds them by name too.
@@ -40,11 +48,12 @@ export const PAGES: {
   { id: "model", icon: SparkleIcon, Content: Model },
   { id: "permissions", icon: ShieldCheckIcon, Content: Permissions },
   { id: "memory", icon: MemoryIcon, Content: MemoryPage },
+  { id: "skills", icon: DocumentIcon, Content: SkillsPage },
   { id: "computers", icon: MonitorIcon, Content: Computers, titled: true },
   { id: "account", icon: PersonIcon, Content: Account },
 ]
 
-/** Browser settings for language, appearance, models, approvals and memory.
+/** Browser settings for language, appearance, models, approvals, memory and skills.
  * The computers the agent works on are saved and connected here. Opened from the sidebar, or from anywhere at a page (openSettings). */
 export function SettingsDialog({
   status,

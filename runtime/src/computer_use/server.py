@@ -43,6 +43,7 @@ from computer_use.routes import body
 from computer_use.runner import ConversationBusy, Runner
 from computer_use.sandbox import CodeRunnerError
 from computer_use.memory.routes import memory_routes
+from computer_use.userskills import UserSkills, skill_routes
 from computer_use.storage import (
     ALL, HITS, MAX_PAGE, PAGE, TURN, Runs, RunSummary, cursor_of, page_limit,
 )
@@ -662,6 +663,8 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
         routes=[
             *authenticator.routes,
             *memory_routes(memory, me),
+            *skill_routes(lambda request: UserSkills(settings.skills_folder(me(request)),
+                                                     settings.proposals_folder(me(request)))),
             *desktop_routes(desktops, share, me, awaiting, lambda run: runner.stopper(run, OWNER),
                             lambda run: runner.stopper(run, LIMIT)),
             Route("/api/session", session),
