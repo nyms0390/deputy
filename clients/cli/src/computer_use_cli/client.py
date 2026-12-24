@@ -145,6 +145,10 @@ class Client:
     def status(self) -> dict:
         return self._json("GET", "/api/status")
 
+    def session(self) -> dict:
+        """Who the runtime takes this client for: the user's id among it."""
+        return self._json("GET", "/api/session")
+
     def conversations(self, limit: int) -> list[dict]:
         """The most recently active conversations, `limit` at most, each with its latest run ("latest")."""
         return self._json("GET", f"/api/conversations?limit={limit}")["items"]
@@ -243,6 +247,20 @@ class Client:
         """Answer the desktop's step awaiting approval: "approve", or "reject" with an optional note."""
         return self._json("POST", f"/api/desktops/{_quoted(desktop)}/approval",
                           {"id": id, "decision": decision, "message": note, "by": by})
+
+    def skills(self) -> dict:
+        """The user's own skills and the proposals made to them."""
+        return self._json("GET", "/api/skills")
+
+    def switch_skill(self, name: str, off: bool) -> dict:
+        return self._json("PATCH", f"/api/skills/{_quoted(name)}", {"off": off})
+
+    def delete_skill(self, name: str) -> dict:
+        return self._json("DELETE", f"/api/skills/{_quoted(name)}")
+
+    def decide_skill(self, proposal: str, decision: str) -> dict:
+        """Answer a skill proposal: "saved" writes the skill it shows, "declined" writes nothing."""
+        return self._json("POST", f"/api/skills/proposals/{_quoted(proposal)}", {"decision": decision})
 
     def screen(self, desktop: str) -> bytes:
         """The connected desktop's screen now, as a PNG."""

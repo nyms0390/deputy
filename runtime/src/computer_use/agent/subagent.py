@@ -44,6 +44,7 @@ class TaskContext:
     user: Inbox
     choices: RunChoices
     blackboard: Blackboard
+    skills: Callable[[], tuple] = tuple  # the user's own skills as they are now, for an agent that lists skills
 
 
 class Subagent:

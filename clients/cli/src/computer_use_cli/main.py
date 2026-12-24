@@ -257,6 +257,45 @@ def cmd_disconnect(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_skills(client: Client, args: argparse.Namespace) -> int:
+    """List the user's skills and the proposals awaiting their answer, by the id save-skill and decline-skill take;
+    with --show, print one whole: a skill's instructions, or the SKILL.md a proposal would write. --off, --on and
+    --delete change one skill instead."""
+    for name, change, done in ((args.off, lambda name: client.switch_skill(name, True), "Switched off"),
+                               (args.on, lambda name: client.switch_skill(name, False), "Switched on"),
+                               (args.delete, client.delete_skill, "Deleted")):
+        if name:
+            change(name)
+            print(f"{done} {name}.")
+            return 0
+    listed = client.skills()
+    waiting = [each for each in listed["proposals"] if each["decision"] is None]
+    if args.show:
+        text = next((each["instructions"] for each in listed["skills"] if each["name"] == args.show), None)
+        text = text or next((each["text"] for each in listed["proposals"] if each["id"] == args.show), None)
+        if text is None:
+            print(f"No skill or proposal {args.show}.", file=sys.stderr)
+            return OTHER
+        print(text)
+        return 0
+    for each in listed["skills"]:
+        system = f" ({each['os']})" if each["os"] else ""
+        print(f"{'-' if each['off'] else '*'} {each['name']}{system}: {each['description']}")
+    for each in waiting:
+        print(f"? {each['id']}  {'change' if each['before'] is not None else 'new'} {each['name']}: {each['description']}")
+    if not listed["skills"] and not waiting:
+        print("No skills.")
+    return 0
+
+
+def answer_skill(decision: str, done: str):
+    def command(client: Client, args: argparse.Namespace) -> int:
+        answered = client.decide_skill(args.id, decision)
+        print(f"{done} {answered['name']}.")
+        return 0
+    return command
+
+
 def cmd_agents(client: Client, args: argparse.Namespace) -> int:
     """List every agent at work, in every conversation, by the log `stop` takes: which agent, for how long, and the
     task it was handed."""
@@ -307,6 +346,9 @@ COMMANDS = {
     "save-desktop": cmd_save_desktop,
     "connect": cmd_connect,
     "disconnect": cmd_disconnect,
+    "skills": cmd_skills,
+    "save-skill": answer_skill("saved", "Saved"),
+    "decline-skill": answer_skill("declined", "Declined"),
     "agents": cmd_agents,
     "stop": cmd_stop,
     "export": cmd_export,
@@ -370,6 +412,14 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument("id")
     disconnect = sub.add_parser("disconnect", help="Disconnect a connected computer")
     disconnect.add_argument("id")
+    skills = sub.add_parser("skills", help="List your skills (- is switched off) and the proposals waiting for you (?)")
+    one = skills.add_mutually_exclusive_group()
+    one.add_argument("--show", metavar="NAME_OR_ID", help="print a skill's instructions, or what a proposal would write")
+    one.add_argument("--off", metavar="NAME", help="switch a skill off: the agents are not told of it")
+    one.add_argument("--on", metavar="NAME", help="switch a skill back on")
+    one.add_argument("--delete", metavar="NAME", help="delete a skill with its files")
+    sub.add_parser("save-skill", help="Save the skill a proposal shows").add_argument("id", help="as skills lists it")
+    sub.add_parser("decline-skill", help="Decline a skill proposal").add_argument("id", help="as skills lists it")
     sub.add_parser("agents", help="List the agents at work, by the id stop takes")
     stop = sub.add_parser("stop", help="Stop one agent at work; the others and the main agent go on")
     stop.add_argument("run", help="the agent's id, as agents lists it")

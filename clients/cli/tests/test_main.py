@@ -351,3 +351,57 @@ def test_connecting_says_whether_the_computer_came_up(api, client, capsys, conne
            json_body={"connected": "office-pc", "status": {"connected": connected, "detail": detail}})
     assert cli.main(["connect", "office-pc"], client) == code
     assert said in capsys.readouterr().out
+
+
+SKILLS = {
+    "skills": [
+        {"name": "invoice-entry", "description": "Entering invoices.", "os": "windows", "off": False, "instructions": "Open the ledger."},
+        {"name": "expenses", "description": "Expense reports.", "os": None, "off": True, "instructions": "Scan first."},
+    ],
+    "proposals": [
+        {"id": "a" * 32, "name": "expenses", "description": "Expense reports.", "before": "old", "text": "the new SKILL.md",
+         "decision": None},
+        {"id": "b" * 32, "name": "old-one", "description": "Declined before.", "before": None, "text": "x", "decision": "declined"},
+    ],
+}
+
+
+def test_skills_lists_the_users_skills_and_only_the_proposals_still_waiting(api, client, capsys):
+    api.on("GET", "/api/skills", json_body=SKILLS)
+
+    assert cli.main(["skills"], client) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        "* invoice-entry (windows): Entering invoices.",
+        "- expenses: Expense reports.",
+        f"? {'a' * 32}  change expenses: Expense reports.",
+    ]
+
+
+def test_a_skill_or_a_proposal_is_shown_whole_and_a_proposal_is_answered_by_its_id(api, client, capsys):
+    api.on("GET", "/api/skills", json_body=SKILLS)
+    api.on("POST", f"/api/skills/proposals/{'a' * 32}", json_body={"name": "expenses", "decision": "saved"})
+
+    assert cli.main(["skills", "--show", "invoice-entry"], client) == 0
+    assert cli.main(["skills", "--show", "a" * 32], client) == 0
+    assert cli.main(["skills", "--show", "missing"], client) != 0
+    assert capsys.readouterr().out.splitlines() == ["Open the ledger.", "the new SKILL.md"]
+
+    assert cli.main(["save-skill", "a" * 32], client) == 0
+    assert cli.main(["decline-skill", "a" * 32], client) == 0
+
+    assert [request["body"] for request in api.sent("POST", f"/api/skills/proposals/{'a' * 32}")] == [
+        {"decision": "saved"}, {"decision": "declined"}]
+    assert capsys.readouterr().out.splitlines() == ["Saved expenses.", "Declined expenses."]
+
+
+def test_a_skill_is_switched_off_switched_on_and_deleted_by_name(api, client, capsys):
+    api.on("PATCH", "/api/skills/expenses", json_body={"name": "expenses"})
+    api.on("DELETE", "/api/skills/expenses", json_body={"deleted": "expenses"})
+
+    for change in ("--off", "--on", "--delete"):
+        assert cli.main(["skills", change, "expenses"], client) == 0
+
+    assert [request["body"] for request in api.sent("PATCH", "/api/skills/expenses")] == [{"off": True}, {"off": False}]
+    assert len(api.sent("DELETE", "/api/skills/expenses")) == 1
+    assert capsys.readouterr().out.splitlines() == ["Switched off expenses.", "Switched on expenses.", "Deleted expenses."]

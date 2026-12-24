@@ -116,6 +116,9 @@ export type Item =
   // What the main agent remembered, where it called remember, before what it said after: one chip for the rules one
   // reply of its saved. `updated`: one of them replaced a rule it had.
   | { kind: "memory"; key: string; memories: Remembered[]; updated: boolean }
+  // A skill the main agent proposed, new or changed, where it proposed it: `call` finds the proposal among the user's
+  // (lib/skills.ts), which the user saves or declines on its card.
+  | { kind: "skill"; key: string; call: string; name: string }
   // What the main agent asked the user: open until their next message, or until it asks something else.
   | {
       kind: "question"
@@ -192,6 +195,8 @@ const OWN_TOOLS = new Set([
   "web_search",
 ])
 const ASK = "ask"
+// The main agent's tool that proposes a skill to the user (runtime tools/skills.py).
+const PROPOSE_SKILL = "propose_skill"
 const REMEMBER = "remember"
 // What remember says it saved (runtime memory/tools.py): the id is the last word of a result that saved one.
 const REMEMBERED = /^Remembered as (\S+?)\.?$/
@@ -611,6 +616,17 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
               add(remembered, index)
             }
           }
+          // A proposal turned away (no such skill, too long) was not made.
+          if (event.tool === PROPOSE_SKILL && event.status === "success")
+            add(
+              {
+                kind: "skill",
+                key: `skill-${event.id}`,
+                call: event.id,
+                name: String(event.args.name ?? ""),
+              },
+              index
+            )
           if (OWN_TOOLS.has(event.tool)) {
             add(
               {

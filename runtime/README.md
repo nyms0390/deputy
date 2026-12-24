@@ -27,6 +27,7 @@ The API server and the agents reach everything outside the runtime through six i
 - **Long conversations.** Every turn sends the whole conversation, keeping its newest screenshots only. Once a request reaches 150,000 tokens (`agent/models.py` `COMPACT_TOKENS`), the provider summarizes the conversation in that call (OpenAI's Responses compaction, Anthropic's `compact_20260112`), and later calls send the conversation from that summary on; the summarizing counts toward that call's tokens and cost. A request the model still refuses as longer than its context window fails the run as E-CONTEXT-FULL.
 - **Takeover.** The user takes the desktop from the web live view or `computer-use takeover`; the agent asks for it for passwords, CAPTCHAs, administrator prompts and payments.
 - **Approvals.** A step the agent flags waits for the user's approval; **Settings → Permissions** can send it to an auto reviewer first.
+- **Skills.** Instructions an agent reads when its work matches a skill's description. Built-in skills ship in `src/computer_use/skills/<agent>/`. Each user's own are folders in `data/users/<user>/skills/<name>/` holding a `SKILL.md` and any files it points to, also when runs are kept in MongoDB, and every agent lists them. The runtime writes one only when the user saves the main agent's proposal (`propose_skill`): `GET /api/skills` lists the skills and the proposals with the whole text each would write, `POST /api/skills/proposals/<id>` saves or declines one, and a skill is switched off with `PATCH /api/skills/<name>` and deleted with `DELETE`. `computer-use skills`, `save-skill` and `decline-skill` do the same from the command line.
 - **Models.** Defaults come from `.env` (`CU_MAIN_MODEL`, `CU_COMPUTER_MODEL`); **Settings → Model** overrides them. The menus offer the built-in list (`agent/catalog.py`), or, with `CU_MODELS=openai:<a>,openai:<b>=<name>`, the deployment's own models in its place, such as Azure OpenAI deployment names, each shown by the name after `=` or else by its id; with `AZURE_OPENAI_ENDPOINT` (e.g. `https://<name>.openai.azure.com`) OpenAI models, and with `AZURE_ANTHROPIC_ENDPOINT` (e.g. `https://<resource>.services.ai.azure.com/anthropic/`) Claude models, go to their Azure deployments, both signed in with `AZURE_OPENAI_API_KEY` or else Microsoft Entra ID; a model is greyed out while its provider has neither an API key nor an Azure endpoint. Entra ID sign-in needs the `azure-identity` package, which this image does not install: use the key here, or a build that adds the package (an internal build that already signs in to Azure OpenAI with Entra ID has it).
 
 ## Setup
@@ -150,7 +151,8 @@ runtime/
 │   ├── tools/            # What agents call
 │   ├── middleware/       # What runs around model and tool calls
 │   ├── prompts/          # Everything the agents are told
-│   ├── skills/           # Instructions an agent reads when needed, a folder for each agent
+│   ├── skills/           # Built-in instructions an agent reads when needed, a folder for each agent
+│   ├── userskills.py     # Each user's own skills, the proposals for them, and their API
 │   ├── desktop/          # Screenshots, input and live view
 │   ├── computers/        # The desktop port and its RDP and X display backends, and a Linux desktop's files, commands and browser
 │   ├── native/           # Commands, browser tools and files on Windows through the Windows Tools host

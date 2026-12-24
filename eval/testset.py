@@ -5,6 +5,7 @@ on the systems it names: `task_for` fills in what differs between them. The file
 
 import base64
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +28,8 @@ SITE_URL = "http://localhost:8731"
 FOLDER = {"windows": "C:\\ev\\{name}", "linux": "~/ev/{name}"}
 BROWSERS = {"edge": ("Microsoft Edge", "msedge"), "chrome": ("Google Chrome", "chrome")}  # on Windows
 CHROMIUM = ("Chromium", "chromium")  # on Linux, whichever is asked for
+# A user's skill is named as its folder is (runtime userskills.NAME).
+SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 @dataclass
@@ -39,6 +42,9 @@ class Task:
     expect: str  # the right end state in words, with the mistakes it is made to catch
     checks: list[dict]  # how it is graded: grade.py
     setup: list[dict] = field(default_factory=list)  # steps that build the starting state: winsetup or linuxsetup
+    # The user's own skills the test starts with, each a name, a description and instructions: eval.py saves them as
+    # the eval's user's and takes them away after the run.
+    skills: list[dict] = field(default_factory=list)
     feasible: bool = True  # infeasible tasks are scored apart: always giving up would win them
     os: list[str] = field(default_factory=lambda: ["windows"])  # the systems it runs on: SYSTEMS
     browser: str = "edge"  # the one its goal means on Windows: BROWSERS
@@ -101,6 +107,13 @@ def load_tasks() -> dict[str, dict]:
             raise SystemExit(f"{row['id']}: os must list some of {', '.join(SYSTEMS)}")
         if all(check.get("guard") for check in row.get("checks", [])):
             raise SystemExit(f"{row['id']}: a test needs a check that only doing the task passes")
+        for skill in row.get("skills", []):
+            if not (isinstance(skill, dict) and SKILL_NAME.fullmatch(str(skill.get("name", "")))
+                    and all(isinstance(skill.get(key), str) and skill[key].strip() for key in ("description", "instructions"))):
+                raise SystemExit(f"{row['id']}: a skill needs a name of lowercase words joined by hyphens, a "
+                                 "description and instructions")
+        if len({skill["name"] for skill in row.get("skills", [])}) < len(row.get("skills", [])):
+            raise SystemExit(f"{row['id']}: two of its skills have one name")
         for system in systems:
             try:
                 task = for_system(row, system, "check")

@@ -37,22 +37,25 @@ from computer_use.prompts.main import MAIN_PROMPT
 from computer_use.sandbox import CodeRunner, CodeRunnerError
 from computer_use.tools.coding import Attached, coding_tools
 from computer_use.tools.ocr import file_ocr_tools
+from computer_use.tools.skills import propose_skill_tool
 from computer_use.tools.web_search import web_search_tool
 from computer_use.storage import Runs
 from computer_use.streaming import Draft
+from computer_use.userskills import UserSkills
 from computer_use.vms import POOL_ID
 
 # The agents the main agent may hand work to with start_task.
 SUBAGENTS: tuple[type[Subagent], ...] = (ComputerAgent,)
 
 
-def main_agent(model: BaseChatModel, tools: Sequence, middleware: Sequence):
-    """The main agent for one turn: its model, its tools and what runs around its calls, after its skills."""
+def main_agent(model: BaseChatModel, tools: Sequence, middleware: Sequence, skills: Callable[[], tuple] = tuple):
+    """The main agent for one turn: its model, its tools and what runs around its calls, after its skills, the
+    user's own as they are when the turn begins."""
     return create_agent(
         model,
         tools,
         system_prompt=MAIN_PROMPT,
-        middleware=[SkillsMiddleware(MAIN_AGENT), *middleware],
+        middleware=[SkillsMiddleware(MAIN_AGENT, user=skills()), *middleware],
     )
 
 
@@ -111,9 +114,10 @@ async def run_turn(
     background = Background()
     blackboard = Blackboard(store, thread, log.run, Plan(), background)
     blackboard.add_turns(earlier.logs)
+    skills = UserSkills(settings.skills_folder(store.user), settings.proposals_folder(store.user))
     context = TaskContext(
         settings=settings, thread=thread, request=message, max_steps=max_steps, user=inbox, choices=choices,
-        blackboard=blackboard,
+        blackboard=blackboard, skills=skills.listed,
     )
     # Each computer task's desktop: the one its hand-over names, else the only one saved, connected as the task first
     # needs it.
@@ -171,13 +175,15 @@ async def run_turn(
         searching = [found] if found is not None else []
 
     session = Session(
-        partial(main_agent, build_chat_model(main, settings, stream=True)), first=log, thread=thread,
+        partial(main_agent, build_chat_model(main, settings, stream=True), skills=skills.listed), first=log,
+        thread=thread,
         agents=agents, resources={ComputerAgent.agent: picker.pick},
         named=named, computers=listed,
         inbox=inbox, draft=draft, choices=choices,
         models=(computer_model, main.model), memory=remembering, project=project,
         watch=settings.web_url, background=background, blackboard=blackboard,
-        extra_tools=[*own, *searching], max_calls=max_steps,
+        extra_tools=[*own, *searching, propose_skill_tool(skills, thread, lambda: session.current())],
+        max_calls=max_steps,
     )
     if opened is not None:  # the caller's hold on it, to stop its turn or a task on its own
         opened(session)

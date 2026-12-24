@@ -88,6 +88,11 @@ RENDERS = [
     (memory.recalled, (RULES,)),
     (memory.handed, (RULES,)),
     (skills.section, ([("windows", "Starting apps on Windows.")],)),
+    *[(build, (64,)) for build in (skills.skill_name, skills.skill_description, skills.skill_instructions)],
+    *[(build, ("invoice-entry",)) for build in (
+        skills.proposed, skills.built_in_name, skills.no_such_skill, skills.skill_exists)],
+    (skills.not_a_name, ("Invoice Entry", 64)),
+    (skills.too_long, ("description", 1024)),
     (computer.system_prompt, ()),
 ]
 

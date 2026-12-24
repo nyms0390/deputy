@@ -8,6 +8,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from computer_use.users import user_id
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CU_", env_file=".env", extra="ignore", validate_by_name=True)
@@ -112,6 +114,14 @@ class Settings(BaseSettings):
     @property
     def database(self) -> "Database | None":
         return database_of(self.database_url)
+
+    def skills_folder(self, user: str) -> Path:
+        """Where `user`'s own skills are (userskills)."""
+        return self.data_dir / "users" / user_id(user) / "skills"
+
+    def proposals_folder(self, user: str) -> Path:
+        """Where the skill proposals made to `user` are kept."""
+        return self.data_dir / "users" / user_id(user) / "skill-proposals"
 
 
 Database = Literal["mongodb"]
