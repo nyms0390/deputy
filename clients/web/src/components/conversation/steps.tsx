@@ -222,20 +222,25 @@ export function StepLine({
           </p>
         ))}
         {code && (code.code || code.output) && (
-          <div className="max-h-80 overflow-auto rounded-lg bg-muted font-mono text-xs leading-5">
-            {code.code && (
-              <pre className="px-3 py-2 text-foreground">{code.code}</pre>
-            )}
-            {code.output && (
-              <pre
-                className={cn(
-                  "px-3 py-2",
-                  code.code && "border-t border-border"
-                )}
-              >
-                {code.output}
-              </pre>
-            )}
+          // With scrollbars that take room, the scrolled box is 4 inside the rounded one: clear of its corners.
+          <div className="rounded-lg bg-muted p-(--scrollbar-inset-sm) font-mono text-xs leading-5">
+            <div className="max-h-80 scrollbar-inlaid overflow-auto">
+              {code.code && (
+                <pre className="px-[calc(0.75rem-var(--scrollbar-inset-sm))] py-[calc(0.5rem-var(--scrollbar-inset-sm))] text-foreground">
+                  {code.code}
+                </pre>
+              )}
+              {code.output && (
+                <pre
+                  className={cn(
+                    "px-[calc(0.75rem-var(--scrollbar-inset-sm))] py-[calc(0.5rem-var(--scrollbar-inset-sm))]",
+                    code.code && "border-t border-border"
+                  )}
+                >
+                  {code.output}
+                </pre>
+              )}
+            </div>
           </div>
         )}
         {shown.length > 0 && (

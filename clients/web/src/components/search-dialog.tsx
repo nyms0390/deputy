@@ -217,15 +217,16 @@ function SearchBody({
         // h-13: its middle level with the close button's, 26px down. Its words on the 16px column, as the rows' are.
         className="h-13 shrink-0 border-b bg-transparent pr-14 pl-4 text-base outline-none placeholder:text-muted-foreground md:text-sm"
       />
-      {/* scroll-py matches p, so rows the arrow keys scroll to keep their margin. 8px in, a row (12) is concentric
-          with the dialog's corner (20), and its words (px-2) on the 16px column. On a phone, the whole screen, the
-          results lie on the page's background under the bar, as the settings' pages do. */}
+      {/* scroll-py matches the margin, so rows the arrow keys scroll to keep it. 8px in, a row (12) is concentric
+          with the dialog's corner (20), and its words (px-2) on the 16px column. The list itself ends 8 from the
+          dialog's side and bottom, so a scrollbar that takes room stays clear of the round corner. On a phone, the
+          whole screen, the results lie on the page's background under the bar, as the settings' pages do. */}
       <div
         ref={list}
         id="search-results"
         role="listbox"
         aria-label={t.chats.search}
-        className="min-h-0 flex-1 scroll-py-2 overflow-y-auto p-2 max-sm:bg-background"
+        className="min-h-0 flex-1 scroll-py-2 overflow-y-auto p-2 max-sm:bg-background sm:mr-2 sm:mb-2 sm:pr-0 sm:pb-0"
       >
         {searching && hits !== null && shown.length === 0 && (
           <p className="mt-8 text-center text-sm text-muted-foreground">

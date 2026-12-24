@@ -977,6 +977,21 @@
   initial-value: 0px;
 }
 
+/* How far a scrolled box stands inside a rounded one so that a scrollbar that takes room (`--scrollbar`, set by
+   lib/scrollbar.ts) is clear of the round corners: 8, or 4 in a small box, and nothing where scrollbars float over
+   the content, which keep the padding under them. */
+:root {
+  --scrollbar-inset: min(var(--scrollbar, 0px), 0.5rem);
+  --scrollbar-inset-sm: min(var(--scrollbar, 0px), 0.25rem);
+}
+
+/* A scrollbar inside a tinted box (a code block, a file's text): its track shows the box's color, not a strip of the
+   page's. */
+@utility scrollbar-inlaid {
+  scrollbar-color: color-mix(in oklab, var(--foreground) 30%, transparent)
+    transparent;
+}
+
 @utility scroll-fade {
   --fade-size: 2rem;
   mask:
