@@ -17,8 +17,8 @@ from computer_use.tools.coding import coding_tools
 
 STEPS = ["clicked Start", "typed hello"]
 EARLIER = [{"agent": "computer", "task": "open Notepad", "stop_reason": "replied", "reply": "", "actions": STEPS}]
-RULES = [
-    Memory("m1", "local", project, "Save to Documents", "they said so", "saving files", Source("t1", "r1", "said"), 0, 0)
+NOTES = [
+    Memory("m1", "local", project, "Save to Documents", Source("t1", "r1"), 0, 0)
     for project in (None, "p1")
 ]
 
@@ -76,17 +76,21 @@ RENDERS = [
     (notes.others_at_work, ([{"id": "t2", "agent": "coding", "title": "Add", "steps": ["2"]}], "t1")),
     (notes.blackboard, (["open Notepad"], EARLIER)),
     (notes.opening, ("open Notepad", ["open notepad please"], "Earlier in this conversation")),
-    (notes.opening, ("open Notepad", ["open notepad please"], "", "Rules the user taught")),
+    (notes.opening, ("open Notepad", ["open notepad please"], "", "The main agent keeps these notes")),
     (notes.told, (["and save it"],)),
     (notes.task_limit, (50,)),
     (notes.today, ("Asia/Taipei",)),
     (notes.today, (None,)),
-    *[(notes.following, (count,)) for count in (1, 2)],
+    *[(notes.memory_used, (count,)) for count in (1, 2)],
     *[(notes.stopped, (reason, 40)) for reason in ("replied", "step_limit")],
     (notes.report, ("computer-use agent", "it replied", "Done.", STEPS, "The screen now.")),
-    *[(memory.line, (rule,)) for rule in RULES],
-    (memory.recalled, (RULES,)),
-    (memory.handed, (RULES,)),
+    (memory.remember, (2000,)),
+    *[(memory.line, (note,)) for note in NOTES],
+    (memory.recalled, (NOTES, "p1")),
+    (memory.handed, (NOTES,)),
+    (memory.full, (2010, 2000, NOTES)),
+    (memory.full, (2010, 2000, [])),
+    *[(memory.remembered, ("m1",)), (memory.nothing_to_replace, ("m1",)), (memory.forgot, ("m1",)), (memory.no_note, ("m1",))],
     (skills.section, ([("windows", "Starting apps on Windows.")],)),
     *[(build, (64,)) for build in (skills.skill_name, skills.skill_description, skills.skill_instructions)],
     *[(build, ("invoice-entry",)) for build in (

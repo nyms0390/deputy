@@ -36,7 +36,7 @@ from computer_use_cli.client import ApiError, Client, Follow, desktop_of  # noqa
 from computer_use_cli.main import choices  # noqa: E402
 from computer_use_cli.render import line as shown  # noqa: E402
 
-from grade import EVIDENCE, grade, reads
+from grade import EVIDENCE, MEMORY, PROPOSALS, computer_reads, grade, key_of, reads
 from grade import keep as keep_evidence
 from html_report import PROMPTS, end_screen, read_events, render, said, side, version_key, version_title
 from linuxsetup import read_script as linux_read
@@ -83,6 +83,13 @@ def file_name(key: str, name: str, attempt: int) -> str:
     digest, not its id, which would tell the agent what the task tests (missing-file, notepad-distractor)."""
     return f"ev-{key}-{hashlib.sha256(name.encode()).hexdigest()[:4]}-{attempt}"
 
+
+# Where the user's own skills and notes are during a test that brings its own.
+ASIDE = ("They are kept aside, as skills.before-eval and memory.before-eval beside the user's folders or under the user's "
+         "id with .before-eval in the database, and the next eval gives them back.")
+
+# The project the eval's conversations are under.
+PROJECT = "eval"
 
 # The runtime the eval drives: the web page's server, until `version_server` serves the version under test.
 api = Client()
@@ -252,22 +259,25 @@ def approve_steps(stop: threading.Event, approved: list[str]) -> None:
         print(f"   approved: {approval.get('consequence')}", flush=True)
 
 
-def run_agent(goal: str, agents: dict | None = None, approved: list[str] | None = None) -> tuple[str | None, str, bool]:
+def run_agent(goal: str, agents: dict | None = None, approved: list[str] | None = None,
+              memory: bool = False) -> tuple[str | None, str, bool]:
     """Send the desktop a goal and follow its session to the end, every log of it: its first turn's id, the end of
     what it showed, as the command line shows it, and whether it was stopped. The steps it asks approval for are
-    approved, and added to `approved`. `agents` chooses the agents' models (`choices`). A session past RUN_TIMEOUT is stopped, and so is one
-    whose agent asks the user, since no one is here to answer."""
+    approved, and added to `approved`. `agents` chooses the agents' models (`choices`). With `memory` the run may
+    remember, and use what it remembers. A session past RUN_TIMEOUT is stopped, and so is one whose agent asks the
+    user, since no one is here to answer, and one the eval breaks off, which would go on writing notes."""
     stop = threading.Event()
     threading.Thread(target=approve_steps, args=(stop, [] if approved is None else approved), daemon=True).start()
     lines: list[str] = []
+    followed = True  # nothing to stop yet
     try:
         try:
             # Under the eval project, so the web page lists these conversations apart from the user's own.
-            run = api.start(goal, project="eval", computers=[desktop()["id"]],
-                            agents=agents)["id"]
+            run = api.start(goal, project=PROJECT, computers=[desktop()["id"]],
+                            agents=agents, memory={"learn": True, "use": True} if memory else None)["id"]
         except ApiError as error:
             return None, f"Not started: {error}", False
-        feed, reply, expired = Follow(api, run), None, threading.Event()
+        feed, reply, expired, followed = Follow(api, run), None, threading.Event(), False
         threading.Thread(target=stop_at_timeout, args=(feed, run, stop, expired), daemon=True).start()
         kinds: dict[str, str] = {}
         for log, event in feed.lines():
@@ -279,12 +289,15 @@ def run_agent(goal: str, agents: dict | None = None, approved: list[str] | None 
                 reply = event.get("summary", "")
             if event["type"] == "action" and event.get("tool") == "ask_user":
                 end_session(feed, run)  # nobody is here to answer it, so the run ends on its question
+        followed = True
         if expired.is_set():
             lines.append(f"Stopped after {RUN_TIMEOUT} s.")
         if reply is not None:
             lines.append(f"Agent: {reply}")
     finally:
         stop.set()
+        if not followed:
+            end_session(feed, run)
     return run, "\n".join(lines)[-1500:], expired.is_set()
 
 
@@ -447,20 +460,24 @@ def on_desktop(steps: list[dict], reads: list[dict]) -> dict:
     return result
 
 
-def read_end(task: Task, out: Path) -> str:
-    """Keep what the task's checks need of the desktop as the run left it, in the run's folder; why not, if it could
-    not be read, which leaves the run ungraded."""
-    if not (wanted := reads(task.checks)):
-        return ""
-    try:
-        if reason := disconnected():
-            return reason
-        result = on_desktop([], wanted)
-    except (ApiError, SystemExit) as error:  # what stops the eval before a run must not lose one that has ended
-        return str(error) or type(error).__name__
-    if not result["ok"]:
-        return result["detail"]
-    keep_evidence(out / EVIDENCE, wanted, result["found"])
+def read_end(task: Task, out: Path, kept: dict) -> str:
+    """Keep what the task's checks need of the desktop as the run left it, and of what the runtime `kept` for the user
+    (user_notes), in the run's folder; why not, if it could not be read, which leaves the run ungraded."""
+    wanted = reads(task.checks)
+    found = {key_of(read): kept[read["path"]] for read in (MEMORY, PROPOSALS) if read["path"] in kept}
+    if on_computer := computer_reads(wanted):
+        try:
+            if reason := disconnected():
+                return reason
+            result = on_desktop([], on_computer)
+        except (ApiError, SystemExit) as error:  # what stops the eval before a run must not lose one that has ended
+            return str(error) or type(error).__name__
+        if not result["ok"]:
+            return result["detail"]
+        found |= {key_of(read): each for read, each in zip(on_computer, result["found"], strict=True)}
+    read = [each for each in wanted if key_of(each) in found]
+    if read:
+        keep_evidence(out / EVIDENCE, read, [found[key_of(each)] for each in read])
     return ""
 
 
@@ -524,6 +541,97 @@ def user_skills(skills: list[dict]) -> str:
     except (ApiError, subprocess.TimeoutExpired) as error:
         return f"the test's skills: {error}"
     return f"the test's skills: {(proc.stdout + proc.stderr)[-500:]}" if proc.returncode else ""
+
+
+# Run in the container: gives the user the notes on its input as all their memory ("lend"), gives the user's own back
+# ("back"), or says what is there and which skills the runs proposed ("read"). The user's own are moved aside as they
+# are stored, unread, to an owner of their own: another version's server need not know their form. A note given has the
+# form of a rule of before memories were notes, which versions from before and since read alike. Giving back takes away
+# the notes the eval wrote and those the `runs` did: one the person saved meanwhile stays with their own.
+NOTES = """\
+import json, shutil, sys, time, uuid
+from computer_use.config import get_settings
+asked, settings = json.load(sys.stdin), get_settings()
+home, now = settings.data_dir / "users" / asked["user"], time.time()
+if settings.database_url:
+    from pymongo import MongoClient
+    memories = MongoClient(settings.database_url).get_default_database().memories
+    user, aside = asked["user"], asked["user"] + ".before-eval"
+    def move(source, target):
+        memories.update_many({"user": source}, {"$set": {"user": target}})
+    def drop(threads):
+        memories.delete_many({"user": user, "source.thread": {"$in": threads}})
+    def add(note):
+        memories.insert_one(dict(note))
+    def there():
+        return list(memories.find({"user": user}).sort("created"))
+else:
+    user, aside = home / "memory", home / "memory.before-eval"
+    def parsed(path):
+        head, text = path.read_text(encoding="utf-8").split("---\\n", 2)[1:]
+        return {name: json.loads(value) for name, value in (line.split(": ", 1) for line in head.splitlines())} | {
+            "text": text.rstrip("\\n")}
+    def move(source, target):
+        for path in sorted(source.glob("*.md")):
+            target.mkdir(parents=True, exist_ok=True)
+            path.rename(target / path.name)
+        if source == aside:
+            shutil.rmtree(source, ignore_errors=True)
+    def drop(threads):
+        for path in user.glob("*.md"):
+            if parsed(path)["source"]["thread"] in threads:
+                path.unlink()
+    def add(note):
+        user.mkdir(parents=True, exist_ok=True)
+        head = [f"{name}: {json.dumps(value, ensure_ascii=False)}" for name, value in note.items() if name != "text"]
+        text = "\\n".join(["---", *head, "---", note["text"], ""])
+        (user / (note["id"] + ".md")).write_text(text, encoding="utf-8")
+    def there():
+        return sorted(map(parsed, user.glob("*.md")), key=lambda note: note["created"])
+if asked["do"] == "read":
+    proposals = [json.loads(path.read_text(encoding="utf-8")) for path in (home / "skill-proposals").glob("*.json")]
+    print(json.dumps({
+        "memory": [{"project": note["project"], "text": " ".join(
+            note[name] for name in ("text", "why", "applies") if note.get(name))} for note in there()],
+        "proposals": [each["text"] for each in sorted(proposals, key=lambda each: each["created"])
+                      if each["thread"] in asked["runs"]],
+    }))
+else:
+    drop(["eval", *asked["runs"]])
+    move(aside, user)
+if asked["do"] == "lend":
+    move(user, aside)
+    for number, text in enumerate(asked["notes"]):
+        add({"id": uuid.uuid4().hex, "user": asked["user"], "project": None, "text": text, "why": "", "applies": "",
+             "source": {"thread": "eval", "run": "eval", "kind": "said"}, "created": now + number / 1000,
+             "updated": now + number / 1000, "uses": 0, "last_used": None})
+"""
+
+
+def user_notes(do: str, notes: list[str] = (), run: str | None = None) -> tuple[str, dict]:
+    """Do one of NOTES' three for the eval's user: why it failed, if it did, and what it read. "read" is of `run`, the
+    test's, which began its conversation. The others are of every conversation under the eval project, asked of the
+    server: an eval killed in a test, which never learned the run's id, leaves the next one to take its notes away."""
+    try:
+        runs = [run] if do == "read" else [each["id"] for each in api.conversations(100) if each["project"] == PROJECT]
+        asked = {"user": api.session()["id"], "do": do, "notes": list(notes), "runs": runs}
+        proc = compose("python", "-c", NOTES, timeout=SETUP_TIMEOUT, stdin=json.dumps(asked))
+    except (ApiError, subprocess.TimeoutExpired) as error:
+        return f"the test's notes: {error}", {}
+    if proc.returncode:
+        return f"the test's notes: {(proc.stdout + proc.stderr)[-500:]}", {}
+    return "", json.loads(proc.stdout) if do == "read" else {}
+
+
+def lend(task: Task) -> str:
+    """Give the eval's user the test's skills and notes in place of their own; why not, if it failed."""
+    return (task.skills and user_skills(task.skills)) or (task.notes is not None and user_notes("lend", task.notes)[0]) or ""
+
+
+def give_back() -> str:
+    """Give the user's own skills and notes back, which does nothing when no test's are in their place; why not, if it
+    failed."""
+    return "; ".join(filter(None, [user_skills([]), user_notes("back")[0]]))
 
 
 # Notes every run has: the goal it starts with.
@@ -646,14 +754,13 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
                          "computer of theirs with CU_EVAL_DESKTOP")
     plan = [name for _ in range(trials) for name in names]
     after_run = False  # no eval run has opened anything yet: a cluttered desktop is the user's to clear
-    # An eval that was killed in a test with skills left the user with that test's: every eval starts by giving the
-    # user's own back, and none goes on to another test while they are away.
-    stranded = user_skills([])
+    # An eval that was killed in a test with skills or notes left the user with that test's: every eval starts by giving
+    # the user's own back, and none goes on to another test while they are away.
+    stranded = give_back()
     for index, name in enumerate(plan, 1):
-        if stranded and (stranded := user_skills([])):
-            raise SystemExit(f"Stopped before run {index} of {len(plan)}: the user's own skills could not be given "
-                             f"back ({stranded}). They are in skills.before-eval beside the user's skills folder, "
-                             "and the next eval gives them back.")
+        if stranded and (stranded := give_back()):
+            raise SystemExit(f"Stopped before run {index} of {len(plan)}: the user's own skills and notes could not be "
+                             f"given back ({stranded}). {ASIDE}")
         if reason := desktop_busy():
             raise SystemExit(f"Stopped before run {index} of {len(plan)}: {reason}.")
         task_dir = folder / name
@@ -675,22 +782,24 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
             "run": None,
         }
         approved: list[str] = []
-        unsaved = ""
+        unsaved, unknown, run_id, state = "", "", None, {}
         if start_screen is not None:
             after_run = True  # the setup has opened what it opens, whether or not the agent is then run
             try:  # given and given back in one place, so nothing between the two leaves the user with the test's
-                if not (unsaved := task.skills and user_skills(task.skills)):
-                    run_id, output, timed_out = run_agent(task.goal, agents, approved)
+                if not (unsaved := lend(task)):
+                    run_id, output, timed_out = run_agent(task.goal, agents, approved, task.notes is not None)
+                    if run_id and task.notes is not None:
+                        unknown, state = user_notes("read", run=run_id)
             finally:
-                if task.skills:
-                    stranded = user_skills([])
+                if task.skills or task.notes is not None:
+                    stranded = give_back()
         if start_screen is None or unsaved:
             row |= {"stop_reason": "setup_failed", "setup": unsaved or setup}
         else:
             shutil.copyfile(start_screen, out / "start.png")
             row |= {"run": run_id, "start_screen": "start.png", "approved": approved}
             if run_id:
-                row["unread"] = read_end(task, out)  # before the desktop is closed for the next run
+                row["unread"] = "; ".join(filter(None, [unknown, read_end(task, out, state)]))  # before the desktop is closed for the next run
                 api.export_session(run_id, out / "run")  # every log of its session and their screenshots
                 row |= summarize(read_events(out / "run"))
                 if timed_out:  # the session the eval stopped, which may have ended no turn of its own
@@ -703,8 +812,7 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
         print(f"[{index}/{len(plan)}] {name} #{attempt}: {line}\n   {row.get('stop_reason')} ({row['setup']}), desktop "
               f"{ends}, {row.get('calls')} calls, {row.get('seconds')}s, ${row.get('cost')}", flush=True)
     if stranded:
-        print(f"The user's own skills were not given back ({stranded}): they are in skills.before-eval beside the "
-              "user's skills folder, and the next eval gives them back.", flush=True)
+        print(f"The user's own skills and notes were not given back ({stranded}). {ASIDE}", flush=True)
     reset(after_run)
     print(f"The grades, with what each check found: {build_sheet(folder)}")
 

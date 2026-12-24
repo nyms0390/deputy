@@ -947,43 +947,41 @@ async def test_the_main_agent_cannot_read_another_users_conversation(settings, c
     assert main_model.received[-1][-1].content == notes.no_conversation(thread)
 
 
-async def test_a_correction_is_remembered_and_a_later_task_is_handed_the_rule_word_for_word(
+async def test_a_correction_is_remembered_and_a_later_task_opens_with_the_note_word_for_word(
     settings, computer, monkeypatch
 ):
     memory, choices = FileMemoryStore(settings.data_dir), RunChoices(learn=True, recall=True)
     remembering = AIMessage(content="", tool_calls=[tool_call(
-        "r1", "remember", rule="用內網查報表", why="Google 上是舊版", applies="查公司報表", scope="personal",
-        learned_from="said",
+        "r1", "remember", note="查公司報表用內網，Google 上是舊版", scope="personal",
     )])
     use_script(monkeypatch, [], main=[remembering, AIMessage("好。")])
     await run_turn(settings, "以後查報表用內網，Google 上是舊版", max_steps=10, computer=computer, choices=choices,
                    memory=memory)
-    (rule,) = await memory.list("local")
+    (note,) = await memory.list("local")
 
     handing = AIMessage(content="", tool_calls=[
-        tool_call("m1", "start_task", agent="computer", title="Task", task="查九月的報表", rules=[rule.id, "unknown"])
+        tool_call("m1", "start_task", agent="computer", title="Task", task="查九月的報表")
     ])
     computer_model, main_model = use_script(monkeypatch, [AIMessage("Done.")], main=[handing, AIMessage("Done.")])
     result = await run_turn(settings, "查九月的報表", max_steps=10, computer=computer, choices=choices, memory=memory)
 
-    assert f"[{rule.id}] 用內網查報表" in system_text(main_model.received[0])
-    assert "- 用內網查報表 (why: Google 上是舊版; applies: 查公司報表)" in first_text(computer_model.received[0])
-    assert (await memory.get("local", rule.id)).uses == 1
+    assert f"[{note.id}] 查公司報表用內網，Google 上是舊版" in system_text(main_model.received[0])
+    assert "- 查公司報表用內網，Google 上是舊版" in first_text(computer_model.received[0])
     # In the task's log, which the page shows it in.
-    note = next(each for each in read_events(task_folder(settings, result.run, "t1")) if each.get("code") == "memoryUsed")
-    assert note["data"]["rules"] == [{"id": rule.id, "text": "用內網查報表"}]
+    used = next(each for each in read_events(task_folder(settings, result.run, "t1")) if each.get("code") == "memoryUsed")
+    assert used["data"]["rules"] == [{"id": note.id, "text": note.text}]
 
 
 async def test_memory_is_neither_written_nor_followed_unless_the_user_chose_it(settings, computer, monkeypatch):
     memory = FileMemoryStore(settings.data_dir)
     remembering = AIMessage(content="", tool_calls=[tool_call(
-        "r1", "remember", rule="x", why="y", applies="z", scope="personal", learned_from="said",
+        "r1", "remember", note="x", scope="personal",
     )])
     _, main_model = use_script(monkeypatch, [], main=[remembering, AIMessage("好。")])
     await run_turn(settings, "以後都這樣", max_steps=10, computer=computer, memory=memory)
     assert await memory.list("local") == []
     system = system_text(main_model.received[0])
-    assert "## Memory" not in system and "## What you remember" not in system and "Today is " in system
+    assert "## Memory" not in system and "Today is " in system
 
 
 def asking(**args) -> AIMessage:

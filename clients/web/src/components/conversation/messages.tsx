@@ -39,7 +39,7 @@ import {
 } from "@/components/icons"
 import { MessageAttachments } from "@/components/attachments"
 import { CopyButton } from "@/components/copy-button"
-import { CitedMemoriesDialog } from "@/components/memory/lines"
+import { UsedMemoriesDialog } from "@/components/memory/lines"
 import { Markdown } from "@/components/markdown/markdown"
 import { ComputerIcon } from "@/components/computer-icon"
 import { ComputerNames, findNames, pieces } from "@/lib/mentions"
@@ -117,13 +117,14 @@ export function UserMessage({
   )
 }
 
-/** What a run's last reply's details menu tells: what the whole run used, how long it took, and the rules it cited. */
+/** What a run's last reply's details menu tells: what the whole run used, how long it took, and what its tasks used of
+ * memory. */
 type About = {
   cost: Cost | null
   agents: (AgentUsage & { name: string })[]
   took?: number // seconds, from the user's message to the end of the run
   searches?: number // web searches run, priced into the cost
-  cited: Remembered[] // the rules its tasks were handed over with (citedMemories)
+  remembered: Remembered[] // the notes from memory its tasks opened with (usedMemories)
 }
 
 /** The row under a message: its buttons and when it was said. It appears on hover; the latest reply's buttons stay. */
@@ -168,12 +169,12 @@ function MessageActions({
   )
 }
 
-/** Run duration and cost; each agent's tokens and cost, and the rules the run cited, each in a dialog of its own. */
+/** Run duration and cost; each agent's tokens and cost, and the notes from memory it used, each in a dialog of its own. */
 function ReplyMore({ about }: { about: About }) {
   const t = useT()
   const words = t.run.about
   // The dialog the menu opened: kept outside it, as the menu closes once one opens.
-  const [opened, setOpened] = useState<"details" | "cited" | null>(null)
+  const [opened, setOpened] = useState<"details" | "memory" | null>(null)
   const close = (open: boolean) => !open && setOpened(null)
   const lines: [string, string][] = []
   if (about.took !== undefined)
@@ -214,7 +215,7 @@ function ReplyMore({ about }: { about: About }) {
               </div>
             ))}
           </div>
-          {(about.agents.length > 0 || about.cited.length > 0) && (
+          {(about.agents.length > 0 || about.remembered.length > 0) && (
             <DropdownMenuSeparator />
           )}
           {about.agents.length > 0 && (
@@ -226,13 +227,13 @@ function ReplyMore({ about }: { about: About }) {
               {words.details}
             </DropdownMenuItem>
           )}
-          {about.cited.length > 0 && (
+          {about.remembered.length > 0 && (
             <DropdownMenuItem
-              onClick={() => setOpened("cited")}
+              onClick={() => setOpened("memory")}
               className="py-1 pr-2 text-xs text-muted-foreground"
             >
               <MemoryIcon className="size-3.5!" />
-              {t.run.memory.citations(about.cited.length)}
+              {t.run.memory.used(about.remembered.length)}
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
@@ -243,9 +244,9 @@ function ReplyMore({ about }: { about: About }) {
         open={opened === "details"}
         onOpenChange={close}
       />
-      <CitedMemoriesDialog
-        memories={about.cited}
-        open={opened === "cited"}
+      <UsedMemoriesDialog
+        memories={about.remembered}
+        open={opened === "memory"}
         onOpenChange={close}
       />
     </>

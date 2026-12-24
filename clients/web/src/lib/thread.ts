@@ -46,8 +46,8 @@ export type TaskEntry =
   // The desktop was gone and the agent waited for it: one line, from the runtime's note that it went to its note that it
   // is back, with how long it was gone (null while it is); or to its note that it gave up waiting, which ends the task.
   | { kind: "offline"; key: string; seconds: number | null; gaveUp?: true }
-  // A rule the user taught that the task was handed over with (the runtime's memoryUsed note): one line each.
-  | { kind: "memory"; key: string; id: string; text: string }
+  // The notes from memory the task opened with (the runtime's memoryUsed note).
+  | { kind: "memory"; key: string; memories: Remembered[] }
   // Its model's call summarized the conversation first, to fit the model (a model event's `compacted`).
   | { kind: "compacted"; key: string }
 
@@ -113,7 +113,7 @@ export type Item =
     }
   // What the main agent said, where it said it: in a run that works in the background, it talks as it goes.
   | { kind: "reply"; key: string; text: string; time: number; at: number }
-  // What the main agent remembered, where it called remember, before what it said after: one chip for the rules one
+  // What the main agent remembered, where it called remember, before what it said after: one chip for the notes one
   // reply of its saved. `updated`: one of them replaced a rule it had.
   | { kind: "memory"; key: string; memories: Remembered[]; updated: boolean }
   // A skill the main agent proposed, new or changed, where it proposed it: `call` finds the proposal among the user's
@@ -365,7 +365,7 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
     made.push(created)
     return created
   }
-  // The chip for the rules the main agent's latest reply remembered, which its next remember call joins; a reply of
+  // The chip for the notes the main agent's latest reply remembered, which its next remember call joins; a reply of
   // its starts the next.
   let remembered: Extract<Item, { kind: "memory" }> | null = null
   // The newest plan seen, and what any plan has called each step, so a step later dropped still has a name.
@@ -436,13 +436,9 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
         } else if (work && event.code === "gone") {
           offline(work, key, event.data?.seconds ?? 0, true)
         } else if (work && event.code === "memoryUsed") {
-          for (const [n, rule] of (event.data?.rules ?? []).entries())
-            work.entries.push({
-              kind: "memory",
-              key: `${key}-${n}`,
-              id: rule.id,
-              text: rule.text,
-            })
+          const memories = event.data?.rules ?? []
+          if (memories.length)
+            work.entries.push({ kind: "memory", key, memories })
         } else if (work) {
           work.entries.push({ kind: "note", key, text: note(event, messages) })
         } else {
@@ -599,10 +595,15 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
             event.tool === REMEMBER && event.status === "success"
               ? REMEMBERED.exec(event.result.trim())?.[1]
               : undefined
-          // The rule as given; none for one turned away (no project, nothing to replace).
+          // The note as given (a rule, in runs from before memories were notes); none for one turned away (no project,
+          // no room).
           if (saved) {
-            const memory = { id: saved, text: String(event.args.rule ?? "") }
-            const updated = Boolean(event.args.replaces)
+            const memory = {
+              id: saved,
+              text: String(event.args.note ?? event.args.rule ?? ""),
+            }
+            const replaces = event.args.replaces as string | string[] | null
+            const updated = Boolean(replaces?.length)
             if (remembered) {
               remembered.memories.push(memory)
               remembered.updated ||= updated
@@ -963,12 +964,13 @@ export const runningTask = (thread: Thread): Task | null => {
   return tasks.find((task) => task.agent === "computer") ?? tasks[0] ?? null
 }
 
-/** The rules the run's tasks were handed over with (their memoryUsed notes), each once, in the order first cited. */
-export function citedMemories(thread: Thread): Remembered[] {
-  const cited = new Map<string, Remembered>()
+/** The notes from memory the run's tasks opened with, each once, in the order first given. */
+export function usedMemories(thread: Thread): Remembered[] {
+  const used = new Map<string, Remembered>()
   for (const task of thread.tasks.values())
     for (const entry of task.entries)
-      if (entry.kind === "memory" && !cited.has(entry.id))
-        cited.set(entry.id, { id: entry.id, text: entry.text })
-  return [...cited.values()]
+      if (entry.kind === "memory")
+        for (const memory of entry.memories)
+          if (!used.has(memory.id)) used.set(memory.id, memory)
+  return [...used.values()]
 }

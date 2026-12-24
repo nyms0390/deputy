@@ -42,7 +42,7 @@ import {
   ToolIcon,
 } from "@/components/icons"
 import { Markdown } from "@/components/markdown/markdown"
-import { FollowingLine } from "@/components/memory/lines"
+import { UsedLine } from "@/components/memory/lines"
 import {
   PhaseLine,
   PlainLine,
@@ -190,7 +190,7 @@ export function TaskGroup({
           </PlainLine>
         )
       case "memory":
-        return <FollowingLine key={entry.key} id={entry.id} text={entry.text} />
+        return <UsedLine key={entry.key} memories={entry.memories} />
       case "compacted":
         return (
           <PlainLine key={entry.key} icon={<ChatIcon />}>

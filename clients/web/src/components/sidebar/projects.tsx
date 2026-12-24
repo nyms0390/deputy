@@ -83,7 +83,7 @@ export function NewProjectRow({
 /** A project's row and its conversations set in under it: a folder (open while its conversations are shown) and its
  * name, a click showing or hiding them, while shut one mark as a conversation's row has (a run that waits for the user,
  * a spinner for a run under way, a dot for replies that came meanwhile), and on hover a menu that renames it, shows its
- * rules or deletes it with them, and a link to begin a conversation in it (its home). Dragged by its row, it takes
+ * notes or deletes it with them, and a link to begin a conversation in it (its home). Dragged by its row, it takes
  * another place in the list, the others making room; a conversation dropped on it goes into it. */
 export function ProjectGroup({
   project,

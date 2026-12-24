@@ -223,10 +223,10 @@ def blackboard(requests: list[str], earlier: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def opening(task: str, requests: list[str], board: str = "", taught: str = "") -> str:
+def opening(task: str, requests: list[str], board: str = "", remembered: str = "") -> str:
     """The first message's text: the task, the user's messages it comes from word for word (exact names, values and
     wording may matter, and only the user's own words give permission): the run's, and those sent while it worked; the
-    rules the user taught that the task was handed over with (prompts.memory.handed); and the blackboard."""
+    notes the main agent keeps for the user (prompts.memory.handed); and the blackboard."""
     if len(requests) > 1:
         listed = "\n".join(f"- {request}" for request in requests)
         goal = f"Goal: {task}\n\nThe user's messages this task comes from, word for word, oldest first:\n{listed}"
@@ -234,7 +234,7 @@ def opening(task: str, requests: list[str], board: str = "", taught: str = "") -
         goal = f"Goal, in the user's own words: {task}"
     else:
         goal = f"Goal: {task}\n\nThe user's message this task comes from, word for word: {requests[0]}"
-    return "\n\n".join(part for part in (goal, taught, board) if part)
+    return "\n\n".join(part for part in (goal, remembered, board) if part)
 
 
 def turn_limit(max_calls: int) -> str:
@@ -302,6 +302,6 @@ def today(timezone: str | None) -> str:
     return f"Today is {now:%A, %Y-%m-%d} ({timezone or now.tzname()})."
 
 
-def following(count: int) -> str:
-    """The note in a task's log that it was handed over with rules the user taught (memoryUsed)."""
-    return f"Following {count} rule{'s' if count != 1 else ''} the user taught."
+def memory_used(count: int) -> str:
+    """The note in a task's log that it opened with what the main agent remembers for the user (memoryUsed)."""
+    return f"Opened with {count} note{'s' if count != 1 else ''} from memory."

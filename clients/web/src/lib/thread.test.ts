@@ -7,7 +7,7 @@ import {
   actionShots,
   awaitingDesktop,
   buildThread,
-  citedMemories,
+  usedMemories,
   doingNow,
   lastAsked,
   openQuestion,
@@ -441,7 +441,7 @@ describe("v4 event projection", () => {
       n: number,
       result: string,
       time: number,
-      replaces?: string
+      replaces?: string[]
     ): RunEvent => ({
       type: "action",
       agent: "main",
@@ -449,9 +449,7 @@ describe("v4 event projection", () => {
       id: `call-${n}`,
       tool: "remember",
       args: {
-        rule: `Rule ${n}`,
-        why: "said so",
-        applies: "replies",
+        note: `Note ${n}`,
         scope: "personal",
         ...(replaces && { replaces }),
       },
@@ -468,17 +466,32 @@ describe("v4 event projection", () => {
       time,
     })
 
+    it("shows what a run from before memories were notes remembered", () => {
+      const old = remember(1, "Remembered as m1.", 102)
+      const thread = buildThread([
+        fixture[0],
+        {
+          ...old,
+          args: { rule: "Rule 1", why: "", replaces: "m0" },
+        } as RunEvent,
+      ])
+      expect(thread.items[0]).toMatchObject({
+        memories: [{ id: "m1", text: "Rule 1" }],
+        updated: true,
+      })
+    })
+
     it("puts a chip where the main agent remembered, before its reply, and hands no work over for it", () => {
       const thread = buildThread([
         fixture[0],
         said("", 101, true),
         remember(1, "Remembered as m1.", 102),
         remember(2, "Not remembered: this conversation is in no project.", 103),
-        remember(3, "Remembered as m3.", 104, "m0"),
+        remember(3, "Remembered as m3.", 104, ["m0"]),
         said("Noted.", 105),
         { type: "message", id: "u1", text: "Also this", sent: 106, time: 106 },
         said("", 107, true),
-        remember(4, "Remembered as m4.", 108),
+        remember(4, "Remembered as m4.", 108, []),
       ])
       expect(thread.items.map((item) => item.kind)).toEqual([
         "memory",
@@ -488,13 +501,13 @@ describe("v4 event projection", () => {
       ])
       expect(thread.items[0]).toMatchObject({
         memories: [
-          { id: "m1", text: "Rule 1" },
-          { id: "m3", text: "Rule 3" },
+          { id: "m1", text: "Note 1" },
+          { id: "m3", text: "Note 3" },
         ],
         updated: true,
       })
       expect(thread.items[3]).toMatchObject({
-        memories: [{ id: "m4", text: "Rule 4" }],
+        memories: [{ id: "m4", text: "Note 4" }],
         updated: false,
       })
       expect(thread.tasks.size).toBe(0)
@@ -531,7 +544,7 @@ describe("v4 event projection", () => {
       expect(thread.tasks.size).toBe(0)
     })
 
-    it("shows each rule a task was given as a line in it", () => {
+    it("shows the notes a task opened with as one line in it", () => {
       const thread = buildThread([
         fixture[0],
         {
@@ -545,7 +558,7 @@ describe("v4 event projection", () => {
         },
         {
           type: "note",
-          text: "Following 2 rules the user taught.",
+          text: "Opened with 2 notes from memory.",
           code: "memoryUsed",
           data: {
             rules: [
@@ -562,15 +575,16 @@ describe("v4 event projection", () => {
       expect(item.task.entries).toEqual([
         {
           kind: "memory",
-          key: "2-0",
-          id: "m1",
-          text: "Show me the draft first",
+          key: "2",
+          memories: [
+            { id: "m1", text: "Show me the draft first" },
+            { id: "m2", text: "Use the work account" },
+          ],
         },
-        { kind: "memory", key: "2-1", id: "m2", text: "Use the work account" },
       ])
     })
 
-    it("cites each rule the run's tasks were given once, in the order first given", () => {
+    it("lists each note the run's tasks opened with once, in the order first given", () => {
       const started = (id: string, time: number): RunEvent => ({
         type: "task",
         state: "started",
@@ -586,7 +600,7 @@ describe("v4 event projection", () => {
         time: number
       ): RunEvent => ({
         type: "note",
-        text: `Following ${rules.length} rules the user taught.`,
+        text: `Opened with ${rules.length} notes from memory.`,
         code: "memoryUsed",
         data: { rules },
         task,
@@ -613,12 +627,12 @@ describe("v4 event projection", () => {
           105
         ),
       ])
-      expect(citedMemories(thread)).toEqual([
+      expect(usedMemories(thread)).toEqual([
         { id: "m1", text: "Show me the draft first" },
         { id: "m2", text: "Use the work account" },
         { id: "m3", text: "Reply in English" },
       ])
-      expect(citedMemories(buildThread(fixture))).toEqual([])
+      expect(usedMemories(buildThread(fixture))).toEqual([])
     })
   })
 

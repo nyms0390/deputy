@@ -1,40 +1,39 @@
-// What the agent remembers for the user (runtime/src/computer_use/memory): the rules the main agent saved as the user
-// steered its work, and the page's routes to list, edit, forget and put them back (memory/routes.py). The page keeps
+// What the agent remembers for the user (runtime/src/computer_use/memory): the notes the main agent kept from their
+// conversations, and the page's routes to list, edit, forget and put them back (memory/routes.py). The page keeps
 // one list of them, which the conversation's lines and the settings page both show and change.
 
 import { request } from "@/lib/api"
 import { store } from "@/lib/store"
 import { openSettings } from "@/lib/settings"
 
-/** What taught it: a message sent while work ran, a declined step's reason, a takeover, or anything else said. */
-type MemoryKind = "steer" | "decline" | "takeover" | "said"
-
 export type Memory = {
   id: string
   project: string | null // the project whose conversations it is told to; null: the user's own, told everywhere
-  text: string // the rule itself
-  why: string
-  applies: string // when it applies: the kind of task, app or site
-  source: { thread: string; run: string; kind: MemoryKind }
+  text: string
+  source: { thread: string; run: string }
   created: number
   updated: number
-  uses: number // tasks it was handed over with: kept for a later cleanup, not shown
-  last_used: number | null
 }
 
-/** What the user can change of one. */
-export type MemoryEdit = Partial<Pick<Memory, "text" | "why" | "applies">>
+/** The characters these take of their budget (runtime memory.size), which counts code points, as a CJK character
+ * outside the basic plane is one to it and two to a string's length. */
+export const sizeOf = (memories: Memory[]) =>
+  memories.reduce((sum, memory) => sum + [...memory.text].length, 0)
 
-/** What a run's remember call saved, as its reply shows it: the rule as given, and its id from the result. */
+/** What a run's remember call saved, as its reply shows it: the note as given, and its id from the result. */
 export type Remembered = { id: string; text: string }
 
 const path = (id: string) => `/api/memory/${encodeURIComponent(id)}`
 
 const memoryApi = {
-  // The user's own and every project's, oldest first. Views filter by project after loading this shared list.
-  list: () => request<Memory[]>("/api/memory"),
-  edit: (id: string, edit: MemoryEdit) =>
-    request<Memory>(path(id), { method: "PATCH", body: JSON.stringify(edit) }),
+  // The user's own and every project's, oldest first, and the characters the user's own may take together, as may each
+  // project's. Views filter by project after loading this shared list.
+  list: () => request<{ memories: Memory[]; budget: number }>("/api/memory"),
+  edit: (id: string, text: string) =>
+    request<Memory>(path(id), {
+      method: "PATCH",
+      body: JSON.stringify({ text }),
+    }),
   forget: (id: string) =>
     request<{ deleted: string }>(path(id), { method: "DELETE" }),
   // One forgotten a moment ago, back as it was (復原).
@@ -47,6 +46,7 @@ const memoryApi = {
 
 type Store = {
   list: Memory[] | null // null until first loaded
+  budget: number // as the runtime last said
   failed: boolean // the last load failed
   loading: boolean
   forgotten: ReadonlyMap<string, Memory> // forgotten on this page, by id, as they were: 復原 puts them back
@@ -54,6 +54,7 @@ type Store = {
 
 const memories = store<Store>({
   list: null,
+  budget: 0,
   failed: false,
   loading: false,
   forgotten: new Map(),
@@ -70,7 +71,11 @@ export function loadMemories(): Promise<void> {
   loading = memoryApi
     .list()
     .then(
-      (list) => ({ list: newestFirst(list), failed: false }),
+      ({ memories, budget }) => ({
+        list: newestFirst(memories),
+        budget,
+        failed: false,
+      }),
       () => ({ failed: true })
     )
     .then((loaded) => {
@@ -82,8 +87,8 @@ export function loadMemories(): Promise<void> {
 
 export const useMemories = memories.use
 
-export async function editMemory(id: string, edit: MemoryEdit) {
-  const changed = await memoryApi.edit(id, edit)
+export async function editMemory(id: string, text: string) {
+  const changed = await memoryApi.edit(id, text)
   const now = memories.get()
   memories.set({
     ...now,
@@ -136,7 +141,7 @@ export async function forgetPersonalMemories() {
   }
 }
 
-// A project's rules, opened from its menu or from a line in the conversation: which project (null: shut) and the rule
+// A project's notes, opened from its menu or from a line in the conversation: which project (null: shut) and the note
 // to show. The dialog lives beside the settings, outside the sidebar's sheet on a phone.
 type OpenedProjectMemory = {
   project: string | null
@@ -156,7 +161,7 @@ export function openProjectMemory(
 
 export const useOpenedProjectMemory = projectMemory.use
 
-/** Opens a rule where it is kept: a project's in that project's rules, the user's own in the settings. */
+/** Opens a note where it is kept: a project's in that project's notes, the user's own in the settings. */
 export function openMemory(id: string) {
   const project = memories.get().list?.find((each) => each.id === id)?.project
   if (project) openProjectMemory(project, id)

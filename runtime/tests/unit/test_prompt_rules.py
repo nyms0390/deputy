@@ -24,8 +24,7 @@ SKILLS = sorted(SOURCE.glob("skills/*/*/SKILL.md"))
 SYSTEM_PROMPTS = {
     "prompts/main.py MAIN_PROMPT": 310,
     "prompts/computer.py RULES": 520,
-    "prompts/memory.py REMEMBER": 241,
-    "prompts/memory.py RECALLED": 42,
+    "prompts/memory.py RECALLED": 51,
     "prompts/review.py REVIEW_PROMPT": 705,
     "prompts/title.py TITLE_PROMPT": 133,
     "prompts/skills.py SKILLS": 17,
@@ -75,7 +74,6 @@ KNOWN = {
     "repeated": {
         "prompts/computer.py RULES + tools/desktop.py ConsequenceArg",  # how to word consequence
         "prompts/computer.py RULES + prompts/computer.py BATCHED",  # an approval step goes in a call of its own
-        "prompts/memory.py REMEMBER + memory/tools.py remember",  # what a rule's why says
     },
     # Rule 9: an item in one list only. Passwords: the computer-use agent hears of them in request_takeover.
     "approval": {"review.REVIEW_PROMPT: Typing passwords or sign-in codes, which the user types themselves"},
@@ -163,7 +161,7 @@ def test_the_scan_finds_the_text_models_read():
     """A guard on the scan itself: a system prompt, a tool docstring, an argument's description and a description
     held in a constant are each found."""
     places = {text.where for text in TEXTS}
-    assert {*SYSTEM_PROMPTS, "tools/coding.py view_image", "tools/desktop.py PointArg", "tools/tasks.py RULES"} <= places
+    assert {*SYSTEM_PROMPTS, "tools/coding.py view_image", "tools/desktop.py PointArg", "tools/web_search.py INSTRUCTIONS"} <= places
     assert not any("Look at an image" in text.text and "tools/" not in text.where for text in TEXTS)
 
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { MemoryIcon } from "@/components/icons"
 import { MemoryList } from "@/components/memory/list"
+import { MemoryRoom } from "@/components/memory/room"
 import { Empty } from "@/components/settings/layout"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { useT } from "@/lib/i18n"
@@ -12,7 +13,7 @@ import {
   useOpenedProjectMemory,
 } from "@/lib/memory"
 
-/** A project's rules, those only its conversations are told, from its menu or a line in the conversation: listed as
+/** A project's notes, those only its conversations are told, from its menu or a line in the conversation: listed as
  * the settings list the user's own (MemoryList), to edit or delete, under a line saying where they are used. Outside
  * the sidebar, beside the settings. */
 export function ProjectMemoryDialog({
@@ -22,8 +23,8 @@ export function ProjectMemoryDialog({
 }) {
   const t = useT()
   const opened = useOpenedProjectMemory()
-  const { list, failed } = useMemories()
-  // The project kept while the dialog fades out, so its name and rules stay until it is gone.
+  const { list, budget, failed } = useMemories()
+  // The project kept while the dialog fades out, so its name and notes stay until it is gone.
   const [shown, setShown] = useState(opened.project)
   if (opened.project !== null && opened.project !== shown)
     setShown(opened.project)
@@ -62,11 +63,15 @@ export function ProjectMemoryDialog({
             hint={t.sidebar.projectMemoryEmptyHint}
           />
         ) : (
-          // No card: the rules' words on the dialog's 16 column, under its title's. Scrolled within, the box reaches
-          // into the dialog's padding so a lit rule's light, 8 past its words, is not cut off.
-          <div className="-mx-4 min-h-0 divide-y overflow-y-auto px-4">
-            <MemoryList memories={rows} item={opened.item} onClose={close} />
-          </div>
+          <>
+            <div className="mb-2">
+              <MemoryRoom memories={rows} budget={budget} />
+            </div>
+            {/* No card: the notes' words on the dialog's 16 column, under its title's. Scrolled within, the box reaches into the dialog's padding so a lit note's light, 8 past its words, is not cut off. */}
+            <div className="-mx-4 min-h-0 divide-y overflow-y-auto px-4">
+              <MemoryList memories={rows} item={opened.item} onClose={close} />
+            </div>
+          </>
         )}
       </DialogContent>
     </Dialog>

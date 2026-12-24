@@ -28,7 +28,7 @@ StopReason = str
 Result = tuple[list[dict], dict]
 
 
-# A task's agent, from its log, the rules it is handed and what it holds while it runs (None for an agent that holds
+# A task's agent, from its log, the notes it opens with and what it holds while it runs (None for an agent that holds
 # nothing).
 MakeAgent = Callable[[Trajectory, str, Any], "Subagent"]
 
@@ -54,11 +54,11 @@ class Subagent:
     name: ClassVar[str]  # what its result calls it, e.g. "computer-use agent"
     about: ClassVar[str]  # its line in start_task's description
 
-    def __init__(self, context: TaskContext, log: Trajectory, taught: str):
+    def __init__(self, context: TaskContext, log: Trajectory, remembered: str):
         self.context = context
         self.log = log
         self.stop_reason: StopReason | None = None  # None until its task has ended
-        self.taught = taught  # the remembered rules its task was handed over with, word for word
+        self.remembered = remembered  # the notes its task opens with, word for word
         self.task_id = ""  # as the main agent knows it, once it runs
 
     async def run(self, task: str, told: Inbox) -> Result:
@@ -73,7 +73,7 @@ class Subagent:
         return [self.context.request, *(message.text for message in self.context.user.read(MAIN))]
 
     def opening(self, task: str, board: Board) -> str:
-        opening = notes.opening(task, self.words(), board.text, self.taught)
+        opening = notes.opening(task, self.words(), board.text, self.remembered)
         return f"{opening}\n\n{notes.task_limit(self.context.max_steps)}"
 
     async def invoke(

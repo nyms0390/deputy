@@ -97,14 +97,14 @@ class ComputerAgent(Subagent):
         self,
         context: TaskContext,
         log: Trajectory,
-        taught: str,
+        remembered: str,
         desktop: Desktop,  # the one handed over
         approvals: Callable[[], Approvals],
         judge: ScreenJudge | None = None,
         ocr: TextReader | None = None,
         runner: CodeRunner | None = None,  # where the conversation's working folder is, for copies to and from it
     ):
-        super().__init__(context, log, taught)
+        super().__init__(context, log, remembered)
         self.runner = runner
         self.desktop = desktop
         self.computer = desktop.computer

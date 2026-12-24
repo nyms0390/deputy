@@ -1,60 +1,45 @@
-"""The main agent's tools for memory: remember a rule, or forget one."""
+"""The main agent's tools for memory: remember a note, or forget one."""
 
-import time
-import uuid
 from typing import Annotated, Literal
 
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field
 
-from computer_use.memory import Kind, Memory, MemoryStore, Source, memory_text
+from computer_use.memory import BUDGET, MemoryFull, MemoryStore, NoMemory, Source, memory_text
+from computer_use.prompts import memory as say
 
 REMEMBER = "remember"
 FORGET = "forget"
 
 
-def memory_tools(store: MemoryStore, user: str, project: str | None, thread: str, run: str) -> list[BaseTool]:
-    """The tools for `user`'s memories, in a run of conversation `thread` in `project` (None for none)."""
+def memory_tools(
+    store: MemoryStore, user: str, project: str | None, thread: str, run: str, *, use: bool = True
+) -> list[BaseTool]:
+    """The tools for `user`'s memories, in a run of conversation `thread` in `project` (None for none); without `use`,
+    the agent is not told those there are."""
 
-    @tool(REMEMBER)
+    @tool(REMEMBER, description=say.remember(BUDGET))
     async def remember(
-        rule: Annotated[str, Field(description="The rule, as one short instruction in English.")],
-        why: Annotated[str, Field(description="Why, paraphrased in English: what the user said, or the declined step's note.")],
-        applies: Annotated[str, Field(description="When it applies, in English: the kind of task, app or site.")],
-        scope: Annotated[Literal["project", "personal"], Field(
-            description="project: only this project's conversations; personal: everywhere."
-        )],
-        learned_from: Annotated[Kind, Field(
-            description="steer: a message sent while work ran; decline: a declined step's reason; takeover: the user "
-                        "took over and did it another way; said: anything else the user said."
-        )],
-        replaces: Annotated[str | None, Field(description="The id of a rule this one replaces, if any.")] = None,
+        note: Annotated[str, Field(description=say.NOTE)],
+        scope: Annotated[Literal["project", "personal"], Field(description=say.SCOPE)],
+        replaces: Annotated[list[str] | None, Field(description=say.REPLACES)] = None,
     ) -> str:
-        """Remember a rule the user taught by correcting how the work was done, for this and later conversations."""
         if scope == "project" and project is None:
-            return "Not remembered: this conversation is in no project. Remember it as personal, or not at all."
-        fields = {
-            "text": memory_text(rule),
-            "why": memory_text(why),
-            "applies": memory_text(applies),
-            "project": project if scope == "project" else None,
-            "source": Source(thread, run, learned_from),
-        }
-        if not fields["text"]:
-            return "Not remembered: the rule is empty."
-        if replaces:
-            memory = await store.update(user, replaces, **fields)
-            if memory is None:
-                return f"Not remembered: there is no rule {replaces} to replace."
-        else:
-            now = time.time()
-            memory = Memory(id=uuid.uuid4().hex, user=user, created=now, updated=now, **fields)
-            await store.save(memory)
-        return f"Remembered as {memory.id}."
+            return say.NO_PROJECT
+        text = memory_text(note)
+        if not text:
+            return say.EMPTY
+        of = project if scope == "project" else None
+        try:
+            memory = await store.write(user, text, of, Source(thread, run), replaces or ())
+        except NoMemory as missing:
+            return say.nothing_to_replace(str(missing))
+        except MemoryFull as full:
+            return say.full(full.needed, BUDGET, full.memories if use else ())
+        return say.remembered(memory.id)
 
-    @tool(FORGET)
-    async def forget(id: Annotated[str, Field(description="The id of the rule to drop.")]) -> str:
-        """Forget a rule, when the user asks you to or it no longer holds."""
-        return f"Forgot {id}." if await store.delete(user, id) else f"There is no rule {id}."
+    @tool(FORGET, description=say.FORGET)
+    async def forget(id: Annotated[str, Field(description=say.FORGET_ID)]) -> str:
+        return say.forgot(id) if await store.delete(user, id) else say.no_note(id)
 
     return [remember, forget]

@@ -16,20 +16,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
 import { api, MAX_PAGE } from "@/lib/api"
 import { nameOf } from "@/lib/conversations"
 import { timeAgo } from "@/lib/format"
 import { useT } from "@/lib/i18n"
-import {
-  editMemory,
-  forgetMemory,
-  type Memory,
-  type MemoryEdit,
-} from "@/lib/memory"
+import { editMemory, forgetMemory, type Memory } from "@/lib/memory"
 import { runHref } from "@/lib/route"
 
-/** The rules, one row each: its rule and, muted under it, when it applies and when it was learned; `item` opened at,
+/** The notes, one row each: its text and, muted under it, when it was last changed; `item` opened at,
  * from the conversation. Rows only: where they are shown draws the lines between them (the settings' memory page, the
  * project's dialog). Their source conversations named as the sidebar names them, generically
  * until known. */
@@ -44,7 +38,7 @@ export function MemoryList({
 }) {
   const [titles, setTitles] = useState(new Map<string, string>())
   useEffect(() => {
-    // The latest, a full page: a rule's source older than those goes unnamed.
+    // The latest, a full page: a note's source older than those goes unnamed.
     api.conversations({ limit: MAX_PAGE }).then(
       (page) =>
         setTitles(new Map(page.items.map((each) => [each.id, nameOf(each)]))),
@@ -62,8 +56,7 @@ export function MemoryList({
   ))
 }
 
-/** One rule, with when it applies and when it was learned under it; opened, its whole text, why, and the conversation
- * it was learned in. Its menu edits it in place, or deletes it to a notice that puts it back. Opened at from the
+/** One note, with when it was last changed under it; opened, its whole text and the conversation it was learned in. Its menu edits it in place, or deletes it to a notice that puts it back. Opened at from the
  * conversation, it is open, scrolls into view and lights up a moment. */
 function MemoryRow({
   memory,
@@ -80,7 +73,7 @@ function MemoryRow({
   const row = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(focused)
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState<Required<MemoryEdit>>(memory)
+  const [draft, setDraft] = useState(memory.text)
   const [busy, setBusy] = useState(false)
   const [lit, setLit] = useState(focused)
   useEffect(() => {
@@ -95,22 +88,16 @@ function MemoryRow({
     let done = true
     try {
       await change()
-    } catch {
-      memoryFailed(t)
+    } catch (error) {
+      memoryFailed(t, error)
       done = false
     }
     setBusy(false)
     return done
   }
   const save = async () => {
-    const edit: MemoryEdit = {}
-    for (const key of ["text", "why", "applies"] as const)
-      if (draft[key].trim() && draft[key] !== memory[key])
-        edit[key] = draft[key].trim()
-    if (
-      Object.keys(edit).length &&
-      !(await act(() => editMemory(memory.id, edit)))
-    )
+    const text = draft.trim()
+    if (text !== memory.text && !(await act(() => editMemory(memory.id, text))))
       return
     setEditing(false)
   }
@@ -119,7 +106,7 @@ function MemoryRow({
     if (await act(() => forgetMemory(memory.id))) memoryDeleted(t, memory.id)
   }
 
-  // The divider between rules is on the outer box, square; the light, rounded, on the inner one, so the line runs straight.
+  // The divider between notes is on the outer box, square; the light, rounded, on the inner one, so the line runs straight.
   return (
     <div ref={row} data-memory={memory.id} className="py-1">
       <div
@@ -129,7 +116,7 @@ function MemoryRow({
         )}
       >
         {editing ? (
-          // Each field under its name, the buttons after them at the right.
+          // The whole note, as tall as its lines, the buttons after it at the right.
           <form
             className="flex flex-col gap-3 py-1"
             onSubmit={(event) => {
@@ -137,41 +124,27 @@ function MemoryRow({
               void save()
             }}
           >
-            {(
-              [
-                ["text", t.settings.memoryRule],
-                ["why", t.settings.memoryWhy],
-                ["applies", t.settings.memoryApplies],
-              ] as const
-            ).map(([key, name]) => (
-              <label key={key} className="flex flex-col gap-1">
-                <span className="text-xs text-muted-foreground">{name}</span>
-                <Input
-                  value={draft[key]}
-                  autoFocus={key === "text"}
-                  onChange={(event) =>
-                    setDraft({ ...draft, [key]: event.target.value })
-                  }
-                />
-              </label>
-            ))}
+            <textarea
+              value={draft}
+              autoFocus
+              rows={2}
+              aria-label={t.settings.memoryNote}
+              className="field-sizing-content w-full resize-none rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base transition-colors outline-none focus-visible:border-ring md:text-sm dark:bg-input/30"
+              onChange={(event) => setDraft(event.target.value)}
+            />
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setDraft(memory)
+                  setDraft(memory.text)
                   setEditing(false)
                 }}
               >
                 {t.common.cancel}
               </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={busy || !draft.text.trim()}
-              >
+              <Button type="submit" size="sm" disabled={busy || !draft.trim()}>
                 {t.settings.saveMemory}
               </Button>
             </div>
@@ -191,19 +164,11 @@ function MemoryRow({
                   {memory.text}
                 </span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {memory.applies} · {timeAgo(memory.updated)}
+                  {timeAgo(memory.updated)}
                 </span>
               </CollapsibleTrigger>
               <CollapsibleContent className={FOLD}>
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 pt-2 text-xs">
-                  {memory.why && (
-                    <>
-                      <dt className="text-muted-foreground">
-                        {t.settings.memoryWhy}
-                      </dt>
-                      <dd className="break-words">{memory.why}</dd>
-                    </>
-                  )}
                   <dt className="text-muted-foreground">
                     {t.settings.memoryFrom}
                   </dt>
@@ -236,7 +201,7 @@ function MemoryRow({
               <DropdownMenuContent>
                 <DropdownMenuItem
                   onClick={() => {
-                    setDraft(memory)
+                    setDraft(memory.text)
                     setEditing(true)
                   }}
                 >

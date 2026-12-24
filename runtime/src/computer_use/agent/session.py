@@ -129,7 +129,6 @@ class Session:
         self.idle: set[str] = set()  # replies the main agent wrote while no task ran, whose hand-overs count
         self.messages: list[BaseMessage] = []
         self.tools: list = []
-        self.rules = False  # whether it has remembered rules to hand over, as it found when it began
         self.naming = False  # whether its tools let a task name a computer: while there are several to name
         self.turning: asyncio.Task | None = None  # the turn under way, which the user may stop on its own
         self.calls: set[asyncio.Future] = set()  # task tools' calls under way, which a stopped turn lets finish
@@ -192,7 +191,8 @@ class Session:
         if (note := await named_note(self.named, opening.computers)) is not None:
             self.messages.append(note)
             await log.input(note, COMPUTERS_NAMED, MAIN)
-        self.rules = await self.memory.recall() if self.memory is not None else False
+        if self.memory is not None:
+            await self.memory.recall()
         listed = await self.computers() if self.computers is not None else None
         self.told_computers = next((runtime["listed"] for message in reversed(earlier.messages)
                                     if (runtime := message.additional_kwargs.get("runtime", {})).get("event") == COMPUTERS),
@@ -204,7 +204,7 @@ class Session:
         tasks = [task_tool(kind, make, self.background, self.inbox, self.current, self.id, self.thread, self.memory,
                            self.resources.get(kind.agent)) for kind, make in self.agents.items()]
         self.naming = naming
-        self.tools = [*handover_tools(tasks, self.background, self.inbox, with_rules=self.rules, with_computers=naming),
+        self.tools = [*handover_tools(tasks, self.background, self.inbox, with_computers=naming),
                       plan_tool(self.blackboard.plan, self.plan_written), ask_user,
                       *conversation_tools(self.first.store, self.thread), *self.extra_tools]
 
