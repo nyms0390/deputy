@@ -79,7 +79,7 @@ done
 
 # Everything of the user "desktop" goes: its programs (killed until none is left, as one may start another meanwhile),
 # its files wherever it could write them, its home as the image has it again, and what its programs set on the display
-# (the window manager's mark, cut buffers, X resources).
+# (the window manager's mark, cut buffers, X resources, where the bus of what programs tell of their elements was).
 # Whether it all went; a desktop that did not is not answered for, and is put back again at the next request.
 afresh() {
   while pgrep -u desktop > /dev/null; do pkill -KILL -u desktop || true; sleep 0.1; done
@@ -93,15 +93,18 @@ afresh() {
     || true  # a folder this system lacks, or a file gone meanwhile
   find "$sockets" -mindepth 1 -maxdepth 1 -user desktop -exec rm -rf {} + || true
   rm -rf "$home" && cp -a "$clean" "$home" || return 1
-  for property in _NET_SUPPORTING_WM_CHECK RESOURCE_MANAGER CUT_BUFFER{0..7}; do
+  for property in _NET_SUPPORTING_WM_CHECK RESOURCE_MANAGER AT_SPI_BUS CUT_BUFFER{0..7}; do
     DISPLAY=":$number" xprop -root -remove "$property" || true
   done
 }
 
 # The window manager, then a plain backdrop (once the window manager has painted its own), the compositor and, drawn
-# through it, the dock; the apps open from the dock. Returns once the window manager is up.
+# through it, the dock; the apps open from the dock. Before them, the bus on which programs tell of their elements:
+# Chromium looks for it only as it opens. Returns once the window manager is up.
 desktop() {
-  su desktop -s /bin/bash -c "cd ~; export DISPLAY=:$number; openbox &
+  su desktop -s /bin/bash -c "cd ~; export DISPLAY=:$number
+    timeout 10 dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus org.a11y.Bus.GetAddress > /dev/null
+    openbox &
     until xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q \"window id\"; do sleep 0.1; done
     hsetroot -solid \"#d9dee5\" && picom --config /etc/xdg/picom.conf --daemon && tint2 &" 9>&- &
   until DISPLAY=":$number" xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id"; do sleep 0.1; done
