@@ -3,6 +3,7 @@
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
+from functools import partial
 
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import BaseTool
@@ -31,6 +32,7 @@ from computer_use.middleware.skills import SkillsMiddleware
 from computer_use.native import HostError
 from computer_use.native.execution import Commands
 from computer_use.native.files import WindowsFiles
+from computer_use.native.screen import layout as host_layout
 from computer_use.prompts import notes
 from computer_use.prompts.computer import (
     ABOUT, FIRST_SCREEN, LAST_SCREEN, NO_COMPUTER, computer_in_use, desktop_busy, desktop_held, desktop_not_reset,
@@ -170,7 +172,8 @@ class ComputerAgent(Subagent):
             sources = [*self.words(), *sent, *board.requests, *await self.records()]
             return await review_step(build_chat_model(reviewer, settings), context, step, png, sources)
 
-        executor = Executor(self.computer, self.control, self.judge)  # fresh for each task, so nothing carries over
+        layout = partial(host_layout, self.windows) if self.windows is not None else None
+        executor = Executor(self.computer, self.control, self.judge, layout)  # fresh for each task, so nothing carries over
         commands = self.context.choices.commands
         browser = LinuxBrowser(self.linux, executor) if self.linux is not None and commands else None
         try:

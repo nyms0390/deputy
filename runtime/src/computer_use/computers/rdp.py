@@ -81,6 +81,10 @@ class RdpComputer(X11Computer):
             return Status(False, f"RDP session: DISCONNECTED ({error}): could not connect; retrying", final=True)
         return Status(False, "RDP session: DISCONNECTED (no window)")
 
+    async def layout(self) -> None:
+        """This display holds the session's one window; those inside it only Windows knows (native.screen)."""
+        return None
+
     async def type_text(self, text: str) -> None:
         async with self._typing:
             for number, line in enumerate(text.replace("\r\n", "\n").split("\n")):
