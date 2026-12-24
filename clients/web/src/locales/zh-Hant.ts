@@ -117,13 +117,13 @@ export const zhHant = {
     // A project's row while folded: how many of its conversations ended since the user saw them.
     newReplies: (count: number) => `${count} 則新回覆`,
     renameProject: "重新命名",
-    // A project's menu: the rules the agent keeps for its conversations only, in a dialog titled with its name.
+    // A project's menu: the notes the agent keeps for its conversations only, in a dialog titled with its name.
     projectMemory: "記憶",
     projectMemoryTitle: (project: string) => `${project} 的記憶`,
     projectMemoryNote: "只用在這個專案的對話。",
-    projectMemoryEmpty: "這個專案還沒有記住任何規則",
+    projectMemoryEmpty: "這個專案還沒有筆記",
     projectMemoryEmptyHint:
-      "在這個專案的對話裡糾正、拒絕或接管，agent 會記下只用在這裡的規則。",
+      "agent 在這個專案的對話裡學到、只在這裡用得上的事，會記在這裡。",
     deleteProject: "刪除",
     deleteProjectAsk: (project: string) => `刪除 ${project} 與其中所有對話？`,
     resize: "調整側欄寬度",
@@ -373,12 +373,11 @@ export const zhHant = {
     memory: {
       remembered: "已記住",
       updated: "已更新記憶",
-      rememberedMany: (count: number) => `已記住 ${count} 條`,
-      deleted: (rule: string) => `已刪除：${rule}`,
-      following: (rule: string) => `遵守：${rule}`,
-      // The run's last reply's details menu: the rules its tasks were handed over with, listed in a dialog.
-      citations: (count: number) => `${count} 則記憶引用`,
-      cited: "引用的記憶",
+      rememberedMany: (count: number) => `已記住 ${count} 則`,
+      deleted: (note: string) => `已刪除：${note}`,
+      // The run's last reply's details menu: the notes its tasks opened with, listed in a dialog.
+      used: (count: number) => `使用了 ${count} 則記憶`,
+      usedTitle: "使用的記憶",
       failed: "無法變更記憶，請再試一次",
     },
     // Work handed over, as one group: how long it has worked, and how it stands.
@@ -693,30 +692,34 @@ export const zhHant = {
     >,
     resetModels: "恢復預設",
     modelsLoadFailed: "無法載入模型。",
-    // The memory page: what the agent learned from the user's interventions (lib/memory.ts), and its two switches, one
+    // The memory page: the notes the agent keeps on the user (lib/memory.ts), and its two switches, one
     // for writing and one for reading.
     memory: "記憶",
     skills: "技能",
     memoryModes: {
       learn: {
-        label: "從我的糾正中學習",
-        description: "你糾正、拒絕或接管時，記下一條規則",
+        label: "從對話中學習",
+        description: "簡短記下你是誰、你的環境和你的偏好",
       },
       use: {
         label: "使用記憶",
-        description: "做事時遵守記住的規則",
+        description: "每次對話和任務開始時都告訴 agent 這些筆記",
       },
     },
     resetMemory: "刪除全部記憶",
     resetMemoryAsk: "要刪除所有記憶嗎？",
     resetMemoryDetail: "專案的記憶不受影響。這個動作無法復原。",
-    memoryEmpty: "還沒有記住任何規則",
-    memoryEmptyHint: "你糾正、拒絕或接管時，agent 會記下一條規則，之後照著做。",
-    memoryRules: "記住的規則",
+    memoryEmpty: "還沒有筆記",
+    memoryEmptyHint:
+      "agent 會記下以後用得到的事，例如檔案要放哪裡。某類工作的做法則存成技能。",
+    memoryNotes: "筆記",
     memoryLoadFailed: "無法載入記憶。",
-    memoryRule: "規則",
-    memoryWhy: "原因",
-    memoryApplies: "適用於",
+    // How much of their budget the notes take, and what follows once none is left (memory/room.tsx).
+    memoryRoom: (taken: string, budget: string) =>
+      `已使用 ${taken} / ${budget} 字元`,
+    memoryNoRoom: "記憶已滿：agent 要先合併或刪掉舊筆記，才能記下新的。",
+    memoryFull: "記憶放不下這麼長的內容，請縮短或刪除其他筆記。",
+    memoryNote: "筆記",
     memoryFrom: "學自",
     memorySource: "對話",
     editMemory: "編輯",

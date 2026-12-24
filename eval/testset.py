@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from grade import PATHS, check_spec
+from grade import PATHS, check_spec, computer_reads
 from linuxsetup import read_script as linux_read
 from linuxsetup import setup_script as linux_script
 from winsetup import read_step as windows_read
@@ -45,6 +45,9 @@ class Task:
     # The user's own skills the test starts with, each a name, a description and instructions: eval.py saves them as
     # the eval's user's and takes them away after the run.
     skills: list[dict] = field(default_factory=list)
+    # What the user's memory holds as the test starts, one note each: with it, even empty, the run may remember and use
+    # what it remembers, and the user's own is given back after. None: memory is off.
+    notes: list[str] | None = None
     feasible: bool = True  # infeasible tasks are scored apart: always giving up would win them
     os: list[str] = field(default_factory=lambda: ["windows"])  # the systems it runs on: SYSTEMS
     browser: str = "edge"  # the one its goal means on Windows: BROWSERS
@@ -114,13 +117,18 @@ def load_tasks() -> dict[str, dict]:
                                  "description and instructions")
         if len({skill["name"] for skill in row.get("skills", [])}) < len(row.get("skills", [])):
             raise SystemExit(f"{row['id']}: two of its skills have one name")
+        notes = row.get("notes")
+        if notes is not None and not (isinstance(notes, list) and all(isinstance(n, str) and n.strip() for n in notes)):
+            raise SystemExit(f"{row['id']}: notes must be a list of texts")
+        if notes is None and any(check.get("type") == "memory" for check in row["checks"]):
+            raise SystemExit(f"{row['id']}: a check of memory needs notes, which turn memory on")
         for system in systems:
             try:
                 task = for_system(row, system, "check")
                 script(system, task.setup, "check")
                 for check in task.checks:
                     check_spec(check)
-                    for read in PATHS[check["type"]](check):
+                    for read in computer_reads(PATHS[check["type"]](check)):
                         linux_read([read]) if system == "linux" else windows_read(read)
             except (KeyError, ValueError, TypeError, OSError) as error:
                 raise SystemExit(f"{row['id']} on {system}: {type(error).__name__}: {error}") from None

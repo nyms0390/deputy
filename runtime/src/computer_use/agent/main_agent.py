@@ -123,8 +123,8 @@ async def run_turn(
     # needs it.
     picker = DesktopPicker(desktops, store.user)
     agents: dict[type[Subagent], MakeAgent] = {
-        ComputerAgent: lambda task, taught, held: ComputerAgent(
-            context, task, taught, held.desktop, approvals, judge, ocr, code_runner,
+        ComputerAgent: lambda task, remembered, held: ComputerAgent(
+            context, task, remembered, held.desktop, approvals, judge, ocr, code_runner,
         ),
     }
 

@@ -160,13 +160,13 @@ class RunChoices:
 
     Missing choices use Settings; FOLLOW inherits the main agent. Model and command changes apply to the next run; approval
     changes apply to its next flagged step. Memory is off unless sent: a run from the command line or an eval neither
-    learns nor follows what the user taught on the page."""
+    remembers anything nor is told what the page's conversations did."""
 
     agents: dict[str, dict[str, str]] = field(default_factory=dict)
     approvals: Approvals = "ask"
     timezone: str | None = None  # IANA, e.g. "Asia/Taipei"
-    learn: bool = False  # the main agent may remember rules from the user's corrections
-    recall: bool = False  # the run is told what it remembers, and hands rules over
+    learn: bool = False  # the main agent may keep notes for the user's later conversations
+    recall: bool = False  # the run and its tasks are told the notes there are
     commands: bool = True  # the desktop agent may run commands on the computers that take them
     web_search: bool = True  # the main agent may search the web, where the deployment offers it
 

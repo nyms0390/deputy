@@ -16,7 +16,8 @@ saves or declines it there. The call does not wait for them, and nothing is writ
 skill is in the skills list of your next turn and of each task started after it.
 
 A skill is a name, a description and instructions. A skills list shows the name and description, and read_skill \
-returns the instructions whole. An agent on a task knows its brief and nothing else of this conversation.
+returns the instructions whole. A skill holds how one kind of work is done, not what is true whatever the work \
+is. An agent on a task knows its brief and nothing else of this conversation.
 
 For a new skill give name, description and instructions. For a change to one of the user's skills give its name \
 and what changes: edits to its instructions, a description to replace its own, another os. Built-in skills cannot \

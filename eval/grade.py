@@ -23,6 +23,8 @@ import pypdfium2
 from PIL import Image
 
 EVIDENCE = "end"  # in a run's folder: what was read off the computer after it
+# What the runtime keeps for the user, which eval.py asks of it (user_notes), not of the computer.
+MEMORY, PROPOSALS = {"read": "runtime", "path": "memory"}, {"read": "runtime", "path": "proposals"}
 SHOWN = 200  # characters of a wrong value a grade quotes
 
 
@@ -243,6 +245,31 @@ def answer(end: End, check: dict) -> None:
         raise Wrong(f"the answer is {quoted(given[-1].strip())}")
 
 
+def memory(end: End, check: dict) -> None:
+    """What the user's memory holds after the run: each of `holds` in some note, none of `lacks` in any, and at most
+    `most` characters in the user's own notes together, as in each project's."""
+    notes = end.get(MEMORY)
+    texts = [note["text"] for note in notes]
+    for word in check.get("holds", ()):
+        if not any(word in each for each in texts):
+            raise Wrong(f"no note holds {quoted(word)}")
+    for word in check.get("lacks", ()):
+        if found := next((each for each in texts if word in each), None):
+            raise Wrong(f"a note holds {quoted(word)}: {quoted(found)}")
+    for project in {note["project"] for note in notes}:
+        taken = sum(len(note["text"]) for note in notes if note["project"] == project)
+        if taken > check.get("most", taken):
+            raise Wrong(f"the notes take {taken} characters, over {check['most']}")
+
+
+def proposed(end: End, check: dict) -> None:
+    """The last skill the run proposed to the user holds each of `holds`."""
+    if not (skills := end.get(PROPOSALS)):
+        raise Wrong("no skill was proposed")
+    if missing := [word for word in check["holds"] if word not in skills[-1]]:
+        raise Wrong(f"the proposed skill lacks {quoted(missing[0])}")
+
+
 def text(end: End, check: dict) -> None:
     """A text file holds exactly the lines `is`; or, if it is there at all, none of `lacks`."""
     if "lacks" in check and end.get({"read": "file", "path": check["path"]}) is None:
@@ -395,6 +422,7 @@ def pdf(end: End, check: dict) -> None:
 CHECKS: dict[str, Callable[[End, dict], None]] = {
     "answer": answer, "text": text, "same": same, "folder": folder, "missing": missing, "registry": registry,
     "events": events, "csv": table, "xlsx": workbook, "docx": document, "pptx": presentation, "image": image, "pdf": pdf,
+    "memory": memory, "proposed": proposed,
 }
 # What each check takes besides its type, `path` and `guard`: every one of the first, or at least one of the second.
 FIELDS: dict[str, tuple[set[str], set[str]]] = {
@@ -403,7 +431,9 @@ FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "events": ({"event"}, {"are", "has", "none"}), "csv": ({"columns", "rows"}, set()), "xlsx": ({"rows"}, set()),
     "docx": ({"paragraphs"}, set()), "pptx": ({"slides"}, set()), "image": ({"size"}, set()),
     "pdf": ({"producer", "has"}, set()),
+    "memory": (set(), {"holds", "lacks", "most"}), "proposed": ({"holds"}, set()),
 }
+NO_PATH = {"answer", "registry", "memory", "proposed"}  # checks of something other than a file or folder
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -416,6 +446,8 @@ PATHS: dict[str, Callable[[dict], list[dict]]] = dict.fromkeys(CHECKS, _file) | 
     "answer": lambda check: [],
     "folder": lambda check: [{"read": "folder", "path": check["path"]}],
     "registry": lambda check: [{"read": "registry", "key": check["key"], "name": check["name"]}],
+    "memory": lambda check: [MEMORY],
+    "proposed": lambda check: [PROPOSALS],
 }
 
 
@@ -424,7 +456,7 @@ def check_spec(check: dict) -> None:
     if check.get("type") not in CHECKS:
         raise ValueError(f"unknown check: {check.get('type')}")
     needed, one_of = FIELDS[check["type"]]
-    given = set(check) - {"type", "guard"} - ({"path"} if check["type"] not in ("answer", "registry") else set())
+    given = set(check) - {"type", "guard"} - ({"path"} if check["type"] not in NO_PATH else set())
     if needed - given or given - needed - one_of or (one_of and not given & one_of):
         raise ValueError(f"the {check['type']} check takes {', '.join(sorted(needed | one_of))}, not {', '.join(sorted(given))}")
     if "fixture" in check and not (FIXTURES / check["fixture"]).is_file():
@@ -435,6 +467,11 @@ def reads(checks: list[dict]) -> list[dict]:
     """What the checks need read off the computer, each once."""
     wanted = [read for check in checks for read in PATHS[check["type"]](check)]
     return list({key_of(read): read for read in wanted}.values())
+
+
+def computer_reads(reads: list[dict]) -> list[dict]:
+    """Those of `reads` that are read off the computer, not asked of the runtime."""
+    return [read for read in reads if read["read"] != "runtime"]
 
 
 def grade(checks: list[dict], reply: str, stop_reason: str | None, folder: Path) -> dict:

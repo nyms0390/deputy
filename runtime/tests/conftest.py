@@ -506,7 +506,7 @@ def helper_script(monkeypatch, settings, replies, code_runner=None, max_steps: i
     def session(*args, agents, **kwargs):
         context = TaskContext(settings=settings, thread=kwargs["thread"], request="", max_steps=max_steps,
                               user=kwargs["inbox"], choices=kwargs["choices"], blackboard=kwargs["blackboard"])
-        return real(*args, agents={**agents, Helper: lambda task, taught, _: Helper(context, task, taught)}, **kwargs)
+        return real(*args, agents={**agents, Helper: lambda task, remembered, _: Helper(context, task, remembered)}, **kwargs)
 
     session.real = real
     monkeypatch.setattr(main_agent, "Session", session)

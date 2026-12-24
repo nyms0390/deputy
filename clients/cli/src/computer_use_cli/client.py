@@ -156,19 +156,20 @@ class Client:
     def start(
         self, goal: str, *, thread: str | None = None, project: str | None = None, max_steps: int | None = None,
         computers: list[str] | None = None, agents: dict[str, dict[str, str]] | None = None, commands: bool = True,
-        attachments: list[str] | None = None,
+        attachments: list[str] | None = None, memory: dict[str, bool] | None = None,
     ) -> dict:
         """Send a message: a new run ({"id", "thread"}), or one handed to its conversation's run in progress (with
         "message"). `computers` are the saved computers it names, by id, whose work goes to them, connected as a task
         needs one; `agents` chooses each agent's model and effort; `project` names the project a new conversation is
         begun in, which the runtime makes if there is none by that name. Without `commands` the desktop agent runs none
         on Windows, only the mouse and keyboard. `attachments` are ids `upload` gave; a message with them only starts a
-        run, so one sent while its conversation works is turned away (409)."""
+        run, so one sent while its conversation works is turned away (409). `memory` says whether the run may `learn` and
+        `use` what it remembers of the user; without it, neither."""
         body: dict = {"goal": goal}
         if not commands:
             body["commands"] = False
         for key, value in (("thread", thread), ("project_name", project), ("max_steps", max_steps), ("agents", agents),
-                           ("attachments", attachments), ("computers", computers)):
+                           ("attachments", attachments), ("computers", computers), ("memory", memory)):
             if value is not None:
                 body[key] = value
         return self._json("POST", "/api/runs", body)

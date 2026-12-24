@@ -1,16 +1,15 @@
-"""Memories as files: data/users/<user>/memory/<id>.md, the rule as the body under a header of its other fields, one
+"""Memories as files: data/users/<user>/memory/<id>.md, the note as the body under a header of its other fields, one
 JSON value a line, so a person can read and fix one by hand."""
 
 import asyncio
 import fcntl
 import json
-import time
 from collections.abc import Callable
 from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 from computer_use.files.local import atomic_write
-from computer_use.memory import MEMORY_ID, Memory, Source, updated_fields
+from computer_use.memory import MEMORY_ID, Memory, MemoryStore, Source, from_record, updated_fields
 from computer_use.users import user_id
 
 HEADER = [each.name for each in fields(Memory) if each.name != "text"]
@@ -28,8 +27,7 @@ def read(text: str) -> Memory:
     for line in head.splitlines():
         name, value = line.split(": ", 1)
         values[name] = json.loads(value)
-    values["source"] = Source(**values["source"])
-    return Memory(text=body.rstrip("\n"), **values)
+    return from_record(values | {"text": body.rstrip("\n")})
 
 
 def _load(path: Path) -> Memory | None:
@@ -50,8 +48,9 @@ def _locked[T](folder: Path, change: Callable[[], T]) -> T:
         return change()
 
 
-class FileMemoryStore:
+class FileMemoryStore(MemoryStore):
     def __init__(self, data_dir: Path):
+        super().__init__()
         self.users = data_dir / "users"
 
     def _folder(self, user: str) -> Path:
@@ -76,8 +75,8 @@ class FileMemoryStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(_locked, path.parent, lambda: _save(path, memory))
 
-    async def update(self, user: str, id: str, *, source: Source | None = None,
-                     project: str | None = None, **fields: str) -> Memory | None:
+    async def update(self, user: str, id: str, text: str, *, source: Source | None = None,
+                     project: str | None = None) -> Memory | None:
         path = self._path(user, id)
         if path is None or not path.exists():
             return None
@@ -86,7 +85,7 @@ class FileMemoryStore:
             memory = _load(path)
             if memory is None:
                 return None
-            changed = replace(memory, **updated_fields(fields, source, project))
+            changed = replace(memory, **updated_fields(text, source, project))
             _save(path, changed)
             return changed
 
@@ -118,19 +117,3 @@ class FileMemoryStore:
             return len(paths)
 
         return await asyncio.to_thread(_locked, folder, erase)
-
-    async def used(self, user: str, ids: list[str]) -> None:
-        if not ids:
-            return
-        folder = self._folder(user)
-        if not folder.is_dir():
-            return
-
-        def count() -> None:
-            now = time.time()
-            for id in ids:
-                path = self._path(user, id)
-                if path is not None and (memory := _load(path)) is not None:
-                    _save(path, replace(memory, uses=memory.uses + 1, last_used=now))
-
-        await asyncio.to_thread(_locked, folder, count)

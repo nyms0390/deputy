@@ -23,7 +23,7 @@ import {
 } from "@/lib/format"
 import { useT } from "@/lib/i18n"
 import {
-  citedMemories,
+  usedMemories,
   openQuestion,
   runningTask,
   unlogged,
@@ -454,7 +454,7 @@ export function RunThread({
                       thread.started === null
                         ? undefined
                         : end.time - thread.started,
-                    cited: citedMemories(thread),
+                    remembered: usedMemories(thread),
                   }
                 : undefined
             }

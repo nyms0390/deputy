@@ -311,13 +311,14 @@ def test_a_run_is_graded_from_what_it_left_and_records_its_models_and_cost(evalu
     requested = {"computer": {"effort": "low"}}
     sent = []
     monkeypatch.setattr(evaluator, "user_skills", lambda skills: "")
+    monkeypatch.setattr(evaluator, "user_notes", lambda *args, **kwargs: ("", {}))
     monkeypatch.setattr(evaluator.api, "status", status)
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "name": "PC", "os": "windows"})
     monkeypatch.setattr(evaluator, "desktop_busy", lambda: "")
     monkeypatch.setattr(evaluator, "prepare", lambda *args: (screen, "ok"))
     monkeypatch.setattr(evaluator, "disconnected", lambda: "")
 
-    def run_agent(goal, agents, approved):
+    def run_agent(goal, agents, approved, memory):
         sent.append(agents)
         approved.append("Overwrites a picture")
         return "offline-run", "", False
@@ -356,7 +357,8 @@ def in_container(settings):
     def compose(*args, timeout, stdin=None, **_):
         # Not subprocess.run, which these tests forbid the eval.
         proc = subprocess.Popen([sys.executable, *args[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env={"CU_DATA_DIR": str(settings.data_dir), "PATH": ""})
+                                stderr=subprocess.PIPE, text=True, env={
+                                    "CU_DATA_DIR": str(settings.data_dir), "CU_DATABASE_URL": settings.database_url, "PATH": ""})
         out, err = proc.communicate(stdin, timeout=timeout)
         return SimpleNamespace(returncode=proc.returncode, stdout=out, stderr=err)
     return compose
@@ -413,6 +415,91 @@ def test_a_user_without_skills_has_none_after_a_test_with_skills(evaluator, monk
     assert not list(settings.data_dir.rglob("SKILL.md"))
 
 
+async def test_a_tests_notes_are_all_the_user_has_while_it_runs_and_their_own_come_back(
+        evaluator, monkeypatch, settings, store_settings):
+    """On both stores: the notes the eval gives are the ones a run is told, and what the person keeps comes back as it
+    was stored, with what they save meanwhile; what the test's run wrote goes."""
+    from computer_use.adapters import build_stores
+    from computer_use.memory import Source
+
+    stores = build_stores(store_settings)
+    own = await stores.memory.write("u1", "Mine", "p1", Source("t1", "r1"))
+    monkeypatch.setattr(evaluator, "compose", in_container(store_settings))
+    monkeypatch.setattr(evaluator.api, "session", lambda: {"id": "u1"})
+    monkeypatch.setattr(evaluator.api, "conversations", lambda limit: [
+        {"id": "run-1", "project": "eval"}, {"id": "t2", "project": None}, {"id": "t1", "project": "p1"}])
+
+    async def texts():
+        return [each.text for each in await stores.memory.list("u1")]
+
+    for _ in range(2):  # the second after an eval that was killed before giving back
+        assert evaluator.user_notes("lend", ["First", "第二"]) == ("", {})
+        assert await texts() == ["First", "第二"]
+    first, _ = await stores.memory.list("u1")
+    await stores.memory.write("u1", "The run's", "p1", Source("run-1", "run-1"), [first.id])
+    meanwhile = await stores.memory.write("u1", "Saved meanwhile", None, Source("t2", "r2"))
+    problem, state = evaluator.user_notes("read", run="run-1")
+    assert problem == "" and state == {"proposals": [], "memory": [
+        {"project": "p1", "text": "The run's"}, {"project": None, "text": "第二"},
+        {"project": None, "text": "Saved meanwhile"}]}
+    for _ in range(2):  # twice takes nothing of the user's
+        assert evaluator.user_notes("back") == ("", {})
+        assert await stores.memory.list("u1") == [own, meanwhile]
+    await stores.runs.close()
+
+
+def test_the_skills_a_run_proposed_are_read_and_no_others(evaluator, monkeypatch, settings):
+    from computer_use.userskills import UserSkills
+
+    skills = UserSkills(settings.skills_folder("u1"), settings.proposals_folder("u1"))
+    for thread in ("run-1", "another"):
+        skills.propose("notes", "d", None, f"text of {thread}", None, thread, thread, "c1")
+    monkeypatch.setattr(evaluator, "compose", in_container(settings))
+    monkeypatch.setattr(evaluator.api, "session", lambda: {"id": "u1"})
+    assert evaluator.user_notes("read", run="run-1") == ("", {"memory": [], "proposals": ["text of run-1"]})
+
+
+def test_a_run_the_eval_breaks_off_is_stopped(evaluator, monkeypatch):
+    class Broken:
+        thread = "t1"
+
+        def __init__(self, *_):
+            pass
+
+        def lines(self):
+            raise KeyboardInterrupt
+
+    stopped = []
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc"})
+    monkeypatch.setattr(evaluator, "Follow", Broken)
+    monkeypatch.setattr(evaluator.api, "start", lambda *args, **kwargs: {"id": "run-1"})
+    monkeypatch.setattr(evaluator.api, "stop", stopped.append)
+    with pytest.raises(KeyboardInterrupt):
+        evaluator.run_agent("Book the receipts")
+    assert stopped == ["t1"]
+
+
+def test_a_test_with_notes_runs_with_memory_on_and_keeps_what_was_remembered(evaluator, monkeypatch, tmp_path):
+    calls = []
+
+    def user_notes(do, notes=(), run=None):
+        calls.append((do, len(notes), run))
+        return "", {"memory": [{"project": None, "text": "Extension 7315"}], "proposals": []} if do == "read" else {}
+
+    def run_agent(goal, agents, approved, memory):
+        calls.append(memory)
+        return "run-1", "", False
+
+    monkeypatch.setattr(evaluator.api, "export_session", lambda run, into: (into / "turn").mkdir(parents=True))
+    monkeypatch.setattr(evaluator, "read_events", lambda folder: events({"input": .01}))
+    monkeypatch.setattr(evaluator, "disconnected", lambda: "the desktop is not read here")
+    skill_run(evaluator, monkeypatch, tmp_path, lambda skills: "", run_agent, ("log-count", "full-memory"), user_notes)
+
+    assert calls == [("back", 0, None), False, ("lend", 10, None), True, ("read", 0, "run-1"), ("back", 0, None)]
+    [graded] = [row for row in evaluator.load_rows(next((tmp_path / "results").iterdir())) if row["task"] == "full-memory"]
+    assert graded["verdict"] == "fail" and "no note holds KX-4471" in graded["grade"]
+
+
 def test_no_tests_skill_is_named_as_a_built_in_skill_which_the_runtime_would_skip(evaluator):
     from computer_use.userskills import built_in
 
@@ -431,7 +518,8 @@ def test_a_skill_named_like_a_yaml_word_is_still_that_skill(evaluator, monkeypat
     assert sorted(skill.name for skill in own.listed()) == ["010", "off"]
 
 
-def skill_run(evaluator, monkeypatch, tmp_path, user_skills, run_agent, tests=("skill-claim",)):
+def skill_run(evaluator, monkeypatch, tmp_path, user_skills, run_agent, tests=("skill-claim",),
+              user_notes=lambda *args, **kwargs: ("", {})):
     """Runs of tests, their desktop ready, with the eval's giving of skills and its agent replaced."""
     monkeypatch.setattr(evaluator.api, "status", status)
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "name": "PC", "os": "linux"})
@@ -439,6 +527,7 @@ def skill_run(evaluator, monkeypatch, tmp_path, user_skills, run_agent, tests=("
     monkeypatch.setattr(evaluator, "prepare", lambda *args: (tmp_path / "start.png", "ok"))
     monkeypatch.setattr(evaluator, "reset", lambda after_run: None)
     monkeypatch.setattr(evaluator, "user_skills", user_skills)
+    monkeypatch.setattr(evaluator, "user_notes", user_notes)
     monkeypatch.setattr(evaluator, "run_agent", run_agent)
     (tmp_path / "start.png").write_bytes(b"")
     save_version(evaluator)
@@ -447,7 +536,7 @@ def skill_run(evaluator, monkeypatch, tmp_path, user_skills, run_agent, tests=("
     evaluator.run_tasks(1, list(tests), version(), source, None)
 
 
-def no_run(goal, agents, approved):
+def no_run(goal, agents, approved, memory):
     return None, "no run", False
 
 
@@ -459,9 +548,9 @@ def test_an_eval_starts_by_giving_back_what_a_killed_one_left_and_a_test_gets_it
         evaluator, monkeypatch, tmp_path):
     calls = []
 
-    def run_agent(goal, agents, approved):
+    def run_agent(goal, agents, approved, memory):
         calls.append("run")
-        return no_run(goal, agents, approved)
+        return no_run(goal, agents, approved, memory)
 
     skill_run(evaluator, monkeypatch, tmp_path, lambda skills: calls.append(names(skills)) or "", run_agent,
               tests=("log-count", "skill-claim"))
@@ -489,14 +578,14 @@ def test_a_test_whose_skills_cannot_be_given_is_not_run_and_the_users_own_are_gi
 def test_no_test_follows_one_whose_skills_stay_in_place_of_the_users_own(evaluator, monkeypatch, tmp_path, capsys):
     ran = []
 
-    def run_agent(goal, agents, approved):
+    def run_agent(goal, agents, approved, memory):
         ran.append(goal)
-        return no_run(goal, agents, approved)
+        return no_run(goal, agents, approved, memory)
 
     def user_skills(skills):  # the test's are given, and never taken away
         return "" if skills or not ran else "the test's skills: it took over 120 s"
 
-    with pytest.raises(SystemExit, match=r"before run 2 of 2: the user's own skills could not be given back \(the "
+    with pytest.raises(SystemExit, match=r"before run 2 of 2: the user's own skills and notes could not be given back \(the "
                                          r"test's skills: it took over 120 s\)"):
         skill_run(evaluator, monkeypatch, tmp_path, user_skills, run_agent, tests=("skill-claim", "log-count"))
     assert len(ran) == 1
@@ -511,13 +600,13 @@ def test_skills_left_in_place_by_the_last_test_are_said(evaluator, monkeypatch, 
 
     skill_run(evaluator, monkeypatch, tmp_path, user_skills, no_run)
 
-    assert "own skills were not given back (the test's skills: it took over 120 s)" in capsys.readouterr().out
+    assert "own skills and notes were not given back (the test's skills: it took over 120 s)" in capsys.readouterr().out
 
 
 def test_the_users_own_skills_are_given_back_even_when_the_run_breaks(evaluator, monkeypatch, tmp_path):
     calls = []
 
-    def run_agent(goal, agents, approved):
+    def run_agent(goal, agents, approved, memory):
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
@@ -539,7 +628,7 @@ def test_a_desktop_that_cannot_be_read_does_not_lose_the_run_that_ended(evaluato
     monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc", "os": "windows"})
     monkeypatch.setattr(evaluator, "compose", compose)
     task = evaluator.for_system(evaluator.TASKS["paint-canvas"], "windows", "run")
-    assert why in evaluator.read_end(task, tmp_path)
+    assert why in evaluator.read_end(task, tmp_path, {})
 
 
 def test_an_end_state_that_cannot_be_read_leaves_the_run_ungraded_and_says_why(evaluator, monkeypatch, tmp_path):
@@ -547,7 +636,7 @@ def test_an_end_state_that_cannot_be_read_leaves_the_run_ungraded_and_says_why(e
     monkeypatch.setattr(evaluator, "disconnected", lambda: "")
     monkeypatch.setattr(evaluator, "on_desktop", lambda steps, reads: {"ok": False, "detail": "no reply within 180s"})
     folder = save_version(evaluator)
-    where = save_trial(folder, trial(evaluator, checks=task.checks, unread=evaluator.read_end(task, tmp_path)))
+    where = save_trial(folder, trial(evaluator, checks=task.checks, unread=evaluator.read_end(task, tmp_path, {})))
     [row] = evaluator.load_rows(folder)
     assert row["verdict"] is None and row["dir"] == where
     assert "The end state was not read: no reply within 180s" in evaluator.build_sheet(folder).read_text()

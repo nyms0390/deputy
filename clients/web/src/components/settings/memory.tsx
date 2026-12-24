@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react"
 
 import { MemoryIcon } from "@/components/icons"
 import { MemoryList } from "@/components/memory/list"
+import { MemoryRoom } from "@/components/memory/room"
 import { memoryFailed } from "@/components/memory/notices"
 import { Empty, Group, Note, Rows, Section } from "@/components/settings/layout"
 import { Button } from "@/components/ui/button"
@@ -15,15 +16,15 @@ import { useOpenedSettings } from "@/lib/settings"
 
 const MODES: (keyof MemoryChoice)[] = ["learn", "use"]
 
-/** What the agent learned from the user's interventions: whether it learns and uses them (kept in this browser and sent
- * with each message, lib/choices.ts), and the user's own rules, told everywhere, to edit or delete, or all deleted. A
- * project's own are in its menu (ProjectMemoryDialog). A line in the conversation opens this page at its rule
+/** What the agent keeps on the user: whether it keeps notes and uses them (kept in this browser and sent
+ * with each message, lib/choices.ts), and the user's own notes, told everywhere, to edit or delete, or all deleted. A
+ * project's own are in its menu (ProjectMemoryDialog). A line in the conversation opens this page at its note
  * (openMemory). */
 export function MemoryPage({ onClose }: { onClose?: () => void }) {
   const t = useT()
   const id = useId()
   const { memory: choice } = useChoices()
-  const { list, failed } = useMemories()
+  const { list, budget, failed } = useMemories()
   const opened = useOpenedSettings()
   useEffect(() => void loadMemories(), [])
   // A deleted one goes at once; its notice puts it back (memoryDeleted).
@@ -66,7 +67,7 @@ export function MemoryPage({ onClose }: { onClose?: () => void }) {
         {list === null ? (
           <Note>{failed ? t.settings.memoryLoadFailed : t.common.loading}</Note>
         ) : rows.length === 0 ? (
-          <Group title={t.settings.memoryRules}>
+          <Group title={t.settings.memoryNotes}>
             <Empty
               icon={MemoryIcon}
               title={t.settings.memoryEmpty}
@@ -77,7 +78,7 @@ export function MemoryPage({ onClose }: { onClose?: () => void }) {
           <Group
             title={
               <>
-                {t.settings.memoryRules}
+                {t.settings.memoryNotes}
                 <span className="font-normal text-muted-foreground">
                   {" "}
                   · {rows.length}
@@ -85,6 +86,7 @@ export function MemoryPage({ onClose }: { onClose?: () => void }) {
               </>
             }
           >
+            <MemoryRoom memories={rows} budget={budget} />
             <Rows>
               <MemoryList
                 memories={rows}
@@ -100,7 +102,7 @@ export function MemoryPage({ onClose }: { onClose?: () => void }) {
   )
 }
 
-/** 刪除全部記憶, under the rules while there are any, its words on their column (pulled left by its
+/** 刪除全部記憶, under the notes while there are any, its words on their column (pulled left by its
  * own padding, with no border on that side to add a pixel):
  * asked about first, as it cannot be undone.
  * The user's own only: a project's are kept, in its menu. */

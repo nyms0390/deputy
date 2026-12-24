@@ -20,7 +20,7 @@ export type ErrorCode =
 /** An agent's model ("provider:model") and reasoning effort. */
 export type Choice = { model: string; effort: string }
 
-/** Whether the main agent learns rules from the user's interventions, and whether a run is told those it has. */
+/** Whether the main agent may keep notes on the user, and whether a run is told those there are. */
 export type MemoryChoice = { learn: boolean; use: boolean }
 export type RunChoices = {
   /** Model and effort overrides by agent. An omitted override takes the runtime default. */
@@ -284,7 +284,7 @@ export type RunEvent = { time: number; task?: string } & (
         seconds?: number
         count?: number
         tool?: string
-        rules?: { id: string; text: string }[] // memoryUsed: the rules the user taught that a task was given
+        rules?: { id: string; text: string }[] // memoryUsed: the notes from memory a task opened with
       }
     }
   // A message the runtime gave an agent; what it said stays in the runtime, which restores the conversation from it.

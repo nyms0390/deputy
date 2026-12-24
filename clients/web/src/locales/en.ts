@@ -107,13 +107,13 @@ export const en: Messages = {
     newReplies: (count) =>
       count === 1 ? "1 new reply" : `${count} new replies`,
     renameProject: "Rename",
-    // A project's menu: the rules the agent keeps for its conversations only, in a dialog titled with its name.
+    // A project's menu: the notes the agent keeps for its conversations only, in a dialog titled with its name.
     projectMemory: "Memory",
     projectMemoryTitle: (project: string) => `Memory in ${project}`,
     projectMemoryNote: "Used only in this project's conversations.",
-    projectMemoryEmpty: "No rules saved in this project yet",
+    projectMemoryEmpty: "No notes in this project yet",
     projectMemoryEmptyHint:
-      "Correct, decline or take over in this project's conversations, and the agent saves rules just for it.",
+      "What the agent learns in this project's conversations that only matters here is kept here.",
     deleteProject: "Delete",
     deleteProjectAsk: (project) =>
       `Delete ${project} and all its conversations?`,
@@ -348,16 +348,17 @@ export const en: Messages = {
       pressEnterMany: "Pick your answers and send, or type your own",
       pressEnter: "Pick an answer, or type your own",
     },
-    // What the main agent remembered (under its reply) and the rules a task was given (in the task).
+    // What the main agent remembered (under its reply) and the notes a task opened with (in the task).
     memory: {
       remembered: "Remembered",
       updated: "Memory updated",
       rememberedMany: (count: number) => `Remembered ${count}`,
-      deleted: (rule: string) => `Deleted: ${rule}`,
-      following: (rule: string) => `Following: ${rule}`,
-      citations: (count) =>
-        count === 1 ? "1 memory citation" : `${count} memory citations`,
-      cited: "Memories cited",
+      deleted: (note: string) => `Deleted: ${note}`,
+      used: (count) =>
+        count === 1
+          ? "Used 1 note from memory"
+          : `Used ${count} notes from memory`,
+      usedTitle: "Used from memory",
       failed: "Couldn't change memory. Try again.",
     },
     work: {
@@ -668,31 +669,35 @@ export const en: Messages = {
     modelUnavailable: { no_api_key: "API key not set" },
     resetModels: "Restore defaults",
     modelsLoadFailed: "Couldn't load models.",
-    // The memory page: what the agent learned from the user's interventions (lib/memory.ts), and its two switches, one
+    // The memory page: the notes the agent keeps on the user (lib/memory.ts), and its two switches, one
     // for writing and one for reading.
     memory: "Memory",
     skills: "Skills",
     memoryModes: {
       learn: {
-        label: "Learn from my corrections",
-        description: "Save a rule when you correct, decline or take over",
+        label: "Learn from our conversations",
+        description:
+          "Keep short notes on you, your environment and what you prefer",
       },
       use: {
         label: "Use memory",
-        description: "Follow saved rules while working",
+        description: "Tell every conversation and task what the notes say",
       },
     },
     resetMemory: "Delete all memory",
     resetMemoryAsk: "Delete all memory?",
     resetMemoryDetail: "Project memories are kept. This can't be undone.",
-    memoryEmpty: "No rules saved yet",
+    memoryEmpty: "No notes yet",
     memoryEmptyHint:
-      "When you correct, decline or take over, the agent saves a rule and follows it next time.",
-    memoryRules: "Saved rules",
+      "The agent keeps what is worth knowing next time, such as where your files go. How a kind of work is done is kept as a skill.",
+    memoryNotes: "Notes",
     memoryLoadFailed: "Couldn't load memory.",
-    memoryRule: "Rule",
-    memoryWhy: "Why",
-    memoryApplies: "Applies to",
+    memoryRoom: (taken, budget) => `${taken} of ${budget} characters used`,
+    memoryNoRoom:
+      "Memory is full: the agent has to merge or drop notes to keep a new one.",
+    memoryFull:
+      "That doesn't fit in memory. Shorten it or delete another note.",
+    memoryNote: "Note",
     memoryFrom: "Learned in",
     memorySource: "Conversation",
     editMemory: "Edit",
