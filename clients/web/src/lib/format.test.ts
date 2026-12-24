@@ -74,6 +74,23 @@ describe("describeActions", () => {
       ])
     ).toBe("Copied files, ran commands")
   })
+
+  it("says a skill read in words, by the skill's name and the file", () => {
+    const args = { name: "windows-basics" }
+    expect(
+      describeActions([
+        { tool: "read_skill", args },
+        { tool: "key", args: {} },
+      ])
+    ).toBe("Read a skill, pressed keys")
+    expect(describeAction("read_skill", args).label).toBe(
+      "Read the skill “windows-basics”"
+    )
+    expect(
+      describeAction("read_skill", { ...args, file: "references/keys.md" })
+        .label
+    ).toBe("Read references/keys.md of the skill “windows-basics”")
+  })
 })
 
 describe("a view_image step", () => {

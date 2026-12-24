@@ -283,6 +283,8 @@ export const zhHant = {
         `辨識 ${path} 的文字${pages ? `，第 ${pages} 頁` : ""}${saved ? `，存到 ${saved}` : ""}`,
     },
     ocrScreen: "辨識畫面文字",
+    skill: (name: string, file: string) =>
+      file ? `閱讀技能「${name}」的 ${file}` : `閱讀技能「${name}」`,
     // Files between the computer and the conversation: the names shown, of how many in all.
     copy: {
       all: "所有檔案",
@@ -331,6 +333,7 @@ export const zhHant = {
       copy: "複製檔案",
       view: "查看圖片",
       read: "辨識文字",
+      skill: "閱讀技能",
       openPage: "開啟頁面",
       readPage: "讀取頁面",
       tab: "切換分頁",
