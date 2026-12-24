@@ -259,6 +259,8 @@ export const en: Messages = {
         `Read text in ${path}${pages ? `, pages ${pages}` : ""}${saved ? `, saved to ${saved}` : ""}`,
     },
     ocrScreen: "Read text on the screen",
+    skill: (name, file) =>
+      file ? `Read ${file} of the skill “${name}”` : `Read the skill “${name}”`,
     copy: {
       all: "all files",
       files: (names, count) =>
@@ -307,6 +309,7 @@ export const en: Messages = {
       copy: "copied files",
       view: "looked at images",
       read: "read text",
+      skill: "read a skill",
       openPage: "opened pages",
       readPage: "read pages",
       tab: "switched tabs",

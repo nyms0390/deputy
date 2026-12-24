@@ -328,6 +328,12 @@ export function describeAction(
             ),
           }
         : { icon: ScreenshotIcon, label: say.ocrScreen }
+    // A skill (middleware/skills.py): its instructions, or a file they point to.
+    case "read_skill":
+      return {
+        icon: DocumentIcon,
+        label: say.skill(String(args.name ?? ""), String(args.file ?? "")),
+      }
     case "read_blackboard":
       return { icon: PlanIcon, label: say.plan.read }
     case "finish_step":
@@ -366,6 +372,7 @@ const KINDS: Record<string, keyof ReturnType<typeof t>["actions"]["kinds"]> = {
   write_file: "write",
   view_image: "view",
   ocr: "read",
+  read_skill: "skill",
   read_blackboard: "plan",
   browser_new_page: "openPage",
   browser_navigate_page: "openPage",
