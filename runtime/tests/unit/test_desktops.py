@@ -20,6 +20,7 @@ from computer_use.adapters import build_stores, build_vms
 from computer_use.agent.background import OWNER, Background
 from computer_use.agent.computer_agent import DesktopPicker, DesktopResource
 from computer_use.agent.inbox import Inbox
+from computer_use.auth.base import identity
 from computer_use.computers import ComputerError, Status
 from computer_use.computers import x11
 from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, ControlFile
@@ -886,6 +887,7 @@ async def test_a_shared_desktop_is_watched_and_disconnected_only_by_the_user_who
         listed = (await api.get("/api/desktops", headers=bob)).json()
         assert [each["id"] for each in listed["items"]] == ["lab"] and listed["in_use"] == []
         assert listed["theirs"] == ["lab"] and (await api.get("/api/desktops", headers=alice)).json()["theirs"] == []
+        assert listed["user"] == identity("proxy", "bob@example.com").id
         assert (await api.put("/api/desktops/lab", json=lab, headers=bob)).status_code == 400  # hers to change
         assert (await api.put("/api/desktops/lab", json=lab, headers=alice)).json()["shared"] is True  # kept
 
