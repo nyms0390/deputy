@@ -81,6 +81,8 @@ def desktop_routes(
         held = {each.id: hold for each in items
                 if each.shared and (hold := desktops.hold(each.id).read()) and hold.user != me(request)}
         return JSONResponse({
+            # Whose list it is: the browser that asked may be signed in as someone else than when it last did.
+            "user": me(request),
             "items": [asdict(each) for each in items],
             "connected": [each.spec.id for each in await desktops.connected_of(me(request))],
             # Shared ones another user has: not the asker's to use until they leave them.

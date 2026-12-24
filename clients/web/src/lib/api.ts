@@ -573,6 +573,7 @@ export const api = {
   // The user's saved computers; which are connected, the status says.
   computers: () =>
     request<{
+      user: string
       items: SavedComputer[]
       theirs?: string[]
       in_use?: string[]

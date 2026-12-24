@@ -191,9 +191,13 @@ export default function App() {
       followWork(workingId, workingLog)
   }, [workingId, workingLog])
   // The computers an @ in the composer may name; one whose connection failed is greyed there.
-  const { saved: savedOrNone, reload: reloadSaved } = useSavedComputers()
+  const {
+    saved: savedOrNone,
+    user: savedBy,
+    reload: reloadSaved,
+  } = useSavedComputers()
   const saved = useMemo(() => savedOrNone ?? [], [savedOrNone])
-  useSharedGone(savedOrNone)
+  useSharedGone(savedOrNone, savedBy)
   const mentionable = useMemo(
     () =>
       saved.map(({ id, name }) => {
