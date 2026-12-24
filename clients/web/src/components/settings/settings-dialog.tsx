@@ -124,9 +124,19 @@ export function SettingsDialog({
           </nav>
         </aside>
 
-        <main className="min-h-0 flex-1 overflow-y-auto bg-background px-5 pt-6 pb-10 md:px-8 md:pt-12">
-          {!titled && <PageTitle>{t.settings[page]}</PageTitle>}
-          <Content status={status} offline={offline} onClose={closeSettings} />
+        {/* The page scrolls clear of the close button (md:pt-11, its bottom edge) and the window's round corners: a
+            scrollbar that takes room (Windows) runs along the scrolled box's whole side, under both otherwise. It
+            ends on the close button's right edge, 8 from the window's (md:pr-2), and the page's own padding there is
+            8 less for it. Its room is kept on every page, so the controls do not move over when one page scrolls. */}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:pb-2 md:pt-11 md:pr-2">
+          <div className="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto px-5 pt-6 pb-10 sm:pb-8 md:pt-1 md:pr-6 md:pl-8">
+            {!titled && <PageTitle>{t.settings[page]}</PageTitle>}
+            <Content
+              status={status}
+              offline={offline}
+              onClose={closeSettings}
+            />
+          </div>
         </main>
       </DialogContent>
     </Dialog>

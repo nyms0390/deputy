@@ -388,15 +388,18 @@ export function AttachmentView({
             onPage={setPage}
           />
         ) : loaded.state === "text" ? (
-          <div className="size-full overflow-auto rounded-xl border bg-muted/40">
-            <pre className="p-4 font-mono text-xs leading-5 break-words whitespace-pre-wrap">
-              {loaded.text}
-            </pre>
-            {loaded.truncated && (
-              <p className="px-4 pb-4 text-xs text-muted-foreground">
-                {t.tabs.truncated}
-              </p>
-            )}
+          // With a scrollbar that takes room, the scrolled box is 8 inside the rounded one: clear of its corners.
+          <div className="size-full rounded-xl border bg-muted/40 p-(--scrollbar-inset)">
+            <div className="size-full scrollbar-inlaid overflow-auto">
+              <pre className="p-[calc(1rem-var(--scrollbar-inset))] font-mono text-xs leading-5 break-words whitespace-pre-wrap">
+                {loaded.text}
+              </pre>
+              {loaded.truncated && (
+                <p className="px-[calc(1rem-var(--scrollbar-inset))] pb-[calc(1rem-var(--scrollbar-inset))] text-xs text-muted-foreground">
+                  {t.tabs.truncated}
+                </p>
+              )}
+            </div>
           </div>
         ) : null}
       </div>

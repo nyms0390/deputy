@@ -95,6 +95,8 @@ Every edge sits on a column drawn from top to bottom; check it with lines (Measu
 | Top and bottom | A title's line box starts 14 down; where the rows are 32, the last row's line box ends 14 up (the usage dialog), and where a list has no light, the last words end 14 up (the cited rules). A list whose rows carry their own padding keeps it (the project's rules end 20 up). |
 
 The settings page's content keeps its own 32 margin inside the dialog; only its close button is on the dialog's column.
+The page scrolls from under that button to 8 above the dialog's bottom, and a scrollbar that takes room ends on the
+button's right edge.
 
 Settings have no card, as in ChatGPT's settings: rows lie on the page, 56 tall, a hairline between them and none
 around. The page title, a group's heading and note, and every row's words start on one column, and the controls end on
@@ -155,6 +157,17 @@ A rounded shape inside another, close to its corner, has the outer radius less t
 - The composer, and what takes its place, keeps its 28 in the page card's corner. A narrow conversation (a side
   panel open, a small window) puts it 16 from the card's side and bottom, inside the card's 20: the rule's 4 would
   make it a box, and 16 is nearly clear of the corner.
+
+## Scrollbars
+
+On Windows a scrollbar takes room and is drawn square, so a scrolled box that fills a rounded one puts it under the
+round corners. `--scrollbar` (lib/scrollbar.ts) is the room a scrollbar takes, 0 for one that floats over the content;
+`--scrollbar-inset` is that room up to 8 and `--scrollbar-inset-sm` up to 4. Keep the scrolled box that far inside the
+rounded one (8 in a dialog, the page card, the plan's card and a code block; 4 in a `rounded-lg` box) and take the
+same off the padding inside it, so the content stays where it was and a floating scrollbar keeps its padding. Nothing
+stands on a scrollbar: the plan's card and the composer stand left of the conversation's. In a tinted box the
+scrollbar takes the box's color (`scrollbar-inlaid`). A notice opens under the page's header, not over it. Check with
+Chromium started with `--enable-features=FluentScrollbar` and without `--hide-scrollbars`.
 
 ## Measuring
 

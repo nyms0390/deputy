@@ -30,6 +30,7 @@ import { approvalFor, runningOf, type Pending, type Status } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { SIZE as GLASS } from "@/lib/liquid-glass"
 import { reducedMotion } from "@/lib/motion"
+import { scrollbarWidth } from "@/lib/scrollbar"
 import { openQuestion, samePlan, unlogged, type Plan } from "@/lib/thread"
 import { ArrowDownIcon } from "@/components/icons"
 
@@ -66,17 +67,6 @@ const roomLeft = (
   placed: RefObject<HTMLElement | null>,
   room: RefObject<HTMLElement | null>
 ) => (placed.current ? (room.current?.offsetHeight ?? 0) : 0)
-
-/** Whether scrollbars float over the content and take no room, as they do on macOS with a trackpad. */
-function overlayScrollbars() {
-  const probe = document.createElement("div")
-  probe.style.cssText =
-    "position:absolute;visibility:hidden;width:50px;height:50px;overflow:scroll"
-  document.body.append(probe)
-  const overlay = probe.offsetWidth === probe.clientWidth
-  probe.remove()
-  return overlay
-}
 
 /** What the composer needs of the open question: the answer it expects typed, and the answer Enter takes. */
 export type AskedQuestion = {
@@ -566,7 +556,7 @@ export function RunView({
     if (!element || !inner || !list || !dock.current) return
     // Overlay scrollbars flash whenever the content resizes, as it does on every frame of steps folding away; they
     // take no room, so index.css hides them while that happens.
-    element.toggleAttribute("data-overlay-scrollbars", overlayScrollbars())
+    element.toggleAttribute("data-overlay-scrollbars", scrollbarWidth() === 0)
     // Where the view's top goes for a turn to start at the top of it.
     const topFor = (turn: HTMLElement) =>
       turn.getBoundingClientRect().top -
@@ -788,8 +778,9 @@ export function RunView({
           paddingRight: docked && planShown && written ? PLAN_SPACE : 0,
         }}
         // A scrollbar that takes room gets a strip kept for it, so the conversation and the composer stay put when it
-        // appears.
-        className="flex min-h-0 flex-1 [scrollbar-gutter:stable] flex-col overflow-y-auto transition-[padding-right] duration-300 ease-(--ease-drawer) motion-reduce:transition-none"
+        // appears. In the page card it is 8 from the card's side and bottom, clear of the round corner; the composer
+        // under it gives up that 8 and stays where it was.
+        className="flex min-h-0 flex-1 [scrollbar-gutter:stable] flex-col overflow-y-auto transition-[padding-right] duration-300 ease-(--ease-drawer) motion-reduce:transition-none md:mr-(--scrollbar-inset) md:mb-(--scrollbar-inset)"
       >
         <div
           ref={content}
@@ -889,7 +880,7 @@ export function RunView({
         keep it at the bottom. */}
         <div
           ref={dock}
-          className="sticky bottom-0 mx-auto w-full max-w-[calc(var(--container-3xl)+2rem)] px-4 pb-4 before:pointer-events-none before:absolute before:inset-0 before:bg-linear-to-t before:from-background before:to-transparent"
+          className="sticky bottom-0 mx-auto w-full max-w-[calc(var(--container-3xl)+2rem)] px-4 pb-4 before:pointer-events-none before:absolute before:inset-0 before:bg-linear-to-t before:from-background before:to-transparent md:pb-[calc(1rem-var(--scrollbar-inset))]"
         >
           {/* Down to the latest while it is out of view, glass over the words it floats on, fading in and out.
           While the agent works down there, the thinking lights pass on it in place of
@@ -1002,17 +993,21 @@ export function RunView({
           aria-label={t.run.plan}
           data-closing={planClosing || undefined}
           className={cn(
-            "absolute top-2 right-2.5 z-10 flex max-h-[calc(100%-7rem)] w-72 origin-top-right flex-col overflow-y-auto rounded-2xl px-4 pt-3 pb-2.5 transition-[opacity,scale,filter] delay-100 duration-250 ease-(--ease-out) data-closing:scale-95 data-closing:opacity-0 data-closing:blur-[2px] data-closing:delay-0 motion-reduce:transition-opacity motion-reduce:data-closing:scale-100 motion-reduce:data-closing:blur-none md:right-2 starting:scale-95 starting:opacity-0 starting:blur-[2px] motion-reduce:starting:scale-100 motion-reduce:starting:blur-none",
+            // Left of a scrollbar that takes room, as far from it as from the card's edge without one.
+            "absolute top-2 right-[calc(0.625rem+var(--scrollbar,0px))] z-10 flex max-h-[calc(100%-7rem)] w-72 origin-top-right flex-col rounded-2xl pt-3 pb-2.5 transition-[opacity,scale,filter] delay-100 duration-250 ease-(--ease-out) data-closing:scale-95 data-closing:opacity-0 data-closing:blur-[2px] data-closing:delay-0 motion-reduce:transition-opacity motion-reduce:data-closing:scale-100 motion-reduce:data-closing:blur-none md:right-[calc(0.5rem+var(--scrollbar,0px)+var(--scrollbar-inset))] starting:scale-95 starting:opacity-0 starting:blur-[2px] motion-reduce:starting:scale-100 motion-reduce:starting:blur-none",
             docked
               ? "border bg-background shadow-xs"
               : "bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10"
           )}
         >
-          <p className="pb-1 text-sm text-muted-foreground">{t.run.plan}</p>
-          {/* Another run's plan comes in whole, fading in, rather than as its steps changing one by one. */}
+          <p className="px-4 pb-1 text-sm text-muted-foreground">
+            {t.run.plan}
+          </p>
+          {/* Another run's plan comes in whole, fading in, rather than as its steps changing one by one. A plan taller
+              than the card scrolls under its title: the scrollbar is 8 from the card's side, clear of its corners. */}
           <div
             key={kept.run}
-            className="transition-opacity duration-150 ease-(--ease-out) motion-reduce:transition-none starting:opacity-0"
+            className="mr-2 min-h-0 overflow-y-auto pr-2 pl-4 transition-opacity duration-150 ease-(--ease-out) motion-reduce:transition-none starting:opacity-0"
           >
             <PlanSteps plan={kept.plan} active={kept.active} />
           </div>

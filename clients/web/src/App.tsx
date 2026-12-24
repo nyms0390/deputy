@@ -1102,7 +1102,9 @@ export default function App() {
         {/* Mounted once, centered in the viewport independently of the sidebar and live view. */}
         <Toaster
           position="bottom-center"
-          offset={{ top: 24 }}
+          // Under the page's header (8 above the card, 52 of header, 8 more), so a notice covers no conversation's
+          // name or button there.
+          offset={{ top: 68 }}
           mobileOffset={{ top: 64 }}
         />
       </SidebarProvider>

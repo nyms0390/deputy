@@ -69,7 +69,9 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
         </span>
         <CopyButton text={code} disabled={writing} />
       </div>
-      <pre className="overflow-x-auto px-4 pb-3 font-mono text-sm leading-5">
+      {/* Scrolled sideways, a scrollbar that takes room lies on the block's own color, 8 from its sides and bottom:
+          clear of the round corners. The words start on the block's 16 either way. */}
+      <pre className="mx-(--scrollbar-inset) mb-(--scrollbar-inset) scrollbar-inlaid overflow-x-auto px-[calc(1rem-var(--scrollbar-inset))] pb-[calc(0.75rem-var(--scrollbar-inset))] font-mono text-sm leading-5">
         {/* A line's room before its first character, so the block does not grow when it comes. */}
         <code>{shown || " "}</code>
       </pre>
