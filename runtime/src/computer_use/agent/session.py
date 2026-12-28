@@ -30,6 +30,7 @@ from computer_use.tools.ask_user import ask_user
 from computer_use.tools.common import for_model
 from computer_use.tools.conversations import conversation_tools
 from computer_use.tools.plan import plan_tool
+from computer_use.tools.task_actions import task_actions_tool
 from computer_use.tools.tasks import handover_tools
 
 
@@ -206,6 +207,7 @@ class Session:
         self.naming = naming
         self.tools = [*handover_tools(tasks, self.background, self.inbox, with_computers=naming),
                       plan_tool(self.blackboard.plan, self.plan_written), ask_user,
+                      task_actions_tool(self.first.store, self.thread),
                       *conversation_tools(self.first.store, self.thread), *self.extra_tools]
 
     async def open_turn(self) -> Trajectory:

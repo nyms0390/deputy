@@ -39,6 +39,8 @@ SPELLED = {
     "prompts/main.py TITLE": {"5"},
     "prompts/title.py TITLE_PROMPT": {"2", "5"},
     "prompts/notes.py bad_plan": {"1"},  # the fewest steps a plan has
+    "prompts/notes.py no_action": {"0"},  # a task as it began, before its action 1
+    "tools/task_actions.py view_task_actions": {"0"},
     "tools/ocr.py PagesArg": {"1"},  # page numbering starts at 1
 }
 

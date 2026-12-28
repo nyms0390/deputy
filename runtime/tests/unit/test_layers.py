@@ -14,7 +14,7 @@ CORE = {
     "agent.background", "agent.blackboard", "agent.catalog", "agent.failures", "agent.handover", "agent.history", "agent.inbox", "agent.plan",
     "agent.session", "agent.subagent", "agent.trajectory", "agent.usage", "events", "middleware.chat",
     "middleware.common", "middleware.subagent", "runner", "streaming", "tools.ask_user", "tools.common", "tools.conversations", "tools.plan",
-    "tools.tasks",
+    "tools.task_actions", "tools.tasks",
 }
 OPTIONAL = (
     "agent.coding_agent", "agent.computer_agent", "agent.review", "computers", "desktop", "memory",

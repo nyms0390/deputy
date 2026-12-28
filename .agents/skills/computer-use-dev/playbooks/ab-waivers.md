@@ -18,3 +18,4 @@ own commit message should still say so when it is written.
 | #45 | copy_to_folder and copy_from_folder offered on Linux desktops ("home folder" for relative paths); bash's sentence on which computers can exchange files with the working folder | 2026-12-22 |
 | #47 | run_command offered on Linux desktops: its description there and "bash" for its command | 2026-12-22 |
 | #48 | browser_* tools offered on Linux desktops: the sentence on which browser they drive there, and the results for a call with no answer and for pages that cannot be reached | 2026-12-22 |
+| #55 | view_task_actions, offered to the main agent: its description and arguments; one sentence each on it in the description and rules of computer tasks | 2026-12-23 |

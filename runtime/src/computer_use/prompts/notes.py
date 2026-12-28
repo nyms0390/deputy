@@ -93,6 +93,22 @@ def no_task(id: str) -> str:
     return f"no task {id} is running."
 
 
+def no_task_here(id: str, before: int) -> str:
+    """What view_task_actions answers for an id no task of the conversation has, or not so many of them."""
+    return f"this conversation has no task {id}{f' {before} before the latest' if before else ''}."
+
+
+def no_action(id: str, last: int, asked: Sequence[int]) -> str:
+    """What view_task_actions answers for numbers the task has no action by."""
+    return f"task {id} has actions 0 to {last}, not {', '.join(map(str, asked))}."
+
+
+def task_action(id: str, title: str, number: int, last: int, text: str, shown: bool) -> str:
+    """One action of a task as view_task_actions tells it, before its screens."""
+    none = "" if shown else "\n(No screen is kept with it.)"
+    return f"Task {id} ({title}), action {number} of {last}: {text}{none}"
+
+
 # What write_plan answers.
 PLAN_WRITTEN = "Plan written."
 # What a running task hears when the main agent revises the plan's steps.

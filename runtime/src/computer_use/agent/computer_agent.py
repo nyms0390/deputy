@@ -57,8 +57,8 @@ def text_entry_screens(events: Iterable[dict], limit: int = 2) -> list[tuple[int
     """Recent full-screen observations before text entry, for the hand-over.
 
     Typing a filename and clicking Save in one batch otherwise hides the save dialog from the main agent. These are
-    records, not proof of what happened afterward. Zooms are cropped and never replace the full screen. Action numbers
-    count within the task, as its action summary does.
+    records, not proof of what happened afterward. Zooms are cropped and never replace the full screen. Actions are
+    numbered as history.task_steps numbers them.
     """
     screen = None
     number = 0
@@ -72,6 +72,8 @@ def text_entry_screens(events: Iterable[dict], limit: int = 2) -> list[tuple[int
                 for block in blocks:
                     if isinstance(block, dict) and block.get("type") == "image" and block.get("file"):
                         screen = block["file"]
+        elif event["type"] == "note" and event.get("code") == "controlReturned":
+            number += 1
         elif event["type"] == "action":
             number += 1
             typing = event["tool"] == "type" or (
