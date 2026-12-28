@@ -1,4 +1,4 @@
-"""A Linux desktop's files and commands, over the socket it serves them on (runtime/linux-desktop/serve.py)."""
+"""A Linux desktop's files, commands and the elements on its screen, over the socket it serves them on (runtime/linux-desktop/serve.py)."""
 
 import asyncio
 import json
@@ -13,6 +13,7 @@ import httpx
 from computer_use.computers import x11
 from computer_use.desktop.commands import PROGRAM_SECONDS, REPLY_MARGIN_SECONDS, report
 from computer_use.desktop.control import Control
+from computer_use.desktop.elements import READ_SECONDS, ElementsUnread
 from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.desktop.files import COPY_SECONDS, MAX_COPY_BYTES, CopyFailed, stopped
 
@@ -88,6 +89,23 @@ class LinuxFiles:
         if answer.status_code != 200:
             raise stopped(f"the computer answered HTTP {answer.status_code}.")
         return answer
+
+
+class LinuxElements:
+    def __init__(self, socket: DesktopSocket):
+        self.socket = socket
+
+    async def read(self) -> dict:
+        try:
+            async with self.socket.client(READ_SECONDS) as client:
+                answer = await client.post("/elements")
+        except httpx.HTTPError as error:
+            raise ElementsUnread(f"the computer did not answer ({why(error)})") from None
+        if answer.status_code == 400:
+            raise ElementsUnread(f"the computer answered: {answer.json()['error']}")
+        if answer.status_code != 200:  # also one from an image built before it read any
+            raise ElementsUnread(f"the computer answered HTTP {answer.status_code}")
+        return answer.json()
 
 
 class LinuxCommands:

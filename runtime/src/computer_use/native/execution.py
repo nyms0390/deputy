@@ -1,10 +1,11 @@
-"""One desktop task's commands and browser calls on Windows: sent only while the agent may act, their result told
-with the screen after them."""
+"""One desktop task's commands and browser calls on Windows, sent only while the agent may act, their result told
+with the screen after them; and what its host reads of the elements on the screen."""
 
 from collections.abc import Awaitable, Callable
 
 from computer_use.desktop.browser import BROWSER_SECONDS, page_report
 from computer_use.desktop.commands import PROGRAM_SECONDS, REPLY_MARGIN_SECONDS, report
+from computer_use.desktop.elements import READ_SECONDS, ElementsUnread
 from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.native import HostError
 from computer_use.native.lease import Lease
@@ -77,3 +78,24 @@ class Commands:
             return await self.executor.acted(text, PROGRAM_SECONDS if opens else None)
         finally:  # an approval covers the one call it was given for
             self.executor.approved = False
+
+
+class WindowsElements:
+    def __init__(self, lease: Lease):
+        self.lease = lease
+
+    def offered(self) -> bool:
+        """Whether the host said it can when it was last described; older ones cannot."""
+        return "screen.elements" in self.lease.capabilities
+
+    async def read(self) -> dict:
+        target = self.lease.target
+        if target is None:
+            raise ElementsUnread(f"Windows tools are unavailable right now ({self.lease.problem})")
+        try:
+            told = await self.lease.channel.call("screen.elements", target, timeout=READ_SECONDS)
+        except HostError as error:
+            raise ElementsUnread(str(error).rstrip(".")) from None
+        if told["cut"] == "stopped":
+            raise ElementsUnread("the desktop changed hands")
+        return told

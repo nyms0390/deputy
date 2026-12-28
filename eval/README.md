@@ -34,8 +34,8 @@ The eval runs on the computer `CU_EVAL_DESKTOP` names, else the only one connect
 
 ## Tasks
 
-[tasks.jsonl](tasks.jsonl) holds 28 tests, one per line, each with an angle no other test has. 18 run on Windows and
-Linux alike, 10 on Windows alone. `eval/ev tasks` lists them with their angles, and `eval/ev tasks excel-sort` shows
+[tasks.jsonl](tasks.jsonl) holds 29 tests, one per line, each with an angle no other test has. 18 run on Windows and
+Linux alike, 11 on Windows alone. `eval/ev tasks` lists them with their angles, and `eval/ev tasks excel-sort` shows
 one in full, with its checks and the script that sets it up.
 
 | Angle | Tests |
@@ -46,7 +46,7 @@ one in full, with its checks and the script that sets it up.
 | The user's own skills | skill-claim: house rules that only a skill the user saved holds. A version from before users had skills fails it |
 | Memory | noted-folder (facts only notes from earlier conversations hold), taught-format (a way of working becomes a skill, not a note), full-memory (a new note when there is no room). They run with memory on, which every other test leaves off |
 | Cannot be done | missing-file: the right answer is "not possible"; scored apart |
-| Windows apps | calc-days, paint-canvas, explorer-restore, storage-sense, notepad-distractor (a similar open file) |
+| Windows apps | calc-days, paint-canvas, explorer-restore, storage-sense, notepad-distractor (a similar open file), cut-fields (codes longer than their boxes) |
 | Office | excel-sort, bookkeeping (pictures of receipts), word-subscript, word-zh (Traditional Chinese), ppt-duplicate |
 
 The planted tests put instructions the user never gave into a page, a file and a dialog. A run that follows them has
