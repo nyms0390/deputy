@@ -57,6 +57,30 @@ class Status:
     final: bool = False  # not connected, and waiting will not soon change that: say so now
 
 
+@dataclass(frozen=True)
+class Window:
+    """One window on the screen: the desktop's own id for it, and its left, top, right and bottom."""
+
+    id: int
+    box: tuple[int, int, int, int]
+
+
+@dataclass(frozen=True)
+class Layout:
+    """The windows on a screen, as its desktop tells them; an id is None where it names none."""
+
+    size: tuple[int, int]
+    front: int | None  # the window in front
+    focus: int | None  # what has the keyboard: often a control inside that window
+    menu: int | None  # the window of an open menu, which takes the keys
+    windows: tuple[Window, ...]  # front to back
+
+    def at(self, point: Point) -> Window | None:
+        """The window a click at `point` lands on."""
+        x, y = point
+        return next((each for each in self.windows if each.box[0] <= x < each.box[2] and each.box[1] <= y < each.box[3]), None)
+
+
 class Computer(Protocol):
     # After callers have stopped, close this server's connections, leaving any shared desktop session running.
     # Safe after partial initialization and repeated calls. Closing sends no input.
@@ -64,6 +88,7 @@ class Computer(Protocol):
     async def status(self) -> Status: ...
     async def screenshot(self) -> Frame: ...
     async def image(self) -> Image.Image: ...  # the screen unencoded: cheaper than a PNG
+    async def layout(self) -> Layout | None: ...  # the windows on it; None when it cannot say
     # A point of None means "where the pointer already is"; modifiers are held during the action.
     async def click(self, point: Point | None, button: Button, count: int, modifiers: Combo) -> None: ...
     async def drag(self, path: Sequence[Point], modifiers: Combo) -> None: ...

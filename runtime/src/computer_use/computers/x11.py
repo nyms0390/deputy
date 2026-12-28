@@ -18,9 +18,12 @@ from pathlib import Path
 from PIL import Image, ImageGrab
 from Xlib import XK, X
 from Xlib import display as xlib
-from Xlib.ext import damage
+from Xlib import error as xerror
+from Xlib.ext import damage, shape
 
-from computer_use.computers import Button, Combo, ComputerClosed, ComputerError, Direction, Frame, Point, Status
+from computer_use.computers import (
+    Button, Combo, ComputerClosed, ComputerError, Direction, Frame, Layout, Point, Status, Window,
+)
 
 BUTTONS = {"left": 1, "middle": 2, "right": 3}
 SCROLL_BUTTONS = {"up": 4, "down": 5, "left": 6, "right": 7}
@@ -75,6 +78,9 @@ SOCKETS = Path("/tmp/.X11-unix")
 # How long a Linux desktop may take to start afresh: its programs end and start again, its home is copied back.
 AFRESH_SECONDS = 60
 AFRESH_POLL_SECONDS = 0.25
+
+# What a menu says of its window, and nothing else does.
+MENUS = ("_NET_WM_WINDOW_TYPE_POPUP_MENU", "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU", "_NET_WM_WINDOW_TYPE_MENU")
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +160,40 @@ def moved(point: Point | None, here: Point | None) -> list[str]:
     if point is None:
         return []
     return ["mousemove", *(["--sync"] if point != here else []), str(point[0]), str(point[1])]
+
+
+def read_layout(display: xlib.Display) -> Layout:
+    """The windows a display shows and a click can land on. A window manager puts each program's window in a frame of
+    its own: the frame is the one listed, and the program's the one in front."""
+    screen = display.screen()
+    root = screen.root
+    menus = {display.intern_atom(name) for name in MENUS}
+    kind = display.intern_atom("_NET_WM_WINDOW_TYPE")
+    windows, menu = [], None
+    for window in reversed(root.query_tree().children):  # listed back to front
+        try:
+            about = window.get_attributes()
+            if about.map_state != X.IsViewable or about.win_class != X.InputOutput:
+                continue
+            if not window.shape_get_rectangles(shape.SK.Input).rectangles:  # a compositor's overlay: clicks pass it
+                continue
+            at = window.get_geometry()
+            types = window.get_full_property(kind, X.AnyPropertyType)
+        except xerror.XError:  # closed meanwhile
+            continue
+        edge = 2 * at.border_width
+        windows.append(Window(window.id, (at.x, at.y, at.x + at.width + edge, at.y + at.height + edge)))
+        if menu is None and types is not None and menus.intersection(types.value):
+            menu = window.id
+    active = root.get_full_property(display.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType)
+    focus = display.get_input_focus().focus  # a window, or 0 for none and 1 for whichever the pointer is over
+    return Layout(
+        size=(screen.width_in_pixels, screen.height_in_pixels),
+        front=(active.value[0] if active is not None and len(active.value) else 0) or None,
+        focus=getattr(focus, "id", None),
+        menu=menu,
+        windows=tuple(windows),
+    )
 
 
 class ScreenChanges:
@@ -278,6 +318,16 @@ class X11Computer:
 
     async def image(self) -> Image.Image:
         return await asyncio.to_thread(self._capture)
+
+    async def layout(self) -> Layout | None:
+        try:
+            return read_layout(self._lasting())
+        except ComputerClosed:
+            raise
+        except Exception as error:  # e.g. the display restarted: reconnect on the next call
+            logger.debug("the display's windows could not be read: %s", error)
+            self._xtest = None
+            return None
 
     def _capture(self) -> Image.Image:
         self._open()
