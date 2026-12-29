@@ -412,6 +412,8 @@ def test_a_step_held_back_in_a_run_nobody_watches_is_shown_as_not_run():
 
     review = {"type": "review", "id": "c1", "allow": False, "reason": "No one asked for a second order"}
     assert line(review) == "      Auto review does not let it through: No one asked for a second order"
+    by_rule = line(review | {"rule": "reaches_others"})
+    assert by_rule == "      Auto review does not let it through (reaches others): No one asked for a second order"
     held = {"type": "decision", "id": "c1", "outcome": "held", "by": "auto", "note": "No one asked for a second order"}
     assert line(held) == "      Not run: nobody is watching this run to approve it."
     assert line({"type": "decision", "id": "c1", "outcome": "approved", "by": "auto", "note": "asked for"}) is None

@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from langchain_core.messages import ToolMessage
 from pydantic import ValidationError
 
-from computer_use.agent.review import Verdict
+from computer_use.agent.review import Verdict, why_kept
 from computer_use.agent.trajectory import Trajectory
 from computer_use.computers import ComputerError
 from computer_use.config import Approvals
@@ -127,7 +127,7 @@ class Confirmations:
         """Auto review did not let the step through and nobody is here to ask: it is not run, and the log keeps why,
         for the run's report."""
         self.held += 1
-        why = verdict.review.get("reason") or verdict.review.get("error", "")
+        why = why_kept(verdict.review)
         self.log.decision(call["id"], "held", why, "auto")
         return not_executed(call, held_back(self.held, MAX_HELD), "heldBack")
 

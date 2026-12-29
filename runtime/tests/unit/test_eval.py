@@ -911,7 +911,9 @@ def test_what_the_closing_script_leaves_open_goes_to_an_agent_run_with_the_defau
 def test_a_run_nobody_watches_is_started_that_way_and_its_held_steps_are_on_the_sheet(evaluator, monkeypatch, tmp_path):
     ways, held = [], [
         {"type": "start", "kind": "turn", "time": 1}, {"type": "review", "id": "c1", "allow": True, "time": 2},
-        {"type": "review", "id": "c2", "allow": False, "time": 3},
+        {"type": "review", "id": "c2", "allow": False, "rule": "not_asked", "time": 3},
+        {"type": "review", "id": "c3", "allow": False, "reason": "by an older reviewer", "time": 3},
+        {"type": "review", "id": "c4", "allow": False, "error": "no answer within 30 s", "time": 3},
         {"type": "decision", "id": "c2", "outcome": "held", "by": "auto", "note": "No one asked for a second order", "time": 3},
         {"type": "end", "stop_reason": "replied", "summary": "It has 95.", "cost": {"input": .01}, "time": 4},
     ]
@@ -928,9 +930,11 @@ def test_a_run_nobody_watches_is_started_that_way_and_its_held_steps_are_on_the_
     assert ways == ["ask", "report"]
     folder = next((tmp_path / "results").iterdir())
     row = json.loads((folder / "unwatched-count/1/result.json").read_text())
-    assert (row["approvals"], row["reviews"], row["held"]) == ("report", 2, ["No one asked for a second order"])
+    assert (row["approvals"], row["reviews"], row["held"]) == ("report", 4, ["No one asked for a second order"])
     sheet = (folder / "grade.md").read_text()
-    assert "Steps approved by: report; auto review looked at 2 and held back 1: No one asked for a second order" in sheet
+    assert "Steps approved by: report; auto review looked at 4 and held back 1: No one asked for a second order" in sheet
+    assert row["kept"] == {"not_asked": 1, "unnamed": 1, "error": 1}
+    assert "Rules that kept a step from auto review's pass: error 1, not_asked 1, unnamed 1" in sheet
     assert sheet.count("Steps approved by") == 1
 
 

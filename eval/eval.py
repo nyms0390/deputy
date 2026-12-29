@@ -644,7 +644,8 @@ def summarize(events: list[dict]) -> dict:
     """What the run's logs say: how it ended (its last turn's end), the desktop tasks the main agent handed over, what
     else the runtime noted (notes such as gone or stuck, and why actions were held back, such as taskLimit), and what
     it cost, every log's and its title's; None when any of those is unknown. And what auto review did: the steps it
-    looked at, and why it held each one back that it did, in a run nobody watches."""
+    looked at, the rule that kept each one it did not let through, and why it held each one back that it did, in a run
+    nobody watches."""
     kinds = {e.get("log"): e["kind"] for e in events if e["type"] == "start"}
     agents = {e.get("log"): e.get("agent") for e in events if e["type"] == "start" and e["kind"] == TASK}
     ends = [e for e in events if e["type"] == "end"]
@@ -678,6 +679,10 @@ def summarize(events: list[dict]) -> dict:
         "actions": count("action", False),
         "reviews": count("review", False),  # steps auto review looked at
         "held": [e.get("note") or "" for e in events if e["type"] == "decision" and e.get("outcome") == "held"],
+        # The rule that kept each step auto review did not let through, counted: "error" for a review that failed,
+        # "unnamed" for one by a version whose reviewer decided by itself and named no rule.
+        "kept": dict(Counter(e.get("rule") or ("error" if e.get("error") else "unnamed")
+                             for e in events if e["type"] == "review" and not e.get("allow"))),
         "seconds": round((end or events[-1])["time"] - events[0]["time"], 1) if events else None,
         "cost": round(sum(sum(cost.values()) for cost in costs), 5) if all(cost is not None for cost in costs) else None,
     }
@@ -885,6 +890,9 @@ def section(folder: Path, row: dict) -> str:
         held = row.get("held") or []
         lines.append(f"- Steps approved by: {row['approvals']}; auto review looked at {row.get('reviews')}"
                      + (f" and held back {len(held)}: " + "; ".join(why or "(no reason)" for why in held) if held else ""))
+        if row.get("kept"):
+            lines.append("- Rules that kept a step from auto review's pass: "
+                         + ", ".join(f"{rule} {count}" for rule, count in sorted(row["kept"].items())))
     if row.get("plans") is not None:
         lines.append(f"- Plans written: {row['plans']}")
     # Quoted, so a heading in the reply cannot start a section of the sheet.

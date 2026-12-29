@@ -175,8 +175,8 @@ export type Approval = {
   on?: string | null // the computer it is on, by name, while several are connected (approvalFor)
 }
 export type Decision = "approve" | "reject"
-// The user is asked every flagged step, or auto review first lets through those it judges not high risk and covered by
-// the user's words (agent/review.py).
+// The user is asked every flagged step, or auto review first lets through those its rules pass, from what its
+// reviewer reports of the step (agent/review.py).
 // What the page offers; a run nobody watches ("report") is started from the command line or the API.
 export type Approvals = "ask" | "auto"
 // How the user answered a step awaiting approval, as the run's log records it.
@@ -356,6 +356,7 @@ export type RunEvent = { time: number; task?: string } & (
       id: string
       allow: boolean
       reason?: string
+      rule?: string | null // the rule that kept it from passing (agent/review.py Rule); none when it passed
       error?: string // the review failed or took too long, so the user was asked
     }
   | {
