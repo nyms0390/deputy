@@ -168,9 +168,8 @@ class ComputerAgent(Subagent):
         reviewer = chosen(settings, MAIN_AGENT, agents)
 
         async def review(step: str, png: bytes | None) -> Verdict:
-            """Auto review by the main agent's model, of a step the agent flagged or, in a run nobody watches, of any
-            input step; a named delete or overwrite target must occur in the user's messages or the input the agent
-            sent."""
+            """Auto review by the main agent's model; a named delete or overwrite target must occur in the user's
+            messages or the input the agent sent."""
             sent = [message.text for message in told.read(SUBAGENT)]
             context = review_context(text, sent, await self.steps())
             sources = [*self.words(), *sent, *board.requests, *await self.records()]

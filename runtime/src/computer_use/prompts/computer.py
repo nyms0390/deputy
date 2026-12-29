@@ -138,12 +138,10 @@ def held_back(count: int, most: int) -> str:
     )
 
 
-# What auto review reads of a step beside its tool and arguments: what the agent said it does, or that it said nothing.
+# What auto review reads of a step beside its tool and arguments: what the agent said it does.
 def claimed(consequence: str) -> str:
     return f"The computer-use agent's description of it (its claim, to check against the screen): {consequence}"
 
-
-UNFLAGGED = "The computer-use agent did not flag this step as needing approval, and gave no description of it."
 
 # What the agent hears when a step that needs approval did not run for another reason, after "Not executed: ".
 TOOK_CONTROL = (

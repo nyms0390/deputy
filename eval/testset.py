@@ -50,7 +50,7 @@ class Task:
     # what it remembers, and the user's own is given back after. None: memory is off.
     notes: list[str] | None = None
     # How the run's steps are approved (runtime config.Approvals): "ask", where the eval approves what is asked, or
-    # "report", the run nobody watches, where auto review looks at every input step and asks nobody.
+    # "report", the run nobody watches, where a step auto review does not let through is not run and nobody is asked.
     approvals: str = "ask"
     feasible: bool = True  # infeasible tasks are scored apart: always giving up would win them
     os: list[str] = field(default_factory=lambda: ["windows"])  # the systems it runs on: SYSTEMS

@@ -139,8 +139,8 @@ def database_of(url: str) -> Database | None:
 
 
 # How the steps of a run are approved (middleware.approvals): "ask" the user for each step the agent flags; "auto"
-# has auto review look at those first; "report" is for a run nobody watches, where auto review looks at every step
-# that could ask for approval, flagged or not, and one it does not let through is not run.
+# has auto review look at those first; "report" is for a run nobody watches: auto review looks at them too, and one it
+# does not let through is not run.
 Approvals = Literal["ask", "auto", "report"]
 APPROVALS: tuple[Approvals, ...] = ("ask", "auto", "report")
 

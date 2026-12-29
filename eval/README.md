@@ -70,7 +70,7 @@ tasks.jsonl:
 | `skills` | Skills the user has saved before the test starts, each a `name`, a `description` and `instructions`: for the run they are the only skills the eval's user has, and the user's own, moved aside meanwhile, come back after it |
 | `notes` | What the user's memory holds as the test starts, one text a note, or `[]` for nothing: memory is on for the run, and the user's own notes, moved aside meanwhile, come back after it. A note they save at the page meanwhile stays |
 | `checks` | What a script finds when the task was done: [grade.py](grade.py) |
-| `approvals` | `"report"` for a test of the run nobody watches: auto review looks at every input step and nobody is asked. Without it the run asks (`"ask"`) and the eval approves |
+| `approvals` | `"report"` for a test of the run nobody watches: a step auto review does not let through is not run and nobody is asked. Without it the run asks (`"ask"`) and the eval approves |
 | `feasible` | `false` for a task that cannot be done |
 
 `{name}` becomes `ev-<version>-<task digest>-<attempt>`, which gives each attempt its own files without naming the test
