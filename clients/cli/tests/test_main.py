@@ -405,3 +405,24 @@ def test_a_skill_is_switched_off_switched_on_and_deleted_by_name(api, client, ca
     assert [request["body"] for request in api.sent("PATCH", "/api/skills/expenses")] == [{"off": True}, {"off": False}]
     assert len(api.sent("DELETE", "/api/skills/expenses")) == 1
     assert capsys.readouterr().out.splitlines() == ["Switched off expenses.", "Switched on expenses.", "Deleted expenses."]
+
+
+def test_a_step_held_back_in_a_run_nobody_watches_is_shown_as_not_run():
+    from computer_use_cli.render import line
+
+    review = {"type": "review", "id": "c1", "allow": False, "reason": "No one asked for a second order"}
+    assert line(review) == "      Auto review does not let it through: No one asked for a second order"
+    held = {"type": "decision", "id": "c1", "outcome": "held", "by": "auto", "note": "No one asked for a second order"}
+    assert line(held) == "      Not run: nobody is watching this run to approve it."
+    assert line({"type": "decision", "id": "c1", "outcome": "approved", "by": "auto", "note": "asked for"}) is None
+
+
+def test_run_passes_on_how_its_steps_are_approved(api, client):
+    api.on("POST", "/api/runs", 201, {"id": "r1", "thread": "r1"})
+    api.on("GET", "/api/runs/r1/events", raw=sse((0, START), (1, end()), ("done", {})))
+    quiet(api, logs=[{"id": "r1", "session": "r1"}])
+
+    cli.main(["run", "send the order", "--approvals", "report"], client)
+
+    (sent,) = api.sent("POST", "/api/runs")
+    assert sent["body"] == {"goal": "send the order", "approvals": "report"}

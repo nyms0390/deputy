@@ -24,7 +24,7 @@ NOTES = [
 
 RENDERS = [
     (main.start_task, (6, 2, [("computer", computer.ABOUT)])),
-    *[(computer.stopped, (reason, 40, 3)) for reason in ("replied", "step_limit", "error", *get_args(Stop))],
+    *[(computer.stopped, (reason, 40, 3, 3)) for reason in ("replied", "step_limit", "error", *get_args(Stop))],
     (computer.typed_on, (4,)),
     (notes.no_task_here, ("t9", 1)),
     (notes.no_action, ("t1", 3, [7, 9])),
@@ -33,6 +33,8 @@ RENDERS = [
     (computer.disconnected_for, ("Office PC", 3.2)),
     (computer.declined, (None,)),
     (computer.declined, ("not now",)),
+    (computer.held_back, (2, 3)),
+    (computer.claimed, ("sends the weekly report",)),
     (notes.turn_limit, (60,)),
     (notes.turn_limit_reached, (60,)),
     (review.review_context, ("Goal: open Notepad", ["stop after"], STEPS)),

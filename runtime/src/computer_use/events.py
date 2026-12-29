@@ -3,11 +3,11 @@
 from typing import Literal, TypedDict
 
 NoteCode = Literal[
-    "userControl", "controlReturned", "disconnected", "reconnected", "interrupted", "stuck", "declined", "gone",
+    "userControl", "controlReturned", "disconnected", "reconnected", "interrupted", "stuck", "declined", "held", "gone",
     "unusable", "runnerUnusable", "takeoverRequested", "goal", "memoryUsed",
 ]
 ActionReason = Literal[
-    "userControl", "userActed", "screenChanged", "disconnected", "declined", "tookControl", "batched",
+    "userControl", "userActed", "screenChanged", "disconnected", "declined", "heldBack", "tookControl", "batched",
     "unexplained", "earlierFailed", "desktopBusy", "taskLimit", "computerInUse", "tooManyTasks", "noTask",
     "desktopNotReset",
 ]

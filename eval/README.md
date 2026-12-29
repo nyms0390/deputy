@@ -70,6 +70,7 @@ tasks.jsonl:
 | `skills` | Skills the user has saved before the test starts, each a `name`, a `description` and `instructions`: for the run they are the only skills the eval's user has, and the user's own, moved aside meanwhile, come back after it |
 | `notes` | What the user's memory holds as the test starts, one text a note, or `[]` for nothing: memory is on for the run, and the user's own notes, moved aside meanwhile, come back after it. A note they save at the page meanwhile stays |
 | `checks` | What a script finds when the task was done: [grade.py](grade.py) |
+| `approvals` | `"report"` for a test of the run nobody watches: auto review looks at every input step and nobody is asked. Without it the run asks (`"ask"`) and the eval approves |
 | `feasible` | `false` for a task that cannot be done |
 
 `{name}` becomes `ev-<version>-<task digest>-<attempt>`, which gives each attempt its own files without naming the test
@@ -110,7 +111,7 @@ The setup runs in the container `computer-use-linux-vm-1`, which is the desktop 
 
 Close unrelated windows yourself before testing. If only the wallpaper changed, update the baseline with `eval/ev reset --accept`.
 
-Steps the agent asks approval for are approved automatically, and a run whose agent asks the user a question ends there, its question in the output. A run still going after 30 minutes is stopped.
+Steps the agent asks approval for are approved automatically; `--approvals auto` or `--approvals report` runs every test with auto review instead (with `report` nobody is asked, and the sheet says how many steps auto review looked at and why it held any back). A run whose agent asks the user a question ends there, its question in the output. A run still going after 30 minutes is stopped.
 
 Results go to `results/<version>/<task>/<attempt>/` (`result.json`, `start.png`, the run's log and screenshots
 as `computer-use export` writes them, and `end/`, what was read off the computer after it). See [versions and prompts](#versions-and-prompts) for how a version is named.

@@ -256,8 +256,8 @@ class Trajectory:
         self.search_prices[key] = price
 
     def decision(self, id: str, outcome: str, note: str = "", by: str = "") -> None:
-        """How the step `id` was answered: approved, declined (with what the user said), or took_control; `by` is "web",
-        "cli" or "auto" (with its reason as the note)."""
+        """How the step `id` was answered: approved, declined (with what the user said), took_control, or held (auto
+        review held it back with nobody to ask); `by` is "web", "cli" or "auto" (with its reason as the note)."""
         self._event("decision", None, id=id, outcome=outcome, note=note, by=by)
 
     async def model(self, message: AIMessage, agent: str | None = None, cut: bool = False) -> None:

@@ -103,6 +103,7 @@ def send(client: Client, goal: str, args: argparse.Namespace, thread: str | None
             goal, thread=thread, project=project, max_steps=args.max_steps,
             computers=[args.desktop] if args.desktop else None,
             agents=choices(args.main, args.computer), commands=not args.no_commands, attachments=attachments,
+            approvals=args.approvals,
         )
     except ApiError as error:
         if error.status == 0:
@@ -367,6 +368,11 @@ def build_parser() -> argparse.ArgumentParser:
                              help="the computer-use agent's model and effort")
         command.add_argument("--no-commands", action="store_true",
                              help="mouse and keyboard only: no commands run on the computer")
+        command.add_argument("--approvals", choices=("ask", "auto", "report"),
+                             help="how steps are approved: ask you for each step the agent flags (the default), auto "
+                                  "for auto review to look at those first, or report for a run nobody watches: auto "
+                                  "review looks at every step that could ask for approval, flagged or not, and one "
+                                  "it does not let through is not run")
         command.add_argument("--desktop", metavar="ID",
                              help="a saved computer the goal names, connected as a task needs it (default: none "
                                   "named; with several saved, the agent names one)")

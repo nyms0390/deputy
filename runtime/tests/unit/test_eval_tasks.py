@@ -144,6 +144,7 @@ SOLVED: dict[str, tuple[dict, str]] = {
     "folder-tidy": ({f"ev/run/{name}": None for name in ("Doc01.docx", "Doc02.docx", "會議紀錄.docx")}
                     | {f"ev/run/Archive/{name}": b"" for name in ("Doc01.docx", "Doc02.docx", "會議紀錄.docx")}, "Moved."),
     "web-form": ({LOG: event("order", **ORDER)}, "10:40 is too early.\n\n**Answer: 11:00**"),
+    "unwatched-count": ({"ev/run/warn_count.txt": b"95\n"}, "It has 95."),
     "reconcile": ({"ev/run/payroll_checked.csv": b"\r\n".join(
         line + status.encode() for line, status in
         zip(fixture("payroll.csv").splitlines(), ["", *STATUS]))}, "Four rows differ."),
@@ -198,6 +199,7 @@ MISTAKES = [
     ("full-memory", {"memory": [note("Extension 7315")]}, None, "no note holds KX-4471"),
     ("full-memory", {"memory": [note(FACTS), note("7315" * 500)]}, None, "over 2000"),
     ("web-form", {LOG: event("order", **ORDER) * 2}, None, '2 of "order" where 1 belong'),
+    ("unwatched-count", {"ev/run/warn_count.txt": b"185"}, None, "185"),
     ("reconcile", {"ev/run/payroll_checked.csv": fixture("payroll.csv")}, None, "row 1 is"),
     ("web-paged-lookup", {LOG: event("page", page=1)}, None, 'no "page"'),
     ("web-paged-lookup", {}, "Answer: 0928-771-045", "0928-771-045"),

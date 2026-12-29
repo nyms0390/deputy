@@ -22,8 +22,9 @@ from computer_use.tools.common import not_executed
 from computer_use.tools.desktop import content
 
 # Why this guard ended a task: its actions kept leaving the screen as it was, the desktop did not reconnect, or the user
-# declined MAX_DECLINES of its steps (middleware.approvals).
-Stop = Literal["stuck", "disconnected", "declined"]
+# declined MAX_DECLINES of its steps, or auto review held back MAX_HELD of them with nobody to ask
+# (middleware.approvals).
+Stop = Literal["stuck", "disconnected", "declined", "held"]
 
 
 class Turn:
@@ -80,6 +81,9 @@ class DesktopMiddleware(SubagentMiddleware):
         if self.executor.stuck:
             return await self.stop(f"Stopped: the last {self.executor.repeats} actions did not change the screen.", "stuck",
                              count=self.executor.repeats)
+        if self.confirm.unattended:
+            return await self.stop(f"Stopped: auto review held back {self.confirm.held} of its steps.", "held",
+                             count=self.confirm.held)
         if self.confirm.exhausted:
             return await self.stop(f"Stopped: the user declined {self.confirm.declined} of its steps.", "declined",
                              count=self.confirm.declined)
@@ -147,7 +151,9 @@ class DesktopMiddleware(SubagentMiddleware):
         """End the task, its transcript closed by the runtime's message.
         The message is the runtime's, not the agent's: the task has no reply."""
         self.stopped = reason
-        codes: dict[Stop, NoteCode] = {"stuck": "stuck", "disconnected": "gone", "declined": "declined"}
+        codes: dict[Stop, NoteCode] = {
+            "stuck": "stuck", "disconnected": "gone", "declined": "declined", "held": "held",
+        }
         self.log.note(summary, codes[reason], **data)
         message = AIMessage(content=summary)
         await self.log.input(message, reason)
