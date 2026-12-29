@@ -1,5 +1,5 @@
-"""Hold flagged input actions until the user or auto reviewer approves them; in a run nobody watches, every input
-action until the auto reviewer lets it through.
+"""Hold flagged input actions until the user or auto reviewer approves them; in a run nobody watches, until the auto
+reviewer lets them through.
 
 Approval covers one call; silence never approves. Flags are validated with the
 tool schema, and actions needing approval must be sent outside batches.
@@ -26,12 +26,11 @@ from computer_use.prompts.computer import (
     BATCHED,
     TOOK_CONTROL,
     UNEXPLAINED,
-    UNFLAGGED,
     claimed,
     declined,
     held_back,
 )
-from computer_use.prompts.review import BATCH_SCREEN, UNWATCHED
+from computer_use.prompts.review import UNWATCHED
 from computer_use.tools.common import confirmation, not_executed
 
 MAX_DECLINES = 3
@@ -42,8 +41,8 @@ MAX_HELD = MAX_DECLINES
 class Confirmations:
     """The steps of one task that ask for the user's approval, each held until they answer, or until auto review lets
     it through (`review`: the step and its marked screen in, a verdict out) where the user has it look first (`mode`,
-    asked as each step comes up). In a run nobody watches ("report") auto review looks at every step a tool of these
-    takes, flagged or not, and one it does not let through is not run: nobody is asked."""
+    asked as each step comes up). In a run nobody watches ("report") a step auto review does not let through is not
+    run: nobody is asked. A step the agent does not flag is held in no run."""
 
     def __init__(
         self,
@@ -90,9 +89,9 @@ class Confirmations:
                 args = schema.model_validate(call["args"]).model_dump()
         except (ValidationError, ValueError):
             return None
-        mode = self.mode()
         if not args["needs_confirmation"]:
-            return await self._unwatched(call, args) if mode == "report" else None
+            return None
+        mode = self.mode()
         if call["name"] == "computer_batch":
             return not_executed(call, BATCHED, "batched")
         consequence = " ".join((args["consequence"] or "").split())
@@ -124,13 +123,6 @@ class Confirmations:
         self.log.decision(call["id"], "declined", answer.note, answer.by)
         return not_executed(call, declined(answer.note), "declined")
 
-    async def _unwatched(self, call: dict, args: dict) -> ToolMessage | None:
-        """A step the agent did not flag, in a run nobody watches: auto review looks at it all the same, and it runs
-        only if let through. It then meets the checks every step meets (Executor), which a step the user had to wait
-        for is spared."""
-        verdict = await self._reviewed(call, UNFLAGGED, await self._marked(call["name"], args), "report")
-        return None if verdict.allow else self._held(call, verdict)
-
     def _held(self, call: dict, verdict: Verdict) -> ToolMessage:
         """Auto review did not let the step through and nobody is here to ask: it is not run, and the log keeps why,
         for the run's report."""
@@ -140,14 +132,9 @@ class Confirmations:
         return not_executed(call, held_back(self.held, MAX_HELD), "heldBack")
 
     async def _reviewed(self, call: dict, said: str, png: bytes | None, mode: Approvals) -> Verdict:
-        """Auto review's verdict on the call, logged. It reads what the agent `said` of the step, and what the step's
-        arguments and screen do not show: that a batch's screen is from before its first action, and that nobody is
-        there to ask."""
-        facts = [said]
-        if call["name"] == "computer_batch":
-            facts.append(BATCH_SCREEN)
-        if mode == "report":
-            facts.append(UNWATCHED)
+        """Auto review's verdict on the call, logged. It reads what the agent `said` of the step and, in a run nobody
+        watches, that nobody is there to ask."""
+        facts = [said, UNWATCHED] if mode == "report" else [said]
         step = f"{call['name']} {json.dumps(shown_args(call['args']), ensure_ascii=False)}\n" + "\n".join(facts)
         verdict = await self.review(step, png)
         self.log.review(call["id"], verdict.allow, verdict.review)
@@ -155,8 +142,7 @@ class Confirmations:
 
     async def _marked(self, name: str, args: dict) -> bytes | None:
         """The screen the agent decided from, where the step acts marked: its points, or the pointer for a click without
-        one. Keys go wherever the focus is, so they mark nothing,
-        and neither does a batch or a tool that takes no point."""
+        one. Keys go wherever the focus is, so they mark nothing."""
         shown = await self.executor.shown()
         if shown is None:
             return None

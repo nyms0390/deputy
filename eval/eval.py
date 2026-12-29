@@ -1028,7 +1028,7 @@ def main() -> None:
                          "container's settings)")
     run.add_argument("--approvals", choices=("ask", "auto", "report"),
                      help="how every run's steps are approved (default: each test's own, mostly ask, where the eval "
-                          "approves what is asked; report asks nobody: auto review looks at every input step)")
+                          "approves what is asked; report asks nobody: a step auto review does not let through is not run)")
     run.add_argument("--note", help="what this version changes, as the report names it (kept until another is given)")
     serve = sub.add_parser("serve", help="serve a version on the eval's port until Ctrl-C, to try it by hand")
     serve.add_argument("--version", help='a git ref (default: "worktree", the working tree as it is)')

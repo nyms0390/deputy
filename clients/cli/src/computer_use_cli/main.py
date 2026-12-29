@@ -371,8 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--approvals", choices=("ask", "auto", "report"),
                              help="how steps are approved: ask you for each step the agent flags (the default), auto "
                                   "for auto review to look at those first, or report for a run nobody watches: auto "
-                                  "review looks at every step that could ask for approval, flagged or not, and one "
-                                  "it does not let through is not run")
+                                  "review looks at them too, and one it does not let through is not run")
         command.add_argument("--desktop", metavar="ID",
                              help="a saved computer the goal names, connected as a task needs it (default: none "
                                   "named; with several saved, the agent names one)")

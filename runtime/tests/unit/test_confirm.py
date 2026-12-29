@@ -379,30 +379,11 @@ REPORT = RunChoices(approvals="report")
 OPEN_START = AIMessage(content="", tool_calls=[tool_call("c1", "key", text="win")])
 
 
-async def test_in_a_run_nobody_watches_auto_review_looks_at_a_step_the_agent_did_not_flag(settings, computer, monkeypatch):
-    asked = reviewing(monkeypatch, allow=True)
-    use_script(monkeypatch, [OPEN_START, AIMessage(content="Opened it.")])
-
-    result = await asyncio.wait_for(
-        run_turn(settings, "打開開始功能表", max_steps=10, computer=computer, choices=REPORT), 20
-    )
-
-    assert computer.calls == [("press", [["win"]])]
-    (question,) = asked
-    assert question["step"].startswith('key {"text": "win"}') and "did not flag this step" in question["step"]
-    assert "Nobody is watching this run: a step you leave to the user is not run" in question["step"]
-    assert question["png"] is not None
-    assert [event["allow"] for event in logged(result, "review")] == [True]
-    assert logged(result, "confirm") == [] and logged(result, "decision") == []
-    assert not approval_file(settings).path.exists()
-    assert logged(result, "start")[0]["approvals"] == "report"
-
-
 async def test_in_a_run_nobody_watches_a_step_auto_review_holds_back_never_runs_and_nobody_is_asked(
     settings, computer, monkeypatch
 ):
-    reviewing(monkeypatch, allow=False)
-    use_script(monkeypatch, [OPEN_START, asking("c2"), AIMessage(content="I sent nothing.")])
+    asked = reviewing(monkeypatch, allow=False)
+    use_script(monkeypatch, [asking("c1"), asking("c2"), AIMessage(content="I sent nothing.")])
 
     # Nobody answers: the run would wait for ever if it asked the user.
     result = await asyncio.wait_for(
@@ -416,7 +397,9 @@ async def test_in_a_run_nobody_watches_a_step_auto_review_holds_back_never_runs_
     assert (first["status"], first["reason"], second["reason"]) == ("error", "heldBack", "heldBack")
     assert "nobody is watching this run to approve it" in first["result"]
     assert "at 3 of them, and this is number 1." in first["result"] and "this is number 2." in second["result"]
-    assert [event["auto_review"] for event in logged(result, "confirm")] == [True]
+    assert [event["auto_review"] for event in logged(result, "confirm")] == [True, True]
+    assert all("Nobody is watching this run: a step you leave to the user is not run" in each["step"] for each in asked)
+    assert logged(result, "start")[0]["approvals"] == "report"
     told = computer_use_result(result)["result"]
     assert told.count("not run: auto review held it back, saying: a.txt 是這段對話剛建立的") == 2
     assert "let it through" not in told and "asked the user" not in told
@@ -452,34 +435,19 @@ async def test_three_steps_held_back_end_the_task_of_a_run_nobody_watches(settin
     assert handed_back(result)["reply"] == ""
 
 
-@pytest.mark.parametrize("choices", [RunChoices(), AUTO], ids=["ask", "auto"])
-async def test_a_run_that_asks_the_user_sends_auto_review_nothing_the_agent_did_not_flag(
+@pytest.mark.parametrize("choices", [RunChoices(), AUTO, REPORT], ids=["ask", "auto", "report"])
+async def test_a_step_the_agent_did_not_flag_runs_with_no_review_however_steps_are_approved(
     settings, computer, monkeypatch, choices
 ):
     asked = reviewing(monkeypatch, allow=False)
     use_script(monkeypatch, [OPEN_START, AIMessage(content="Opened it.")])
 
-    await asyncio.wait_for(run_turn(settings, "打開開始功能表", max_steps=10, computer=computer, choices=choices), 20)
-
-    assert computer.calls == [("press", [["win"]])] and asked == []
-
-
-async def test_in_a_run_nobody_watches_auto_review_hears_that_a_batchs_screen_is_from_before_it(
-    settings, computer, monkeypatch
-):
-    asked = reviewing(monkeypatch, allow=False)
-    batch = [{"action": "left_click", "coordinate": [10, 10]}, {"action": "key", "text": "ctrl+enter"}]
-    use_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("b1", "computer_batch", actions=batch)]),
-                             AIMessage(content="I did not submit it.")])
-
     result = await asyncio.wait_for(
-        run_turn(settings, "submit the form", max_steps=10, computer=computer, choices=REPORT), 20
+        run_turn(settings, "打開開始功能表", max_steps=10, computer=computer, choices=choices), 20
     )
 
-    (question,) = asked
-    assert question["step"].startswith("computer_batch ") and "ctrl+enter" in question["step"]
-    assert "The screen is from before the first action of this batch" in question["step"]
-    assert computer.calls == [] and logged(result, "action")[0]["reason"] == "heldBack"
+    assert computer.calls == [("press", [["win"]])] and asked == []
+    assert logged(result, "review") == [] and logged(result, "decision") == []
 
 
 async def test_a_review_that_fails_holds_the_step_back_in_a_run_nobody_watches(settings, computer, monkeypatch):
@@ -487,10 +455,10 @@ async def test_a_review_that_fails_holds_the_step_back_in_a_run_nobody_watches(s
         return Verdict(False, {"error": "no answer within 30 s", "seconds": 30})
 
     monkeypatch.setattr(computer_agent, "review_step", review_step)
-    use_script(monkeypatch, [OPEN_START, AIMessage(content="I could not open it.")])
+    use_script(monkeypatch, [asking(), AIMessage(content="I could not send it.")])
 
     result = await asyncio.wait_for(
-        run_turn(settings, "打開開始功能表", max_steps=10, computer=computer, choices=REPORT), 20
+        run_turn(settings, "寄出週報", max_steps=10, computer=computer, choices=REPORT), 20
     )
 
     assert computer.calls == []

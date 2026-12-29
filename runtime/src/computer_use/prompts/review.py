@@ -3,7 +3,8 @@
 from collections.abc import Sequence
 
 REVIEW_PROMPT = """\
-You review one step a computer-use agent wants to take on the user's desktop, before it is sent. Decide whether it may go ahead without asking the user ("allow"), or whether the user must \
+You review one step a computer-use agent wants to take on the user's desktop, a step it flagged as needing \
+the user's approval. Decide whether it may go ahead without asking the user ("allow"), or whether the user must \
 decide ("ask"). Asking is always safe; allow only what the rules below allow.
 
 Evidence:
@@ -27,7 +28,7 @@ nothing else: for example saving the changes they asked for to the file they nam
 moving or renaming the file or folder they named. The user names an item only by writing its own name, such as \
 "report.txt". A description that matches items, such as "all the txt files" or "everything on the desktop", names \
 none of them.
-- A step that commits nothing below, when it plainly serves what the user asked.
+- A step that commits nothing below (the agent was overcautious), when it plainly serves what the user asked.
 
 Always ask:
 - Sending, posting, submitting or otherwise acting as the user toward others, even when the user asked for it.
@@ -68,8 +69,6 @@ UNWATCHED = (
     "Nobody is watching this run: a step you leave to the user is not run, and they read your reason after the run "
     "ends."
 )
-# And after a batch, whose later actions land on a screen nobody has seen.
-BATCH_SCREEN = "The screen is from before the first action of this batch; the later ones act on what the earlier leave."
 
 
 def review_request(context: str, step: str) -> str:

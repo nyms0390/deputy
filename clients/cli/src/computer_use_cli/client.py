@@ -167,8 +167,7 @@ class Client:
         run, so one sent while its conversation works is turned away (409). `memory` says whether the run may `learn` and
         `use` what it remembers of the user; without it, neither. `approvals` says how its steps are approved: "ask" the
         user for each step the agent flags (the runtime's default), "auto" for auto review to look at those first, or
-        "report" for a run nobody watches, where auto review looks at every step that could ask for approval and one it does
-        not let through is not run."""
+        "report" for a run nobody watches, where auto review looks at them too and one it does not let through is not run."""
         body: dict = {"goal": goal}
         if not commands:
             body["commands"] = False
