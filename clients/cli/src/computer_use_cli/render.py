@@ -63,7 +63,8 @@ def line(event: dict) -> str | None:
             )
         case "review":
             verdict = "lets it through" if event["allow"] else "does not let it through"
-            return f"      Auto review {verdict}: {event.get('reason') or event.get('error', '')}"
+            rule = f" ({event['rule'].replace('_', ' ')})" if event.get("rule") else ""
+            return f"      Auto review {verdict}{rule}: {event.get('reason') or event.get('error', '')}"
         case "decision" if event.get("outcome") == "held":
             return f"      {DECIDED['held']}"
         case "decision" if event.get("by") != "auto":

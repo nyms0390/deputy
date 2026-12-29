@@ -25,7 +25,7 @@ SYSTEM_PROMPTS = {
     "prompts/main.py MAIN_PROMPT": 310,
     "prompts/computer.py RULES": 520,
     "prompts/memory.py RECALLED": 51,
-    "prompts/review.py REVIEW_PROMPT": 705,
+    "prompts/review.py REVIEW_PROMPT": 404,
     "prompts/title.py TITLE_PROMPT": 133,
     "prompts/skills.py SKILLS": 17,
 }
@@ -47,8 +47,9 @@ SPELLED = {
 # Rule 7: names of model providers and their models, which no model-facing text names.
 PROVIDERS = re.compile(r"\b(openai|anthropic|claude|gpt|gemini|azure|foundry|mistral|llama|codex|chatgpt)\b", re.I)
 
-# Rule 9: the steps that need the user's approval, which computer.RULES and review.REVIEW_PROMPT both list. Each
-# phrase names one item; every item of either list holds one of them, and each phrase is in both lists.
+# Rule 9: the steps that need the user's approval, which computer.RULES lists for the agent that flags them. Each
+# phrase names one item, and every item of the list holds one of them. Auto review has no such list: its rules are
+# code (agent/review.py held_by), over the facts the reviewer reports.
 APPROVAL_STEPS = [
     "acting as the user toward others",
     "buying or paying",
@@ -77,8 +78,8 @@ KNOWN = {
         "prompts/computer.py RULES + tools/desktop.py ConsequenceArg",  # how to word consequence
         "prompts/computer.py RULES + prompts/computer.py BATCHED",  # an approval step goes in a call of its own
     },
-    # Rule 9: an item in one list only. Passwords: the computer-use agent hears of them in request_takeover.
-    "approval": {"review.REVIEW_PROMPT: Typing passwords or sign-in codes, which the user types themselves"},
+    # Rule 9: an approval step computer.RULES leaves out, or an item of its list that is none of them.
+    "approval": set(),
 }
 
 
@@ -179,8 +180,7 @@ def test_limits_come_from_their_constants():
 
 def test_system_prompts_say_nothing_said_elsewhere():
     """Rule 3: what holds on every turn is in the system prompt, and a tool's or an event's facts in its description
-    or note, each once. The approval lists two agents share (rule 9) are exempt."""
-    shared = {"prompts/computer.py RULES", "prompts/review.py REVIEW_PROMPT"}
+    or note, each once."""
     runs = defaultdict(set)
     for text in TEXTS:
         each = words(text.text)
@@ -189,7 +189,7 @@ def test_system_prompts_say_nothing_said_elsewhere():
     found = set()
     for places in runs.values():
         for prompt in sorted(places & set(SYSTEM_PROMPTS)):
-            found.update(f"{prompt} + {other}" for other in places - {prompt} if {prompt, other} != shared)
+            found.update(f"{prompt} + {other}" for other in places - {prompt})
     assert_known("repeated", found)
 
 
@@ -210,32 +210,30 @@ def test_no_provider_is_named():
     assert not named
 
 
-def approval_items(prompt: str) -> list[str]:
-    """The items of the approval lists in computer.RULES or review.REVIEW_PROMPT: the text between each list's
-    anchors, split at semicolons and bullets."""
-    anchors = {
-        "computer": [("since they have not seen this exact step: ", ".\n"),
-                     ("does not ask for that very step: ", ". Saving")],
-        "review": [("Always ask:\n", "\n- Anything that follows")],
-    }[prompt]
-    text = {"computer": computer.RULES, "review": review.REVIEW_PROMPT}[prompt]
+def approval_items() -> list[str]:
+    """The items of the approval list in computer.RULES: the text between its anchors, split at semicolons."""
+    anchors = [("since they have not seen this exact step: ", ".\n"), ("does not ask for that very step: ", ". Saving")]
     items = []
     for start, end in anchors:
-        assert start in text and end in text, f"the anchors of {prompt}'s list moved: {start!r}, {end!r}"
-        part = text.split(start, 1)[1].split(end, 1)[0]
-        part = part.replace("Unless the user's own words ask for that very step, done to what they name:", ";")
-        items += [item.strip(" -.\n") for item in re.split(r";|\n- ", part) if item.strip(" -.\n")]
+        assert start in computer.RULES and end in computer.RULES, f"the anchors of the list moved: {start!r}, {end!r}"
+        part = computer.RULES.split(start, 1)[1].split(end, 1)[0]
+        items += [item.strip(" -.\n") for item in part.split(";") if item.strip(" -.\n")]
     return items
 
 
-def test_the_approval_lists_match_item_by_item():
-    """Rule 9: the steps the computer-use agent flags and those auto review always asks about are the same list."""
-    lists = {prompt: approval_items(prompt) for prompt in ("computer", "review")}
-    joined = {prompt: " ".join(" ".join(items).lower().split()) for prompt, items in lists.items()}
-    found = {f"{prompt}: missing {phrase}" for prompt in lists for phrase in APPROVAL_STEPS if phrase not in joined[prompt]}
-    prefix = {"computer": "computer.RULES", "review": "review.REVIEW_PROMPT"}
+def test_the_agent_is_told_every_step_that_needs_approval():
+    """Rule 9: the computer-use agent's list of the steps it flags holds each of them, and nothing else."""
+    items = approval_items()
+    joined = " ".join(" ".join(items).lower().split())
+    found = {f"computer.RULES: missing {phrase}" for phrase in APPROVAL_STEPS if phrase not in joined}
     found |= {
-        f"{prefix[prompt]}: {item}" for prompt, items in lists.items() for item in items
+        f"computer.RULES: {item}" for item in items
         if not any(phrase in " ".join(item.lower().split()) for phrase in APPROVAL_STEPS)
     }
     assert_known("approval", found)
+
+
+def test_auto_reviews_prompt_decides_nothing():
+    """The reviewer reports facts and code applies the rules, so its prompt holds no list of what to allow or ask."""
+    lowered = review.REVIEW_PROMPT.lower()
+    assert not [word for word in ("allow only", "always ask", "decide whether", "you must", "never") if word in lowered]

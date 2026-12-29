@@ -168,12 +168,13 @@ class ComputerAgent(Subagent):
         reviewer = chosen(settings, MAIN_AGENT, agents)
 
         async def review(step: str, png: bytes | None) -> Verdict:
-            """Auto review by the main agent's model; a named delete or overwrite target must occur in the user's
-            messages or the input the agent sent."""
+            """Auto review by the main agent's model; the words it quotes as the user's must be in the user's messages,
+            and a target it names in them or in the input the agent sent."""
             sent = [message.text for message in told.read(SUBAGENT)]
             context = review_context(text, sent, await self.steps())
-            sources = [*self.words(), *sent, *board.requests, *await self.records()]
-            return await review_step(build_chat_model(reviewer, settings), context, step, png, sources)
+            # Not `sent`: it opens with the main agent's own words. What the user said since is in words() too.
+            said = [*self.words(), *board.requests]
+            return await review_step(build_chat_model(reviewer, settings), context, step, png, said, await self.records())
 
         layout = partial(host_layout, self.windows) if self.windows is not None else None
         executor = Executor(self.computer, self.control, self.judge, layout)  # fresh for each task, so nothing carries over

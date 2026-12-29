@@ -232,9 +232,9 @@ def reviewing(monkeypatch, allow: bool, usage: dict | None = None) -> list[dict]
     """Auto review answers every step with `allow`, by a stand-in for the reviewer; returns what it was asked."""
     asked = []
 
-    async def review_step(model, context, step, png, sources):
-        asked.append({"context": context, "step": step, "png": png, "sources": sources})
-        return Verdict(allow, {"risk": "low", "authorization": "high", "decision": "allow" if allow else "ask",
+    async def review_step(model, context, step, png, said, records):
+        asked.append({"context": context, "step": step, "png": png, "said": said, "records": records})
+        return Verdict(allow, {"rule": None if allow else "not_asked",
                                "reason": "a.txt 是這段對話剛建立的", "seconds": 0.1, "usage": usage or {}})
 
     monkeypatch.setattr(computer_agent, "review_step", review_step)
@@ -242,6 +242,8 @@ def reviewing(monkeypatch, allow: bool, usage: dict | None = None) -> list[dict]
 
 
 AUTO = RunChoices(approvals="auto")
+# What the log keeps of a step held back: what the reviewer said it does, then the rule that kept it.
+HELD_WHY = "a.txt 是這段對話剛建立的 Kept because the user's words do not ask for it."
 
 
 async def test_auto_review_counts_what_the_user_sends_during_the_task_as_their_words(settings, computer, monkeypatch):
@@ -264,7 +266,7 @@ async def test_auto_review_counts_what_the_user_sends_during_the_task_as_their_w
     )
 
     (question,) = asked
-    assert "也刪掉桌面的 a.txt" in question["sources"]
+    assert "也刪掉桌面的 a.txt" in question["said"]
     assert "What the main agent told it during this task, with the user's words:" in question["context"]
     assert "- 也刪掉桌面的 a.txt" in question["context"]
 
@@ -290,7 +292,7 @@ async def test_with_auto_review_on_a_step_it_lets_through_goes_ahead_without_the
     (question,) = asked
     assert "建立 a.txt 再刪掉" in question["context"] and "The actions of this task so far" in question["context"]
     assert question["step"].startswith('key {"text": "Delete"') and "刪到資源回收筒" in question["step"]
-    assert question["sources"][0] == "建立 a.txt 再刪掉"
+    assert question["said"][0] == "建立 a.txt 再刪掉"
     assert "auto review let it through: 把桌面上的 a.txt 刪到資源回收筒" in computer_use_result(result)["result"]
 
 
@@ -330,10 +332,10 @@ async def test_auto_review_turned_off_while_a_run_works_asks_the_user_from_its_n
 ):
     looking, turned_off = asyncio.Event(), asyncio.Event()
 
-    async def review_step(model, context, step, png, sources):  # the user turns it off while it looks at the first
+    async def review_step(model, context, step, png, said, records):  # the user turns it off while it looks at the first
         looking.set()
         await turned_off.wait()
-        return Verdict(True, {"risk": "low", "authorization": "high", "decision": "allow", "reason": "使用者要求的",
+        return Verdict(True, {"rule": None, "reason": "使用者要求的",
                               "seconds": 0.1, "usage": {}})
 
     monkeypatch.setattr(computer_agent, "review_step", review_step)
@@ -392,16 +394,16 @@ async def test_in_a_run_nobody_watches_a_step_auto_review_holds_back_never_runs_
 
     assert computer.calls == [] and not approval_file(settings).path.exists()
     decisions = logged(result, "decision")
-    assert [(each["outcome"], each["by"], each["note"]) for each in decisions] == [("held", "auto", "a.txt 是這段對話剛建立的")] * 2
+    assert [(each["outcome"], each["by"], each["note"]) for each in decisions] == [("held", "auto", HELD_WHY)] * 2
     first, second = logged(result, "action")
     assert (first["status"], first["reason"], second["reason"]) == ("error", "heldBack", "heldBack")
     assert "nobody is watching this run to approve it" in first["result"]
     assert "at 3 of them, and this is number 1." in first["result"] and "this is number 2." in second["result"]
     assert [event["auto_review"] for event in logged(result, "confirm")] == [True, True]
-    assert all("Nobody is watching this run: a step you leave to the user is not run" in each["step"] for each in asked)
+    assert all("Nobody is watching this run: a step that waits for the user is not run" in each["step"] for each in asked)
     assert logged(result, "start")[0]["approvals"] == "report"
     told = computer_use_result(result)["result"]
-    assert told.count("not run: auto review held it back, saying: a.txt 是這段對話剛建立的") == 2
+    assert told.count(f"not run: auto review held it back, saying: {HELD_WHY}") == 2
     assert "let it through" not in told and "asked the user" not in told
     assert handed_back(result)["reply"] == "I sent nothing."
 
@@ -451,7 +453,7 @@ async def test_a_step_the_agent_did_not_flag_runs_with_no_review_however_steps_a
 
 
 async def test_a_review_that_fails_holds_the_step_back_in_a_run_nobody_watches(settings, computer, monkeypatch):
-    async def review_step(model, context, step, png, sources):
+    async def review_step(model, context, step, png, said, records):
         return Verdict(False, {"error": "no answer within 30 s", "seconds": 30})
 
     monkeypatch.setattr(computer_agent, "review_step", review_step)
