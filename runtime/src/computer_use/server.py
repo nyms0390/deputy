@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import io
 import json
+import math
 import re
 import traceback
 from dataclasses import asdict
@@ -26,12 +27,13 @@ from starlette.routing import Route
 from computer_use.agent.background import LIMIT, OWNER
 from computer_use.agent.main_agent import SUBAGENTS, run_turn
 from computer_use.auth import Authenticate, build_authenticator
-from computer_use.agent.models import MAIN_AGENT, efforts, named, offered, starting, unavailable
+from computer_use.agent.models import MAIN_AGENT, chosen, efforts, named, offered, starting, unavailable
+from computer_use.agent.catalog import MODELS
 from computer_use.agent.title import MAX_CHARS, Titles, title_model
 from computer_use.adapters import (
     build_code_runner, build_desktops, build_screen_judge, build_stores, build_text_reader,
 )
-from computer_use.config import APPROVALS, FOLLOW, RunChoices, Settings
+from computer_use.config import APPROVALS, FOLLOW, Budget, RunChoices, Settings
 from computer_use.desktop.keepawake import KeepAwake
 from computer_use.desktop.release import Releaser
 from computer_use.desktop.routes import desktop_routes
@@ -88,6 +90,9 @@ async def file_of(runs: Runs, run: str, name: str) -> bytes:
     except FileNotFoundError:
         raise HTTPException(404, "no such file") from None
 
+
+# The most model calls a run's budget may have: a slip in a script is turned away rather than billed.
+MAX_BUDGET_CALLS = 2000
 
 AGENTS = (MAIN_AGENT, *(each.agent for each in SUBAGENTS))
 
@@ -269,6 +274,23 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             raise HTTPException(400, "max_steps must be a whole number from 1 to 200")
         return steps
 
+    def budget_of(data: dict, choices: RunChoices) -> Budget | None:
+        """What the run may use in all, as the message gives it; None to leave it to the limits of a turn and a task."""
+        given = data.get("budget")
+        if given is None:
+            return None
+        calls, cost = (given.get("calls"), given.get("cost")) if isinstance(given, dict) else (None, None)
+        if type(calls) is not int or not 1 <= calls <= MAX_BUDGET_CALLS or set(given) - {"calls", "cost"}:
+            raise HTTPException(400, f"budget must say calls, a whole number from 1 to {MAX_BUDGET_CALLS}, and may say cost")
+        if cost is None:
+            return Budget(calls)
+        if type(cost) not in (int, float) or not 0 < cost < math.inf:
+            raise HTTPException(400, "budget's cost must be US dollars above 0")
+        models = dict.fromkeys(chosen(settings, agent, choices.agents).model for agent in AGENTS)
+        if unpriced := [each for each in models if each not in MODELS]:
+            raise HTTPException(400, f"budget's cost cannot be kept: no known price for {', '.join(unpriced)}")
+        return Budget(calls, cost)
+
     async def status(request: Request) -> JSONResponse:
         return JSONResponse({
             # The runtime keeps no user's choices: the page works out what each agent will use from these and sends it.
@@ -399,11 +421,11 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
                 return JSONResponse({"id": run, "thread": thread, "message": message.id}, 202)
         # A message that continues a conversation stays in the conversation's own project.
         project = None if thread is not None else await project_of(request, data)
-        steps = steps_of(data)
+        steps, budget = steps_of(data), budget_of(data, choices)
         try:
             run = await runner.start(
                 goal, steps, thread=thread, computers=computers,
-                choices=choices, project=project, user=me(request), media=media,
+                choices=choices, project=project, user=me(request), media=media, budget=budget,
                 # The run keeps its own copies; until it has, and for a message turned away, the uploads stay.
                 kept=partial(uploads.delete, me(request), attached),
             )

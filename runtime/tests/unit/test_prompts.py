@@ -23,7 +23,7 @@ NOTES = [
 ]
 
 RENDERS = [
-    (main.start_task, (6, 2, [("computer", computer.ABOUT)])),
+    *[(main.start_task, (6, rounds, [("computer", computer.ABOUT)])) for rounds in (2, None)],
     *[(computer.stopped, (reason, 40, 3, 3)) for reason in ("replied", "step_limit", "error", *get_args(Stop))],
     (computer.typed_on, (4,)),
     (notes.no_task_here, ("t9", 1)),
@@ -37,6 +37,10 @@ RENDERS = [
     (computer.claimed, ("sends the weekly report",)),
     (notes.turn_limit, (60,)),
     (notes.turn_limit_reached, (60,)),
+    *[(notes.run_budget, (400, cost)) for cost in (None, 5.0)],
+    *[(notes.run_used, (130, 400, 1.234, cost)) for cost in (None, 5.0)],
+    (notes.run_budget_reached, (notes.run_used(400, 400, 0, None),)),
+    (notes.task_in_run, (notes.run_used(130, 400, 0, None),)),
     (review.review_context, ("Goal: open Notepad", ["stop after"], STEPS)),
     (review.review_request, ("Goal: open Notepad", "press Delete")),
     (notes.started, ("t1",)),
@@ -87,7 +91,7 @@ RENDERS = [
     (notes.today, ("Asia/Taipei",)),
     (notes.today, (None,)),
     *[(notes.memory_used, (count,)) for count in (1, 2)],
-    *[(notes.stopped, (reason, 40)) for reason in ("replied", "step_limit")],
+    *[(notes.stopped, (reason, 40)) for reason in ("replied", "step_limit", "run_budget")],
     (notes.report, ("computer-use agent", "it replied", "Done.", STEPS, "The screen now.")),
     (memory.remember, (2000,)),
     *[(memory.line, (note,)) for note in NOTES],

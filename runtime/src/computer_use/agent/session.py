@@ -12,11 +12,12 @@ from dataclasses import dataclass
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 
-from computer_use.agent.background import STOPPED_BY, Background, Job, Pick, runtime_message
+from computer_use.agent.background import ROUNDS_PER_STEP, STOPPED_BY, Background, Job, Pick, runtime_message
 from computer_use.agent.handover import SessionMemory, task_tool
 from computer_use.agent.blackboard import Blackboard
 from computer_use.agent.history import Earlier, load_conversation
 from computer_use.agent.inbox import Inbox
+from computer_use.agent.spending import Spending
 from computer_use.agent.subagent import MakeAgent, Result, Subagent
 from computer_use.agent.trajectory import MAIN, Trajectory
 from computer_use.config import RunChoices
@@ -35,6 +36,7 @@ from computer_use.tools.tasks import handover_tools
 
 
 COMPUTERS = "computers"  # the runtime's list of the user's computers, in the conversation
+RUN_USED = "run_used"  # what the run has used of its budget, as a later turn begins
 
 def unanswered(messages: list[BaseMessage]) -> list[ToolMessage]:
     """Results for the tool calls a stopped turn left without one, saying the outcome is unknown. Model APIs reject a
@@ -107,7 +109,8 @@ class Session:
     log, begun by the caller; `resources` pick what an agent's tasks hold while they run, by the agent's name.
     `computers` lists the user's computers while there are several to name, which each turn tells when it changed.
     `max_calls`: the model calls one turn may make; the main agent is told the number, and a turn that uses them ends
-    with a reply in words (middleware.chat.ReplyAtLimit)."""
+    with a reply in words (middleware.chat.ReplyAtLimit). `spending`, in a run with a budget: that bounds the run in
+    place of `max_calls` and of the rounds of hand-overs."""
 
     def __init__(
         self, main_agent: MainAgent, *, first: Trajectory, thread: str, agents: dict[type[Subagent], MakeAgent],
@@ -115,6 +118,7 @@ class Session:
         inbox: Inbox, draft: Draft, choices: RunChoices, models: tuple[str, str], memory: SessionMemory | None,
         project: str | None, watch: str, background: Background, blackboard: Blackboard,
         computers: Callable[[], Awaitable[str | None]] | None = None, extra_tools: Sequence = (), max_calls: int,
+        spending: Spending | None = None,
     ):
         self.main_agent, self.thread, self.agents, self.watch = main_agent, thread, agents, watch
         self.resources, self.named, self.inbox, self.draft = resources, named, inbox, draft
@@ -125,8 +129,15 @@ class Session:
         self.background, self.blackboard = background, blackboard
         background.on_task = self.task_changed
         self.max_calls = max_calls
-        # Fixed while the session works, appended after the rules: the date and the turn's limit.
-        self.date = f"{notes.today(choices.timezone)}\n\n{notes.turn_limit(max_calls)}"
+        self.spending = spending
+        if spending is not None:
+            spending.follow(first)
+            inbox.held = lambda: spending.spent  # no tool would run for a message read then; the next run can act on it
+            self.max_calls = spending.budget.calls  # the most one turn could make
+        limit = (notes.run_budget(spending.budget.calls, spending.budget.cost) if spending is not None
+                 else notes.turn_limit(max_calls))
+        # Fixed while the session works, appended after the rules: the date and the turn's or the run's limit.
+        self.date = f"{notes.today(choices.timezone)}\n\n{limit}"
         self.idle: set[str] = set()  # replies the main agent wrote while no task ran, whose hand-overs count
         self.messages: list[BaseMessage] = []
         self.tools: list = []
@@ -205,7 +216,8 @@ class Session:
         tasks = [task_tool(kind, make, self.background, self.inbox, self.current, self.id, self.thread, self.memory,
                            self.resources.get(kind.agent)) for kind, make in self.agents.items()]
         self.naming = naming
-        self.tools = [*handover_tools(tasks, self.background, self.inbox, with_computers=naming),
+        self.tools = [*handover_tools(tasks, self.background, self.inbox, with_computers=naming,
+                                       rounds=ROUNDS_PER_STEP if self.spending is None else None),
                       plan_tool(self.blackboard.plan, self.plan_written), ask_user,
                       task_actions_tool(self.first.store, self.thread),
                       *conversation_tools(self.first.store, self.thread), *self.extra_tools]
@@ -216,6 +228,8 @@ class Session:
         log.start("", self.thread, computer_model, main_model, (), self.choices.approvals, self.project, self.id)
         log.uses(main_model, MAIN)
         self.turns.append(log.run)
+        if self.spending is not None:
+            self.spending.follow(log)
         return log
 
     async def turn(self) -> None:
@@ -228,15 +242,20 @@ class Session:
             self.messages.append(note)
             await log.input(note, "computers", MAIN)
             self.told_computers = listed
+        if self.spending is not None and len(self.turns) > 1 and not self.spending.spent:  # it cannot see what tasks used
+            note = runtime_message(self.spending.told(), RUN_USED)
+            self.messages.append(note)
+            await log.input(note, "run-used", MAIN)
         if bool(listed) != self.naming:  # a computer saved or removed since: the list and the tools agree
             self.equip(bool(listed))
         given = len(self.messages)
         chat = ChatMiddleware(log, self.inbox, self.background, given, self.draft, self.date, self.named, self.idle,
-                              self.calls)
+                              self.calls, rounds_limited=self.spending is None)
         remembering = self.memory.middleware(log.run) if self.memory is not None else []
         agent = self.main_agent(
             self.tools,
-            [*remembering, chat, ReplyAtLimit(self.max_calls, log), retrying_failed_streams(), RestartingDraft(self.draft)],
+            [*remembering, chat, ReplyAtLimit(self.max_calls, log, self.spending), retrying_failed_streams(),
+             RestartingDraft(self.draft)],
         )
         config = {
             # Each model call passes through every graph node once; only a backstop: the limit's reply ends the turn.
@@ -289,12 +308,16 @@ class Session:
 
     async def woken(self) -> bool:
         """Wait until the user's message, a task's question, or its end or failure wakes the main agent: True; False once nothing
-        could, with no task at work. A task the user stopped does not wake it: it hears of it at its next call."""
-        while not (self.background.news or self.inbox.unread(MAIN)):
+        could, with no task at work. A task the user stopped does not wake it: it hears of it at its next call. Once the
+        run's budget is used up, a task's question gets no answer from the main agent, which can call no tool."""
+        while True:
+            if self.spending is not None and self.spending.spent:
+                self.background.answer_waiting(notes.NOT_ANSWERED)
+            if self.background.news or self.inbox.unread(MAIN):
+                return True
             if not self.background.running:
                 return False
             await next_event(self.inbox, self.background)
-        return True
 
     def stop_turn(self) -> bool:
         """Stop the turn under way; the tasks it handed over go on. False when none is."""

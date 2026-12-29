@@ -6,7 +6,7 @@ access is on the server's event loop, so no lock is needed."""
 import asyncio
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from computer_use.storage import MAIN
@@ -32,6 +32,7 @@ class Inbox:
     def __init__(self):
         self._messages: list[Message] = []
         self.closed = False
+        self.held: Callable[[], bool] = lambda: False  # whether what is unread now waits for the next run
         self.log: Trajectory | None = None  # where the first read of each message is logged, once the run has one
         self._arrived = asyncio.Event()
 
@@ -50,7 +51,7 @@ class Inbox:
         return [message for message in self._messages if not message.queued]
 
     def unread(self, reader: str) -> bool:
-        return any(reader not in message.read_by for message in self._steering())
+        return not self.held() and any(reader not in message.read_by for message in self._steering())
 
     async def wait(self, reader: str) -> None:
         while not self.unread(reader):
@@ -59,6 +60,8 @@ class Inbox:
 
     def take(self, reader: str) -> list[Message]:
         """The messages this agent has not read yet, now read. The first agent to read one logs it."""
+        if self.held():
+            return []
         new = [message for message in self._steering() if reader not in message.read_by]
         for message in new:
             if not message.read_by and self.log is not None:

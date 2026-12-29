@@ -417,6 +417,27 @@ def test_a_step_held_back_in_a_run_nobody_watches_is_shown_as_not_run():
     assert line({"type": "decision", "id": "c1", "outcome": "approved", "by": "auto", "note": "asked for"}) is None
 
 
+@pytest.mark.parametrize(("flags", "budget"), [
+    (["--max-calls", "400"], {"calls": 400}),
+    (["--max-calls", "400", "--max-cost", "2.5"], {"calls": 400, "cost": 2.5}),
+])
+def test_run_passes_on_the_budget_of_the_whole_run(api, client, flags, budget):
+    api.on("POST", "/api/runs", 201, {"id": "r1", "thread": "r1"})
+    api.on("GET", "/api/runs/r1/events", raw=sse((0, START), (1, end()), ("done", {})))
+    quiet(api, logs=[{"id": "r1", "session": "r1"}])
+
+    cli.main(["run", "file the report", *flags], client)
+
+    (sent,) = api.sent("POST", "/api/runs")
+    assert sent["body"] == {"goal": "file the report", "budget": budget}
+
+
+def test_a_cost_without_a_number_of_calls_sends_nothing(api, client):
+    with pytest.raises(SystemExit):
+        cli.main(["run", "file the report", "--max-cost", "2.5"], client)
+    assert api.sent("POST", "/api/runs") == []
+
+
 def test_run_passes_on_how_its_steps_are_approved(api, client):
     api.on("POST", "/api/runs", 201, {"id": "r1", "thread": "r1"})
     api.on("GET", "/api/runs/r1/events", raw=sse((0, START), (1, end()), ("done", {})))

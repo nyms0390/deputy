@@ -77,6 +77,6 @@ def task_tools(board: Blackboard, task_id: str, told: Inbox, log: Trajectory) ->
     ) -> ToolMessage:
         answer = await board.tasks.ask(task_id, question)
         heard = "\n\n".join(message.text for message in told.take(SUBAGENT))  # with what the user said, for the agent
-        return ToolMessage(content=heard, tool_call_id=call_id, name=ASK, artifact={"answer": answer})
+        return ToolMessage(content=heard, tool_call_id=call_id, name=ASK, artifact={"answer": answer} if answer else None)
 
     return [read_blackboard, finish_step, ask]

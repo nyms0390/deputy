@@ -11,6 +11,7 @@ from langchain_core.messages import HumanMessage
 from computer_use.agent.inbox import Inbox
 from computer_use.middleware.common import raise_if_stopped, retrying_failed_streams
 from computer_use.middleware.subagent import closing, HandOverAtLimit, SubagentMiddleware
+from computer_use.agent.spending import Spending
 from computer_use.agent.trajectory import Trajectory
 from computer_use.config import RunChoices, Settings
 from computer_use.agent.blackboard import Blackboard, Board
@@ -20,7 +21,7 @@ from computer_use.storage import MAIN
 from computer_use.tools.plan import task_tools
 
 # How a task ended. "replied": its own last turn called no tool. The runtime stopped the others: "step_limit" when its
-# last allowed model call still asked for a tool, "error" when what it works on could not be used at all, or a reason of
+# last allowed model call still asked for a tool, "run_budget" when the run's budget was used up, "error" when what it works on could not be used at all, or a reason of
 # its agent's own. A task that replied has a reply, and one the limit ended has its hand-over.
 StopReason = str
 
@@ -45,6 +46,7 @@ class TaskContext:
     choices: RunChoices
     blackboard: Blackboard
     skills: Callable[[], tuple] = tuple  # the user's own skills as they are now, for an agent that lists skills
+    spending: Spending | None = None  # what the run has used of its budget, if it has one
 
 
 class Subagent:
@@ -74,7 +76,10 @@ class Subagent:
 
     def opening(self, task: str, board: Board) -> str:
         opening = notes.opening(task, self.words(), board.text, self.remembered)
-        return f"{opening}\n\n{notes.task_limit(self.context.max_steps)}"
+        limit = notes.task_limit(self.context.max_steps)
+        if (spending := self.context.spending) is not None:
+            limit = f"{limit} {notes.task_in_run(spending.told())}"
+        return f"{opening}\n\n{limit}"
 
     async def invoke(
         self, model, tools: list, prompt: str, guard: SubagentMiddleware, start: HumanMessage,
@@ -84,7 +89,9 @@ class Subagent:
         limit, and how it stopped in `stop_reason`. The middleware runs in order: `guard`, the agent's own, the
         hand-over, the model call limit (one call past the task's, for the hand-over), then retries of failed streams.
         Middleware every subagent needs goes in this list."""
-        handover = HandOverAtLimit(self.context.max_steps, self.log)
+        if self.context.spending is not None:
+            self.context.spending.follow(self.log)
+        handover = HandOverAtLimit(self.context.max_steps, self.log, self.context.spending)
         stack = [
             guard, *middleware, handover,
             ModelCallLimitMiddleware(run_limit=self.context.max_steps + 1, exit_behavior="end"),
@@ -108,12 +115,12 @@ class Subagent:
         # The transcript's last message may be the runtime's (the model call limit's, or the guard's), not the agent's.
         own = guard.last
         if handover.asked:
-            self.stop_reason = "step_limit"
+            self.stop_reason = handover.asked
         elif guard.stopped is not None:
             self.stop_reason = guard.stopped
         else:
             self.stop_reason = "replied"
-        if self.stop_reason not in ("replied", "step_limit") or own is None:
+        if self.stop_reason not in ("replied", "step_limit", "run_budget") or own is None:
             return ""
         return closing(own) or own.text.strip()
 

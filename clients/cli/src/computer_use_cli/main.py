@@ -26,6 +26,15 @@ def choices(main: list[str] | None, computer: list[str] | None) -> dict[str, dic
     return agents or None
 
 
+def budget(calls: int | None, cost: float | None) -> dict | None:
+    """The run's budget as --max-calls and --max-cost give it."""
+    if calls is None:
+        if cost is not None:
+            raise SystemExit("--max-cost goes with --max-calls")
+        return None
+    return {"calls": calls, **({"cost": cost} if cost is not None else {})}
+
+
 def refused(error: ApiError, thread: str | None = None) -> int:
     """Say why a message was not taken."""
     reason, holder = error.body.get("reason"), error.body.get("run")
@@ -103,7 +112,7 @@ def send(client: Client, goal: str, args: argparse.Namespace, thread: str | None
             goal, thread=thread, project=project, max_steps=args.max_steps,
             computers=[args.desktop] if args.desktop else None,
             agents=choices(args.main, args.computer), commands=not args.no_commands, attachments=attachments,
-            approvals=args.approvals,
+            approvals=args.approvals, budget=budget(args.max_calls, args.max_cost),
         )
     except ApiError as error:
         if error.status == 0:
@@ -363,6 +372,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     def runs(command: argparse.ArgumentParser) -> None:
         command.add_argument("--max-steps", type=int, help="model call limit per desktop task (default: the runtime's)")
+        command.add_argument("--max-calls", type=int, metavar="N",
+                             help="model calls the whole run may make, its tasks included, in place of the limits on "
+                                  "one turn's calls and on hand-overs: for a long run nobody watches")
+        command.add_argument("--max-cost", type=float, metavar="USD",
+                             help="with --max-calls, also end the run once it has cost this much at list prices")
         command.add_argument("--main", nargs="+", metavar="MODEL [EFFORT]", help="the main agent's model and effort")
         command.add_argument("--computer", nargs="+", metavar="MODEL [EFFORT]",
                              help="the computer-use agent's model and effort")

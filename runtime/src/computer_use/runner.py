@@ -15,7 +15,7 @@ from computer_use.agent.title import Titles
 from computer_use.streaming import Draft, Live
 from computer_use.storage import TURN, RunStore
 from computer_use.users import LOCAL_USER
-from computer_use.config import Approvals, RunChoices
+from computer_use.config import Approvals, Budget, RunChoices
 
 
 class ConversationBusy(RuntimeError):
@@ -41,6 +41,7 @@ class Running:
     turn: str | None = None
     tasks: list[str] = field(default_factory=list)
     session: Session | None = None
+    budget: Budget | None = None
 
 
 class Runner:
@@ -121,11 +122,13 @@ class Runner:
         sent: float | None = None,
         media: Sequence[dict] = (),
         kept: Callable[[], Awaitable[None]] | None = None,
+        budget: Budget | None = None,
     ) -> str:
         """Starts a run in the background and returns its id once its log exists; `computers` are the saved computers
-        the message names, by id, `media` the content blocks of what the user attached to it, and `kept` is called once the run has stored them.
+        the message names, by id, `media` the content blocks of what the user attached to it, and `kept` is called once the run has stored them;
+        `budget` bounds the run, and one that goes on with what this one did not read has as much again.
         ConversationBusy while the conversation has a run in progress."""
-        running = Running(None, None, Inbox(), max_steps, Draft(), choices, user, goal)
+        running = Running(None, None, Inbox(), max_steps, Draft(), choices, user, goal, budget=budget)
         if thread is not None:
             if thread in self.runs:
                 raise ConversationBusy(self.runs[thread].run)
@@ -154,7 +157,7 @@ class Runner:
         listeners = (on_event,)
         task = asyncio.create_task(
             self.start_turn(
-                goal, max_steps=max_steps, store=self.store.of(user),
+                goal, max_steps=max_steps, budget=budget, store=self.store.of(user),
                 listeners=listeners, thread=thread, computers=computers,
                 inbox=running.inbox, draft=running.draft, choices=choices,
                 titles=self.titles, approvals=lambda: running.choices.approvals, project=project,
@@ -189,13 +192,14 @@ class Runner:
         # What the run did not read goes on as the conversation's next message, once it ends or is stopped.
         if unread and not self.closing:
             follow = asyncio.get_running_loop().create_task(
-                self._follow(thread, unread, running.max_steps, running.choices, running.user)
+                self._follow(thread, unread, running.max_steps, running.choices, running.user, running.budget)
             )
             self.following.add(follow)
             follow.add_done_callback(self.following.discard)
 
     async def _follow(
-        self, thread: str, unread: list[Message], max_steps: int, choices: RunChoices, user: str
+        self, thread: str, unread: list[Message], max_steps: int, choices: RunChoices, user: str,
+        budget: Budget | None,
     ) -> None:
         """Starts the conversation's next run with the first message an ended run did not read; the others go to it
         as sent while it works, and queued ones stay queued."""
@@ -203,7 +207,7 @@ class Runner:
         try:
             await self.start(
                 first.text, max_steps, thread=thread, computers=first.computers, choices=choices, user=user,
-                sent=first.time,
+                sent=first.time, budget=budget,
             )
         except Exception as error:  # it could not start: printed, and the messages go nowhere
             traceback.print_exception(error)

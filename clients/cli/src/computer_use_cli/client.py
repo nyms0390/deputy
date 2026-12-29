@@ -157,7 +157,7 @@ class Client:
         self, goal: str, *, thread: str | None = None, project: str | None = None, max_steps: int | None = None,
         computers: list[str] | None = None, agents: dict[str, dict[str, str]] | None = None, commands: bool = True,
         attachments: list[str] | None = None, memory: dict[str, bool] | None = None,
-        approvals: str | None = None,
+        approvals: str | None = None, budget: dict | None = None,
     ) -> dict:
         """Send a message: a new run ({"id", "thread"}), or one handed to its conversation's run in progress (with
         "message"). `computers` are the saved computers it names, by id, whose work goes to them, connected as a task
@@ -168,13 +168,14 @@ class Client:
         `use` what it remembers of the user; without it, neither. `approvals` says how its steps are approved: "ask" the
         user for each step the agent flags (the runtime's default), "auto" for auto review to look at those first, or
         "report" for a run nobody watches, where auto review looks at every step that could ask for approval and one it does
-        not let through is not run."""
+        not let through is not run. `budget` is what a new run may use in all, its turns and tasks together: {"calls"} model
+        calls and optionally {"cost"} US dollars; a run in progress keeps the one it began with."""
         body: dict = {"goal": goal}
         if not commands:
             body["commands"] = False
         for key, value in (("thread", thread), ("project_name", project), ("max_steps", max_steps), ("agents", agents),
                            ("attachments", attachments), ("computers", computers), ("memory", memory),
-                           ("approvals", approvals)):
+                           ("approvals", approvals), ("budget", budget)):
             if value is not None:
                 body[key] = value
         return self._json("POST", "/api/runs", body)

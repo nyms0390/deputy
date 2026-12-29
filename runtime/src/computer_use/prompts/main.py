@@ -29,16 +29,19 @@ sends the task's result in a message of its own, or the user writes.
 
 Each task starts afresh with your brief, the user's message word for word and a short record of the conversation's \
 earlier messages and tasks, but no other context. Up to {max_tasks} tasks run at once; each computer runs \
-one at a time. Hand independent work over together, in one reply. For one message of the user's, work can be \
-handed over {rounds} times, or with a plan {rounds} times for each of its steps; hand-overs made while a task runs do not count.
+one at a time. Hand independent work over together, in one reply.{limit}
 
 The agents:
 {agents}"""
+ROUNDS = """ For one message of the user's, work can be \
+handed over {rounds} times, or with a plan {rounds} times for each of its steps; hand-overs made while a task runs do not count."""
 
 
-def start_task(max_tasks: int, rounds: int, agents: Sequence[tuple[str, str]]) -> str:
-    """start_task's description: how a hand-over works, then each agent it can hand to, by name and ABOUT."""
-    return START_TASK.format(max_tasks=max_tasks, rounds=rounds, agents="\n".join(f"- {name}: {about}" for name, about in agents))
+def start_task(max_tasks: int, rounds: int | None, agents: Sequence[tuple[str, str]]) -> str:
+    """start_task's description: how a hand-over works, how often work can be handed over (None: as often as the run's
+    budget allows), then each agent it can hand to, by name and ABOUT."""
+    limit = ROUNDS.format(rounds=rounds) if rounds is not None else ""
+    return START_TASK.format(max_tasks=max_tasks, limit=limit, agents="\n".join(f"- {name}: {about}" for name, about in agents))
 
 
 # What start_task's arguments say.

@@ -267,6 +267,7 @@ export type RunEvent = { time: number; task?: string } & (
       type: "start"
       v: 7 // only the current log format is served
       sent?: number // when a message that waited for this run came
+      budget?: { calls: number; cost: number | null } // what the run may use in all, on its first turn, if given one
       kind?: "turn" | "task"
       run?: string
       thread?: string
