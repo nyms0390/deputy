@@ -19,3 +19,14 @@ own commit message should still say so when it is written.
 | #47 | run_command offered on Linux desktops: its description there and "bash" for its command | 2026-12-22 |
 | #48 | browser_* tools offered on Linux desktops: the sentence on which browser they drive there, and the results for a call with no answer and for pages that cannot be reached | 2026-12-22 |
 | #55 | view_task_actions, offered to the main agent: its description and arguments; one sentence each on it in the description and rules of computer tasks | 2026-12-23 |
+
+## A/Bs run, not waived
+
+Eval results stay on the machine that ran them (`results/` is not in git). An A/B that its change's own commit does not
+report is recorded here. Each compared the text that was merged with the version before it, three trials a test and
+version, on a real Windows desktop with main gpt-6-sol and computer gpt-6-luna, both at medium effort.
+
+| Pull request | Model-facing text | Run | Result, before -> after | Not covered |
+| --- | --- | --- | --- | --- |
+| #53 | propose_skill and its arguments; the skill-creator skill; the skills list at the end of each agent's system prompt | 2026-12-24 | `skill-claim` passed 0/3 -> 3/3; computer agent's calls 28 -> 27; $0.079 -> $0.088 | The other tests with a user skill listed. The skill-creator skill. `skill-claim` lists and reads a skill and never proposes one; propose_skill ran only in #60's A/B, as its baseline (`taught-format` 3/3) |
+| #57 | read_ui: its description, `find` and `offset`, and the results `desktop/elements.py` writes | 2026-12-28 | `cut-fields` 3/3 -> 3/3, computer agent's calls 53 -> 23, median 101 -> 46 s, $0.137 -> $0.108. `long-entry` 0/3 -> 1/3, $0.395 -> $0.477. `explorer-restore`, `storage-sense` and `web-form` 3/3 -> 3/3, calls and cost about equal | read_ui was called in `cut-fields` alone, the test made for it, so the other four show only that offering it did no visible harm. Linux desktops. A second page (`offset`). gpt-6-sol as the computer agent. In one run `find` with the window's title gave only the title's line, and the agent read the fields with a script of its own |
