@@ -145,6 +145,15 @@ Approvals = Literal["ask", "auto", "report"]
 APPROVALS: tuple[Approvals, ...] = ("ask", "auto", "report")
 
 
+@dataclass(frozen=True)
+class Budget:
+    """What a run may use in all, its turns and tasks together (agent.spending): model calls and, if set, US dollars at
+    list prices. It replaces the limits on a turn's model calls and on hand-overs; each task keeps its own."""
+
+    calls: int
+    cost: float | None = None
+
+
 # A subagent's model or effort that takes the main agent's, whatever it is when the task starts.
 FOLLOW = "follow"
 

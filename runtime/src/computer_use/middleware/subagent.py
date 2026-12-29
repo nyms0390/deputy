@@ -9,6 +9,7 @@ from langchain.agents.middleware import AgentMiddleware, ModelResponse, hook_con
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from computer_use.agent.inbox import SUBAGENT, Inbox
+from computer_use.agent.spending import Spending
 from computer_use.agent.trajectory import Trajectory
 from computer_use.middleware.common import prune_screenshots
 from computer_use.prompts import notes
@@ -94,27 +95,33 @@ def in_words(message: BaseMessage) -> BaseMessage:
 
 
 class HandOverAtLimit(AgentMiddleware):
-    """Once a task has used its `limit` of model calls, one more tells the agent that its reply is the hand-over to
-    whoever continues (notes.HAND_OVER). The model call limit then ends the task. That call's reply is words only, so
-    no step runs past the limit: a reply that is only a tool call hands over nothing."""
+    """Once a task has used its `limit` of model calls, or its run the budget (`spending`), one more tells the agent
+    that its reply is the hand-over to whoever continues (notes.HAND_OVER, HAND_OVER_RUN) and ends the task. That
+    call's reply is words only, so no step runs past the limit: a reply that is only a tool call hands over nothing."""
 
-    def __init__(self, limit: int, log: Trajectory):
+    def __init__(self, limit: int, log: Trajectory, spending: Spending | None = None):
         super().__init__()
         self.limit = limit
         self.log = log
+        self.spending = spending
         self.calls = 0
-        self.asked = False  # whether the task reached its hand-over
+        self.asked: str | None = None  # why the task was asked for its hand-over, as its stop reason
 
     async def abefore_model(self, state, runtime) -> dict | None:
-        if self.calls < self.limit or self.asked:
+        if self.asked:
             return None
-        self.asked = True
-        message = HumanMessage(content=notes.HAND_OVER)
+        spent = self.spending is not None and self.spending.spent
+        if self.calls < self.limit and not spent:
+            return None
+        self.asked = "run_budget" if spent else "step_limit"
+        message = HumanMessage(content=notes.HAND_OVER_RUN if spent else notes.HAND_OVER)
         await self.log.input(message, "handover")
         return {"messages": [message]}
 
     async def awrap_model_call(self, request, handler):
         self.calls += 1
+        if self.spending is not None:
+            self.spending.call()
         response = await handler(request)
         if not self.asked:
             return response

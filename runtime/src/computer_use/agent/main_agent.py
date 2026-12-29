@@ -21,11 +21,12 @@ from computer_use.agent.inbox import Inbox
 from computer_use.agent.models import MAIN_AGENT, build_chat_model, chosen
 from computer_use.agent.plan import Plan
 from computer_use.agent.session import Opening, Session
+from computer_use.agent.spending import Spending
 from computer_use.agent.subagent import MakeAgent, Subagent, TaskContext
 from computer_use.agent.tracing import configure_tracing
 from computer_use.agent.trajectory import MAIN, Listener, Trajectory
 from computer_use.desktops import Desktops, system_of
-from computer_use.config import Approvals, RunChoices, Settings
+from computer_use.config import Approvals, Budget, RunChoices, Settings
 from computer_use.desktop.control import HOLD_IDLE_SECONDS
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
@@ -70,6 +71,7 @@ async def run_turn(
     message: str,
     *,
     max_steps: int,
+    budget: Budget | None = None,
     desktops: Desktops,
     store: Runs,
     listeners: Sequence[Listener] = (),
@@ -97,7 +99,8 @@ async def run_turn(
     the main agent is told of; whether the work needs a computer, and which, is its call. Failure or cancellation stops the tasks and closes the log with usage, then
     raises.
 
-    `max_steps` limits the model calls of each task, and of each turn of the main agent. `choices` fixes the models for the session; `approvals` is read for each step."""
+    `max_steps` limits the model calls of each task, and of each turn of the main agent; with a `budget`, that
+    bounds the run in place of the turn's limit. `choices` fixes the models for the session; `approvals` is read for each step."""
     configure_tracing()
     earlier = await take_up(store, thread) if thread is not None else Earlier()
     main = chosen(settings, MAIN_AGENT, choices.agents)  # the main agent's, for the whole session
@@ -106,7 +109,8 @@ async def run_turn(
     approvals = approvals if approvals is not None else lambda: choices.approvals
     log = await Trajectory.open(store, listeners)
     computer_model = chosen(settings, ComputerAgent.agent, choices.agents).model
-    log.start(message, thread, computer_model, main.model, computers, choices.approvals, project, sent=sent)
+    log.start(message, thread, computer_model, main.model, computers, choices.approvals, project, sent=sent,
+              budget=budget)
     log.uses(main.model, MAIN)
     thread = thread or log.run
     if titles is not None:
@@ -115,9 +119,10 @@ async def run_turn(
     blackboard = Blackboard(store, thread, log.run, Plan(), background)
     blackboard.add_turns(earlier.logs)
     skills = UserSkills(settings.skills_folder(store.user), settings.proposals_folder(store.user))
+    spending = Spending(budget) if budget is not None else None
     context = TaskContext(
         settings=settings, thread=thread, request=message, max_steps=max_steps, user=inbox, choices=choices,
-        blackboard=blackboard, skills=skills.listed,
+        blackboard=blackboard, skills=skills.listed, spending=spending,
     )
     # Each computer task's desktop: the one its hand-over names, else the only one saved, connected as the task first
     # needs it.
@@ -183,7 +188,7 @@ async def run_turn(
         models=(computer_model, main.model), memory=remembering, project=project,
         watch=settings.web_url, background=background, blackboard=blackboard,
         extra_tools=[*own, *searching, propose_skill_tool(skills, thread, lambda: session.current())],
-        max_calls=max_steps,
+        max_calls=max_steps, spending=spending,
     )
     if opened is not None:  # the caller's hold on it, to stop its turn or a task on its own
         opened(session)

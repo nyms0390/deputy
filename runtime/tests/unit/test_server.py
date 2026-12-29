@@ -5,6 +5,7 @@ import contextlib
 import fractions
 import io
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -20,6 +21,7 @@ from pymongo import AsyncMongoClient
 from pymongo.asynchronous.collection import AsyncCollection
 from pyee.asyncio import AsyncIOEventEmitter
 
+import computer_use.agent.computer_agent as computer_agent
 import computer_use.agent.main_agent as main_agent
 import computer_use.agent.title as title
 import computer_use.server as server
@@ -585,11 +587,13 @@ async def test_a_task_holds_the_desktop_by_its_log_and_a_stopped_run_carries_on_
     assert len(presses) == 1
 
 
-async def test_other_conversations_go_on_while_one_uses_the_desktop(client, computer, monkeypatch):
+async def test_other_conversations_go_on_while_one_uses_the_desktop(client, computer, settings, monkeypatch):
     held, pressing, _ = blocking_press(computer)
     use_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("c1", "key", text="win")])])
     desktop = (await client.post("/api/runs", json={"goal": "open start", "computers": [TEST_DESKTOP]})).json()["id"]
     await pressing.wait()
+    since = run_lock(settings).holder()["since"]
+    monkeypatch.setattr(computer_agent, "time", SimpleNamespace(time=lambda: since + 75))  # however slow the store is
 
     use_script(monkeypatch, [], main=[AIMessage("Paris.")])
     question = (await client.post("/api/runs", json={"goal": "capital of France?"})).json()
@@ -613,7 +617,7 @@ async def test_other_conversations_go_on_while_one_uses_the_desktop(client, comp
     assert next(data for _, data in answered if data.get("type") == "end")["summary"] == "Paris."
     events = [data for _, data in sse((await client.get(f"/api/runs/{refused.json()['id']}/events")).text)]
     handed = next(event for event in events if event.get("type") == "action")
-    assert (handed["status"], handed["result"]) == ("error", "Not executed: " + desktop_busy(0))
+    assert (handed["status"], handed["result"]) == ("error", "Not executed: " + desktop_busy(75))
     end = next(event for event in events if event.get("type") == "end")
     assert end["stop_reason"] == "replied"
     assert again.status_code == 202 and again.json()["id"] == desktop  # it goes to that run, stopped below
@@ -924,6 +928,46 @@ async def test_a_message_sent_to_a_run_changes_how_its_steps_are_approved_only_i
     await until_idle(client)
 
     assert kept == ["report", "ask"]
+
+
+async def test_a_run_is_given_a_budget_and_a_slip_in_it_is_turned_away(client, settings, monkeypatch):
+    settings.openai_api_key = SecretStr("sk-offline")
+    use_script(monkeypatch, [], main=[AIMessage("Hello."), AIMessage("Hello again.")])
+    priced = {"main": {"model": SMALL}, "computer": {"model": BIG}}
+
+    async def start(budget, agents=priced):
+        return await client.post("/api/runs", json={"goal": "hi", "budget": budget, "agents": agents})
+
+    run = (await start({"calls": 400, "cost": 2.5})).json()["id"]
+    await until_idle(client)
+    begun = sse((await client.get(f"/api/runs/{run}/events")).text)[0][1]
+    assert begun["budget"] == {"calls": 400, "cost": 2.5}
+
+    for bad in (400, {}, {"calls": 0}, {"calls": True}, {"calls": 1.5}, {"calls": 10**6}, {"cost": 2}, {"calls": 9, "cost": 0},
+                {"calls": 9, "cost": "2"}, {"calls": 9, "steps": 3}):
+        assert (await start(bad)).status_code == 400, bad
+    # A ceiling is refused where a model's price is not known, rather than never reached; calls alone are not.
+    unpriced = await start({"calls": 9, "cost": 2}, agents={})
+    assert unpriced.status_code == 400 and "gpt-6.1-terra" in unpriced.json()["error"]
+    assert (await start({"calls": 9}, agents={})).status_code == 201
+    await until_idle(client)
+
+
+async def test_a_message_sent_once_the_budget_is_used_up_starts_a_run_with_a_budget_of_its_own(client, monkeypatch):
+    main = gated_main_agent(monkeypatch, "Paris.", "Rome.", "Madrid.")
+    run = (await client.post("/api/runs", json={"goal": "capital of France?", "budget": {"calls": 1}})).json()["id"]
+    await main.asked.wait()
+    for goal in ("and Italy?", "or rather Spain?"):
+        await client.post("/api/runs", json={"goal": goal, "thread": run})
+    main.gate.set()
+    await until_idle(client)
+
+    sessions = {each["session"] for each in await listed_runs(client)}
+    assert len(sessions) == 2
+    (later,) = sessions - {run}
+    events = await session_events(client, later)
+    assert events[0]["budget"] == {"calls": 1, "cost": None}
+    assert [event["text"] for event in events if event.get("type") == "model"] == ["Rome."]
 
 
 async def test_what_runs_did_not_read_goes_nowhere_as_the_server_shuts_down(settings, computer, monkeypatch):

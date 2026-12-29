@@ -33,11 +33,11 @@ class TaskTool:
 
 def handover_tools(
     tasks: Sequence[TaskTool], background: Background, user: Inbox, *,
-    with_computers: bool = False,
+    with_computers: bool = False, rounds: int | None = ROUNDS_PER_STEP,
 ) -> list[BaseTool]:
     """start_task, which hands work over to these agents in the background, and the tools that tell or stop it while it
-    runs."""
-    tools = [handover_tool(tasks, with_computers=with_computers)]
+    runs. `rounds`: how often work can be handed over (None: no limit of its own)."""
+    tools = [handover_tool(tasks, with_computers=with_computers, rounds=rounds)]
 
     # Async: a plain function runs on a worker thread, and a task's inbox belongs to the loop.
     @tool(TELL_TASK)
@@ -77,7 +77,9 @@ def handover_tools(
     return tools
 
 
-def handover_tool(tasks: Sequence[TaskTool], *, with_computers: bool = False) -> BaseTool:
+def handover_tool(
+    tasks: Sequence[TaskTool], *, with_computers: bool = False, rounds: int | None = ROUNDS_PER_STEP,
+) -> BaseTool:
     """start_task, for these agents; `with_computers`, it also takes the computer a computer task works on."""
     starts = {each.agent: each.start for each in tasks}
     # An enum even for one agent, as for several: a single choice would come out as a const.
@@ -96,5 +98,5 @@ def handover_tool(tasks: Sequence[TaskTool], *, with_computers: bool = False) ->
     ) -> str | ToolMessage:
         return await starts[agent](title, task, steps or [], call_id, computer)
 
-    description = start_task(MAX_TASKS, ROUNDS_PER_STEP, [(each.agent, each.about) for each in tasks])
+    description = start_task(MAX_TASKS, rounds, [(each.agent, each.about) for each in tasks])
     return tool(START_TASK, description=description)(hand_task)

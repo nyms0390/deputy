@@ -267,6 +267,34 @@ def turn_limit_reached(max_calls: int) -> str:
     )
 
 
+def run_budget(max_calls: int, max_cost: float | None) -> str:
+    """What the main agent's instructions say of a run's budget, in place of a turn's limit."""
+    cost = f" and cost ${max_cost:.2f}" if max_cost is not None else ""
+    return (
+        f"This run, your turns and the tasks you hand over together, may make {max_calls} model calls{cost}. Once that "
+        "is used up, a tool called after that is not run: each task at work, and then you, can only reply."
+    )
+
+
+def run_used(calls: int, max_calls: int, cost: float, max_cost: float | None) -> str:
+    """What a run has used of its budget so far."""
+    dollars = f" and ${cost:.2f} of ${max_cost:.2f}" if max_cost is not None else ""
+    return f"This run has used {calls} of its {max_calls} model calls{dollars}."
+
+
+def run_budget_reached(used: str) -> str:
+    """What the main agent hears before a reply once the run's budget is used up; `used` is run_used's text."""
+    return (
+        f"{used} That is its budget, so a tool called in your next reply is not run. A later message from the user "
+        "starts a new run."
+    )
+
+
+def task_in_run(used: str) -> str:
+    """What a task's opening adds to its limit in a run with a budget; `used` is run_used's text."""
+    return f"{used} This task's calls count toward that, and it ends early if the run uses it up."
+
+
 def task_limit(max_steps: int) -> str:
     """What a task's opening says of its limit, which the runtime otherwise tells only once it is used up."""
     return f"This task may make {max_steps} model calls."
@@ -287,12 +315,23 @@ HAND_OVER = (
 )
 
 
+# What a task that asked the main agent something hears when the run's budget was used up before an answer.
+NOT_ANSWERED = "The run's budget was used up before the main agent could answer."
+# HAND_OVER for a task still at work once the run's budget is used up.
+HAND_OVER_RUN = (
+    "The run this task belongs to has used up its budget, so the task ends after this reply, before the work is done. "
+    "The main agent gets this reply, not this conversation, and no task can continue the work in this run. A tool you "
+    "call now is not run."
+)
+
+
 def stopped(reason: str, max_steps: int) -> str:
     """How a task ended, in the main agent's words, for the ways every agent's task can end: an agent adds its own
     (its module's `stopped`). `max_steps` is the model call limit."""
     return {
         "replied": "it replied",
         "step_limit": f"the runtime stopped it after {max_steps} model calls, its limit",
+        "run_budget": "the runtime stopped it because the run's budget was used up",
     }[reason]
 
 

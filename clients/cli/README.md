@@ -17,6 +17,7 @@ uv run --project clients/cli computer-use observe [--out FILE]            # save
 uv run --project clients/cli computer-use takeover / return               # take over the desktop / hand it back
 uv run --project clients/cli computer-use approve / reject [--message …]  # answer the step waiting for your approval
 uv run --project clients/cli computer-use run "…" --approvals report      # a run nobody watches: auto review looks at every input step, and one it does not let through is not run
+uv run --project clients/cli computer-use run "…" --max-calls 400 --max-cost 5  # a long run: what it may use in all, its tasks included
 uv run --project clients/cli computer-use skills [--show|--off|--on|--delete NAME]  # your skills, and the proposals waiting for you
 uv run --project clients/cli computer-use save-skill / decline-skill ID   # answer a skill proposal
 uv run --project clients/cli computer-use status [--idle]                 # who has the desktop, which runs are going
@@ -27,7 +28,7 @@ uv run --project clients/cli computer-use export RUN FOLDER               # save
 
 To have `computer-use` on your path instead, run `uv tool install ./clients/cli`.
 
-Use `--max-steps N` to limit a run, `--main MODEL [EFFORT]` or `--computer MODEL [EFFORT]` to choose models, and `--no-commands` to keep the agent to the mouse and keyboard where it could also run commands on Windows. Both `run` and `resume` accept these options. `--attach` uploads each file before the message, typed by its name, as on the web page, except that pictures are not shrunk: one over 5 MB or 2048 pixels on its long side is turned away. The API defaults to `http://127.0.0.1:8000`; override it with `--api` or `CU_API_URL`.
+Use `--max-steps N` to limit each desktop task and turn, `--max-calls N` and `--max-cost USD` to give the whole run a budget of model calls and dollars instead of the limit on a turn, `--main MODEL [EFFORT]` or `--computer MODEL [EFFORT]` to choose models, and `--no-commands` to keep the agent to the mouse and keyboard where it could also run commands on Windows. Both `run` and `resume` accept these options. `--attach` uploads each file before the message, typed by its name, as on the web page, except that pictures are not shrunk: one over 5 MB or 2048 pixels on its long side is turned away. The API defaults to `http://127.0.0.1:8000`; override it with `--api` or `CU_API_URL`.
 
 `run` follows the session the message starts until it is quiet: the steps of each turn and each task as they
 happen, a line as each task ends, then the main agent's last reply (`Agent:`), how the last desktop task ended

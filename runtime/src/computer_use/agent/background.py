@@ -70,6 +70,7 @@ class Job:
     plan_steps: Sequence[str] = ()  # the ids of the plan's steps it was handed
     plan_note: str = ""  # how the plan stands once it ended, said after its result
     answered: asyncio.Event = field(default_factory=asyncio.Event)  # the main agent told it something since it asked
+    asking: bool = False  # whether it waits for that
     answer: str = ""  # the main agent's words in what it last told it, without what the runtime added
     resource: Resource | None = None  # what only it may use while it runs, such as a desktop
 
@@ -202,8 +203,20 @@ class Background:
         job.answered.clear()
         self.asked.append((job, question))
         self._changed.set()
-        await job.answered.wait()
+        job.asking = True
+        try:
+            await job.answered.wait()
+        finally:
+            job.asking = False
         return job.answer
+
+    def answer_waiting(self, text: str) -> None:
+        """Let every task that waits for the main agent's answer go on with the runtime's words instead."""
+        for job in self.jobs.values():
+            if job.asking:
+                job.answer = ""  # not the main agent's words
+                self.tell(job.id, text)
+        self.asked.clear()
 
     async def stop(self, id: str | None = None, by: str | None = None) -> None:
         """Stop a task, or every task, and wait until they have let go of what they held; `by` is recorded in the

@@ -13,6 +13,7 @@ from computer_use.agent.background import ROUNDS_PER_STEP, Background, from_user
 from computer_use.streaming import Draft
 from computer_use.agent.inbox import Inbox
 from computer_use.agent.plan import MAX_STEPS
+from computer_use.agent.spending import Spending
 from computer_use.agent.trajectory import MAIN, Trajectory
 from computer_use.middleware.common import prune_screenshots, with_section
 from computer_use.middleware.subagent import in_words
@@ -85,26 +86,34 @@ class RestartingDraft(AgentMiddleware):
 
 
 class ReplyAtLimit(AgentMiddleware):
-    """Once a turn has used its `limit` of model calls, one more asks the main agent for its reply, telling it the turn
-    ends there. That call's reply is words only, so no tool runs past the limit and the turn ends with it."""
+    """Once a turn has used its `limit` of model calls, or in a run with a budget (`spending`) the run has used that
+    instead, one more asks the main agent for its reply, telling it so. That call's reply is words only, so no tool runs
+    past the limit and the turn ends with it."""
 
-    def __init__(self, limit: int, log: Trajectory):
+    def __init__(self, limit: int, log: Trajectory, spending: Spending | None = None):
         super().__init__()
         self.limit = limit
+        self.spending = spending
         self.log = log
         self.calls = 0
         self.asked = False
 
     async def abefore_model(self, state, runtime) -> dict | None:
-        if self.calls < self.limit or self.asked:
+        reached = self.spending.spent if self.spending is not None else self.calls >= self.limit
+        if not reached or self.asked:
             return None
         self.asked = True
-        note = runtime_message(notes.turn_limit_reached(self.limit), "turn_limit")
+        note = (
+            runtime_message(notes.run_budget_reached(self.spending.told()), "run_budget") if self.spending is not None
+            else runtime_message(notes.turn_limit_reached(self.limit), "turn_limit")
+        )
         await self.log.input(note, "turn-limit", MAIN)
         return {"messages": [note]}
 
     async def awrap_model_call(self, request, handler):
         self.calls += 1
+        if self.spending is not None:
+            self.spending.call()
         response = await handler(request)
         if not self.asked:
             return response
@@ -119,6 +128,7 @@ class ChatMiddleware(AgentMiddleware):
     def __init__(
         self, log: Trajectory, inbox: Inbox, background: Background, given: int, draft: Draft, date: str,
         named: Named | None, idle: set[str], calls: set[asyncio.Future],
+        rounds_limited: bool = True,
     ):
         super().__init__()
         self.log = log
@@ -131,6 +141,7 @@ class ChatMiddleware(AgentMiddleware):
         self.idle = idle  # its replies written while none ran, whose hand-overs count (over_limit), across turns
         self.calls = calls  # its task tools' calls under way, each to finish even if the turn is stopped
         self.named = named  # what a message's named computers come with
+        self.rounds_limited = rounds_limited  # not in a run with a budget, which bounds its hand-overs instead
 
     @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state, runtime) -> dict | None:
@@ -192,6 +203,7 @@ class ChatMiddleware(AgentMiddleware):
         return await asyncio.shield(call)
 
     async def call(self, request, handler):
-        result = over_limit(request, self.idle) or await handler(request)
+        refused = over_limit(request, self.idle) if self.rounds_limited else None
+        result = refused or await handler(request)
         await self.log.action(request.tool_call, result, MAIN)
         return result

@@ -7,10 +7,12 @@ it."""
 import base64
 import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from typing import Unpack
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage, message_to_dict
 
+from computer_use.config import Budget
 from computer_use.agent.failures import error_code
 from computer_use.agent.catalog import MODELS
 from computer_use.agent.usage import cost_breakdown, no_tokens, usage_of
@@ -75,17 +77,20 @@ class Trajectory:
     def start(
         self, goal: str, thread: str | None, model: str, main_model: str, computers: Sequence[str] = (),
         approvals: str = "ask", project: str | None = None, session: str | None = None, sent: float | None = None,
+        budget: Budget | None = None,
     ) -> None:
         """A turn's log. `goal` is the user's message that began the session, "" for a later turn. Both agents' models
         are recorded since a model's reasoning carries over only within its family; `computers` are the saved computers
         the message names, by id; `approvals` is how the user chose
         to have steps approved as the session started, which they may change while it works (each `confirm` says how
-        it was). `sent` is when a message that waited for this run came."""
+        it was). `sent` is when a message that waited for this run came; `budget`, on a run's first turn, what the run may
+        use in all, if it was given one."""
         self._write({
             "type": "start", "v": FORMAT, "kind": TURN, "run": self.run, "thread": thread or self.run,
             "session": session or self.run, "goal": goal, "model": model, "main_model": main_model,
             "computers": list(computers), "approvals": approvals, "project": project, "user": self.store.user,
             **({"sent": sent} if sent is not None else {}),
+            **({"budget": asdict(budget)} if budget is not None else {}),
         })
 
     def start_task(self, thread: str, session: str, parent: str, id: str, agent: str, brief: str, title: str,
