@@ -60,12 +60,16 @@ ABOUT = (
 )
 
 
-def stopped(reason: str, max_steps: int, max_declines: int) -> str:
+def stopped(reason: str, max_steps: int, max_declines: int, max_held: int) -> str:
     """Why the runtime stopped one of its tasks, for the main agent: its own ways, or those of every agent's task."""
     own = {
         "stuck": "the runtime stopped it: its last actions did not change the screen",
         "disconnected": "the runtime stopped it: the desktop did not reconnect in time",
         "declined": f"the runtime stopped it: the user declined {max_declines} of its steps",
+        "held": (
+            f"the runtime stopped it: auto review held back {max_held} of its steps, and nobody is watching this run "
+            "to approve them"
+        ),
         "error": "the runtime stopped it: the desktop could not be seen or used (the reason is below)",
     }
     return own.get(reason) or notes.stopped(reason, max_steps)
@@ -123,6 +127,23 @@ def declined(note: str | None) -> str:
         f"to: stop and say what was not done.{said}"
     )
 
+
+def held_back(count: int, most: int) -> str:
+    """What the agent hears, after "Not executed: ", when auto review did not let a step through in a run nobody
+    watches."""
+    return (
+        "auto review did not let this step through, and nobody is watching this run to approve it. Do not retry it, "
+        "or reach the same result another way. The user reads which steps were held back and why; the runtime stops "
+        f"this task at {most} of them, and this is number {count}."
+    )
+
+
+# What auto review reads of a step beside its tool and arguments: what the agent said it does, or that it said nothing.
+def claimed(consequence: str) -> str:
+    return f"The computer-use agent's description of it (its claim, to check against the screen): {consequence}"
+
+
+UNFLAGGED = "The computer-use agent did not flag this step as needing approval, and gave no description of it."
 
 # What the agent hears when a step that needs approval did not run for another reason, after "Not executed: ".
 TOOK_CONTROL = (

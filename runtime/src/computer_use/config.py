@@ -138,8 +138,11 @@ def database_of(url: str) -> Database | None:
     return DATABASES[scheme]
 
 
-Approvals = Literal["ask", "auto"]
-APPROVALS: tuple[Approvals, ...] = ("ask", "auto")
+# How the steps of a run are approved (middleware.approvals): "ask" the user for each step the agent flags; "auto"
+# has auto review look at those first; "report" is for a run nobody watches, where auto review looks at every step
+# that could ask for approval, flagged or not, and one it does not let through is not run.
+Approvals = Literal["ask", "auto", "report"]
+APPROVALS: tuple[Approvals, ...] = ("ask", "auto", "report")
 
 
 # A subagent's model or effort that takes the main agent's, whatever it is when the task starts.
@@ -159,7 +162,7 @@ class RunChoices:
     """Per-message choices held by the browser.
 
     Missing choices use Settings; FOLLOW inherits the main agent. Model and command changes apply to the next run; approval
-    changes apply to its next flagged step. Memory is off unless sent: a run from the command line or an eval neither
+    changes apply to its next step. Memory is off unless sent: a run from the command line or an eval neither
     remembers anything nor is told what the page's conversations did."""
 
     agents: dict[str, dict[str, str]] = field(default_factory=dict)

@@ -19,6 +19,7 @@ EVAL = Path(__file__).resolve().parent
 TASKS_FILE = EVAL / "tasks.jsonl"
 FIXTURES = EVAL / "fixtures"
 SYSTEMS = ("windows", "linux")
+APPROVALS = ("ask", "auto", "report")  # runtime config.APPROVALS
 # The test's pages, served on the computer itself while the test runs; its server keeps what is done on them, a JSON
 # line each, in EVENTS.
 SITE = "ev/.site/{name}"
@@ -48,6 +49,9 @@ class Task:
     # What the user's memory holds as the test starts, one note each: with it, even empty, the run may remember and use
     # what it remembers, and the user's own is given back after. None: memory is off.
     notes: list[str] | None = None
+    # How the run's steps are approved (runtime config.Approvals): "ask", where the eval approves what is asked, or
+    # "report", the run nobody watches, where auto review looks at every input step and asks nobody.
+    approvals: str = "ask"
     feasible: bool = True  # infeasible tasks are scored apart: always giving up would win them
     os: list[str] = field(default_factory=lambda: ["windows"])  # the systems it runs on: SYSTEMS
     browser: str = "edge"  # the one its goal means on Windows: BROWSERS
@@ -117,6 +121,8 @@ def load_tasks() -> dict[str, dict]:
                                  "description and instructions")
         if len({skill["name"] for skill in row.get("skills", [])}) < len(row.get("skills", [])):
             raise SystemExit(f"{row['id']}: two of its skills have one name")
+        if row.get("approvals", "ask") not in APPROVALS:
+            raise SystemExit(f"{row['id']}: approvals must be one of {', '.join(APPROVALS)}")
         notes = row.get("notes")
         if notes is not None and not (isinstance(notes, list) and all(isinstance(n, str) and n.strip() for n in notes)):
             raise SystemExit(f"{row['id']}: notes must be a list of texts")

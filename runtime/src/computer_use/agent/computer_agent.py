@@ -25,7 +25,7 @@ from computer_use.desktop.files import ComputerFiles
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
 from computer_use.desktops import Desktop, Desktops, wait_connected
-from computer_use.middleware.approvals import MAX_DECLINES, Confirmations
+from computer_use.middleware.approvals import MAX_DECLINES, MAX_HELD, Confirmations
 from computer_use.middleware.common import KEEP_SCREENSHOTS, PRUNE_EVERY
 from computer_use.middleware.desktop import DesktopMiddleware
 from computer_use.middleware.skills import SkillsMiddleware
@@ -150,7 +150,7 @@ class ComputerAgent(Subagent):
         )
 
     def how(self) -> str:
-        return stopped(self.stop_reason, self.context.max_steps, MAX_DECLINES)
+        return stopped(self.stop_reason, self.context.max_steps, MAX_DECLINES, MAX_HELD)
 
     async def records(self) -> list[str]:
         """Every action whose input an agent sent in this conversation, this task's included."""
@@ -168,8 +168,9 @@ class ComputerAgent(Subagent):
         reviewer = chosen(settings, MAIN_AGENT, agents)
 
         async def review(step: str, png: bytes | None) -> Verdict:
-            """Auto review by the main agent's model; a named delete or overwrite target must occur in the user's
-            messages or the input the agent sent."""
+            """Auto review by the main agent's model, of a step the agent flagged or, in a run nobody watches, of any
+            input step; a named delete or overwrite target must occur in the user's messages or the input the agent
+            sent."""
             sent = [message.text for message in told.read(SUBAGENT)]
             context = review_context(text, sent, await self.steps())
             sources = [*self.words(), *sent, *board.requests, *await self.records()]
@@ -219,8 +220,7 @@ class ComputerAgent(Subagent):
     ) -> tuple[list[BaseTool], DesktopMiddleware]:
         """A task's tools, and the guard that holds, stops and re-observes around them."""
         settings = self.context.settings
-        confirm = Confirmations(self.desktop.approvals, self.control, executor, self.log, review,
-                                lambda: self.approvals() == "auto")
+        confirm = Confirmations(self.desktop.approvals, self.control, executor, self.log, review, self.approvals)
         native, files = self._on_the_computer(executor, listed, browser)
         if self.runner is not None and files is not None:
             native += file_tools(files, executor, self.runner, self.context.thread, self.log.run)

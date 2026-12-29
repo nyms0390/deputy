@@ -5,7 +5,8 @@ import json
 # The fields every input action carries for approval; a confirm event says what they asked.
 CONFIRM_FIELDS = ("needs_confirmation", "consequence")
 # How the user answered a step awaiting approval.
-DECIDED = {"approved": "Approved.", "declined": "Declined", "took_control": "You took the desktop to do it yourself."}
+DECIDED = {"approved": "Approved.", "declined": "Declined", "took_control": "You took the desktop to do it yourself.",
+           "held": "Not run: nobody is watching this run to approve it."}
 MAIN = "main"
 
 
@@ -61,8 +62,10 @@ def line(event: dict) -> str | None:
                 "Answer on the web page, or run `computer-use approve` or `computer-use reject --message \"…\"`."
             )
         case "review":
-            verdict = "lets it through" if event["allow"] else "leaves it to you"
+            verdict = "lets it through" if event["allow"] else "does not let it through"
             return f"      Auto review {verdict}: {event.get('reason') or event.get('error', '')}"
+        case "decision" if event.get("outcome") == "held":
+            return f"      {DECIDED['held']}"
         case "decision" if event.get("by") != "auto":
             said = f": {event['note']}" if event.get("note") else ""
             return f"      {DECIDED.get(event['outcome'], event['outcome'])}{said}"

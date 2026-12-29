@@ -902,6 +902,30 @@ async def test_how_steps_are_approved_changes_for_a_run_in_progress_and_only_for
     assert (wrong.status_code, ended.status_code, unknown.status_code) == (400, 409, 404)
 
 
+async def test_a_message_sent_to_a_run_changes_how_its_steps_are_approved_only_if_it_says_how(client, monkeypatch):
+    from computer_use.runner import Runner
+
+    kept, send = [], Runner.send
+
+    def spy(self, thread, *args):
+        sent = send(self, thread, *args)
+        kept.append(self.runs[thread].choices.approvals)
+        return sent
+
+    monkeypatch.setattr(Runner, "send", spy)
+    main = gated_main_agent(monkeypatch, "Paris.", "Rome.")
+    run = (await client.post("/api/runs", json={"goal": "capital of France?", "approvals": "report"})).json()["id"]
+    await main.asked.wait()
+
+    # Nobody watches this run: a message that does not say otherwise must not leave it waiting for the user.
+    await client.post("/api/runs", json={"goal": "and Italy?", "thread": run})
+    await client.post("/api/runs", json={"goal": "and Spain?", "thread": run, "approvals": "ask"})
+    main.gate.set()
+    await until_idle(client)
+
+    assert kept == ["report", "ask"]
+
+
 async def test_what_runs_did_not_read_goes_nowhere_as_the_server_shuts_down(settings, computer, monkeypatch):
     main = gated_main_agent(monkeypatch, "Paris.")
     runner = runner_of(settings, computer)

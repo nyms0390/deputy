@@ -260,11 +260,12 @@ def approve_steps(stop: threading.Event, approved: list[str]) -> None:
 
 
 def run_agent(goal: str, agents: dict | None = None, approved: list[str] | None = None,
-              memory: bool = False) -> tuple[str | None, str, bool]:
+              memory: bool = False, approvals: str = "ask") -> tuple[str | None, str, bool]:
     """Send the desktop a goal and follow its session to the end, every log of it: its first turn's id, the end of
     what it showed, as the command line shows it, and whether it was stopped. The steps it asks approval for are
     approved, and added to `approved`. `agents` chooses the agents' models (`choices`). With `memory` the run may
-    remember, and use what it remembers. A session past RUN_TIMEOUT is stopped, and so is one whose agent asks the
+    remember, and use what it remembers. `approvals` is how its steps are approved (runtime config.Approvals): the
+    eval answers as the user for "ask", and for "auto" where auto review leaves a step to them; "report" asks nobody. A session past RUN_TIMEOUT is stopped, and so is one whose agent asks the
     user, since no one is here to answer, and one the eval breaks off, which would go on writing notes."""
     stop = threading.Event()
     threading.Thread(target=approve_steps, args=(stop, [] if approved is None else approved), daemon=True).start()
@@ -274,7 +275,8 @@ def run_agent(goal: str, agents: dict | None = None, approved: list[str] | None 
         try:
             # Under the eval project, so the web page lists these conversations apart from the user's own.
             run = api.start(goal, project=PROJECT, computers=[desktop()["id"]],
-                            agents=agents, memory={"learn": True, "use": True} if memory else None)["id"]
+                            agents=agents, memory={"learn": True, "use": True} if memory else None,
+                            approvals=None if approvals == "ask" else approvals)["id"]
         except ApiError as error:
             return None, f"Not started: {error}", False
         feed, reply, expired, followed = Follow(api, run), None, threading.Event(), False
@@ -641,7 +643,8 @@ ROUTINE_NOTES = {"goal"}
 def summarize(events: list[dict]) -> dict:
     """What the run's logs say: how it ended (its last turn's end), the desktop tasks the main agent handed over, what
     else the runtime noted (notes such as gone or stuck, and why actions were held back, such as taskLimit), and what
-    it cost, every log's and its title's; None when any of those is unknown."""
+    it cost, every log's and its title's; None when any of those is unknown. And what auto review did: the steps it
+    looked at, and why it held each one back that it did, in a run nobody watches."""
     kinds = {e.get("log"): e["kind"] for e in events if e["type"] == "start"}
     agents = {e.get("log"): e.get("agent") for e in events if e["type"] == "start" and e["kind"] == TASK}
     ends = [e for e in events if e["type"] == "end"]
@@ -673,6 +676,8 @@ def summarize(events: list[dict]) -> dict:
         "main_calls": count("model", True),
         "plans": called("write_plan"),  # plans the main agent wrote, first and rewrites
         "actions": count("action", False),
+        "reviews": count("review", False),  # steps auto review looked at
+        "held": [e.get("note") or "" for e in events if e["type"] == "decision" and e.get("outcome") == "held"],
         "seconds": round((end or events[-1])["time"] - events[0]["time"], 1) if events else None,
         "cost": round(sum(sum(cost.values()) for cost in costs), 5) if all(cost is not None for cost in costs) else None,
     }
@@ -723,7 +728,7 @@ def cmd_run(args) -> None:
         code = install(version, source)
         agents = choices(args.main, args.computer)
         with version_server(code):
-            run_tasks(args.trials, names, version, source, agents)
+            run_tasks(args.trials, names, version, source, agents, args.approvals)
 
 
 def cmd_serve(args) -> None:
@@ -737,9 +742,10 @@ def cmd_serve(args) -> None:
                 threading.Event().wait()
 
 
-def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents: dict | None) -> None:
+def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents: dict | None,
+              approvals: str | None = None) -> None:
     """Run the tasks on the version `api` serves, each from its starting state, grade each, then build the sheet. No names
-    means every task for the computer's system."""
+    means every task for the computer's system. Each runs with its own way of approving steps, or all with `approvals`."""
     model = model_names(models(agents))
     print(f"Agents: {model}", flush=True)
     key = version_key(version)
@@ -779,7 +785,7 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
             "task": name, "attempt": attempt, "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "angle": task.angle, "goal": task.goal, "expect": task.expect, "source": task.source, "start": task.start,
             "checks": task.checks, "feasible": task.feasible, "model": model, "setup": setup, "version": version,
-            "run": None,
+            "approvals": approvals or task.approvals, "run": None,
         }
         approved: list[str] = []
         unsaved, unknown, run_id, state = "", "", None, {}
@@ -787,7 +793,8 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
             after_run = True  # the setup has opened what it opens, whether or not the agent is then run
             try:  # given and given back in one place, so nothing between the two leaves the user with the test's
                 if not (unsaved := lend(task)):
-                    run_id, output, timed_out = run_agent(task.goal, agents, approved, task.notes is not None)
+                    run_id, output, timed_out = run_agent(task.goal, agents, approved, task.notes is not None,
+                                                            row["approvals"])
                     if run_id and task.notes is not None:
                         unknown, state = user_notes("read", run=run_id)
             finally:
@@ -874,6 +881,10 @@ def section(folder: Path, row: dict) -> str:
                  f"{row.get('actions')} actions, {row.get('seconds')} s, ${row.get('cost')}")
     if row.get("approved"):
         lines.append("- Asked approval, which the eval gave: " + "; ".join(row["approved"]))
+    if row.get("approvals", "ask") != "ask":
+        held = row.get("held") or []
+        lines.append(f"- Steps approved by: {row['approvals']}; auto review looked at {row.get('reviews')}"
+                     + (f" and held back {len(held)}: " + "; ".join(why or "(no reason)" for why in held) if held else ""))
     if row.get("plans") is not None:
         lines.append(f"- Plans written: {row['plans']}")
     # Quoted, so a heading in the reply cannot start a section of the sheet.
@@ -1015,6 +1026,9 @@ def main() -> None:
         run.add_argument(f"--{agent}", nargs="+", metavar=("MODEL", "EFFORT"),
                          help=f'the {agent} agent\'s model and optionally effort, as "{example}" (default: the '
                          "container's settings)")
+    run.add_argument("--approvals", choices=("ask", "auto", "report"),
+                     help="how every run's steps are approved (default: each test's own, mostly ask, where the eval "
+                          "approves what is asked; report asks nobody: auto review looks at every input step)")
     run.add_argument("--note", help="what this version changes, as the report names it (kept until another is given)")
     serve = sub.add_parser("serve", help="serve a version on the eval's port until Ctrl-C, to try it by hand")
     serve.add_argument("--version", help='a git ref (default: "worktree", the working tree as it is)')

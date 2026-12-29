@@ -177,9 +177,11 @@ export type Approval = {
 export type Decision = "approve" | "reject"
 // The user is asked every flagged step, or auto review first lets through those it judges not high risk and covered by
 // the user's words (agent/review.py).
+// What the page offers; a run nobody watches ("report") is started from the command line or the API.
 export type Approvals = "ask" | "auto"
 // How the user answered a step awaiting approval, as the run's log records it.
-export type Outcome = "approved" | "declined" | "took_control"
+// "held": auto review held it back in a run nobody watches.
+export type Outcome = "approved" | "declined" | "took_control" | "held"
 
 export type RunSummary = {
   id: string
@@ -231,6 +233,7 @@ type NoteCode =
   | "interrupted"
   | "stuck"
   | "declined"
+  | "held"
   | "gone"
   | "unusable"
   | "runnerUnusable"
@@ -245,6 +248,7 @@ export type ActionReason =
   | "screenChanged"
   | "disconnected"
   | "declined"
+  | "heldBack"
   | "tookControl"
   | "batched"
   | "unexplained"
@@ -273,7 +277,7 @@ export type RunEvent = { time: number; task?: string } & (
       title?: string // a task's title
       goal: string // a turn's user message, a task's brief
       computers?: string[] // the saved computers the message names, by id
-      approvals?: Approvals // how the user chose, when they sent it, to have its steps approved; each confirm says
+      approvals?: Approvals | "report" // how the user chose, when they sent it, to have its steps approved; each confirm says
       // how it was as that step came up
     }
   | {

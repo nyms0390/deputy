@@ -205,7 +205,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
         longer has, is not refused: `models.chosen` falls back, so what a page kept from before still sends."""
         approvals = data.get("approvals", "ask")
         if approvals not in APPROVALS:
-            raise HTTPException(400, 'approvals must be "ask" or "auto"')
+            raise HTTPException(400, 'approvals must be "ask", "auto" or "report"')
         agents = data.get("agents", {})
         if not isinstance(agents, dict) or not all(
             isinstance(chosen, dict) and set(chosen) <= {"model", "effort"}
@@ -391,7 +391,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
         # so one sent then finds the conversation busy.
         if thread is not None and not media:
             try:
-                sent = runner.send(thread, goal, choices, queued, computers)
+                sent = runner.send(thread, goal, choices, queued, computers, "approvals" not in data)
             except ConversationBusy as error:
                 return busy(error.run)
             if sent is not None:
@@ -634,7 +634,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
         run = await run_of(request)
         approvals = (await body(request)).get("approvals")
         if approvals not in APPROVALS:
-            raise HTTPException(400, 'approvals must be "ask" or "auto"')
+            raise HTTPException(400, 'approvals must be "ask", "auto" or "report"')
         if not runner.choose(run, approvals):
             return JSONResponse({"error": "this run is not in progress here"}, 409)
         return JSONResponse({"run": run, "approvals": approvals})

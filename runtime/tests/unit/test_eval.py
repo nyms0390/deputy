@@ -318,7 +318,7 @@ def test_a_run_is_graded_from_what_it_left_and_records_its_models_and_cost(evalu
     monkeypatch.setattr(evaluator, "prepare", lambda *args: (screen, "ok"))
     monkeypatch.setattr(evaluator, "disconnected", lambda: "")
 
-    def run_agent(goal, agents, approved, memory):
+    def run_agent(goal, agents, approved, memory, approvals):
         sent.append(agents)
         approved.append("Overwrites a picture")
         return "offline-run", "", False
@@ -486,7 +486,7 @@ def test_a_test_with_notes_runs_with_memory_on_and_keeps_what_was_remembered(eva
         calls.append((do, len(notes), run))
         return "", {"memory": [{"project": None, "text": "Extension 7315"}], "proposals": []} if do == "read" else {}
 
-    def run_agent(goal, agents, approved, memory):
+    def run_agent(goal, agents, approved, memory, approvals):
         calls.append(memory)
         return "run-1", "", False
 
@@ -536,7 +536,7 @@ def skill_run(evaluator, monkeypatch, tmp_path, user_skills, run_agent, tests=("
     evaluator.run_tasks(1, list(tests), version(), source, None)
 
 
-def no_run(goal, agents, approved, memory):
+def no_run(goal, agents, approved, memory, approvals):
     return None, "no run", False
 
 
@@ -548,9 +548,9 @@ def test_an_eval_starts_by_giving_back_what_a_killed_one_left_and_a_test_gets_it
         evaluator, monkeypatch, tmp_path):
     calls = []
 
-    def run_agent(goal, agents, approved, memory):
+    def run_agent(goal, agents, approved, memory, approvals):
         calls.append("run")
-        return no_run(goal, agents, approved, memory)
+        return no_run(goal, agents, approved, memory, approvals)
 
     skill_run(evaluator, monkeypatch, tmp_path, lambda skills: calls.append(names(skills)) or "", run_agent,
               tests=("log-count", "skill-claim"))
@@ -578,9 +578,9 @@ def test_a_test_whose_skills_cannot_be_given_is_not_run_and_the_users_own_are_gi
 def test_no_test_follows_one_whose_skills_stay_in_place_of_the_users_own(evaluator, monkeypatch, tmp_path, capsys):
     ran = []
 
-    def run_agent(goal, agents, approved, memory):
+    def run_agent(goal, agents, approved, memory, approvals):
         ran.append(goal)
-        return no_run(goal, agents, approved, memory)
+        return no_run(goal, agents, approved, memory, approvals)
 
     def user_skills(skills):  # the test's are given, and never taken away
         return "" if skills or not ran else "the test's skills: it took over 120 s"
@@ -606,7 +606,7 @@ def test_skills_left_in_place_by_the_last_test_are_said(evaluator, monkeypatch, 
 def test_the_users_own_skills_are_given_back_even_when_the_run_breaks(evaluator, monkeypatch, tmp_path):
     calls = []
 
-    def run_agent(goal, agents, approved, memory):
+    def run_agent(goal, agents, approved, memory, approvals):
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
@@ -906,3 +906,46 @@ def test_what_the_closing_script_leaves_open_goes_to_an_agent_run_with_the_defau
 
     assert evaluator.reset(True) == screen
     assert started == [(evaluator.RESET_GOAL, None)]
+
+
+def test_a_run_nobody_watches_is_started_that_way_and_its_held_steps_are_on_the_sheet(evaluator, monkeypatch, tmp_path):
+    ways, held = [], [
+        {"type": "start", "kind": "turn", "time": 1}, {"type": "review", "id": "c1", "allow": True, "time": 2},
+        {"type": "review", "id": "c2", "allow": False, "time": 3},
+        {"type": "decision", "id": "c2", "outcome": "held", "by": "auto", "note": "No one asked for a second order", "time": 3},
+        {"type": "end", "stop_reason": "replied", "summary": "It has 95.", "cost": {"input": .01}, "time": 4},
+    ]
+
+    def run_agent(goal, agents, approved, memory, approvals):
+        ways.append(approvals)
+        return "run-1", "", False
+
+    monkeypatch.setattr(evaluator.api, "export_session", lambda run, into: (into / "turn").mkdir(parents=True))
+    monkeypatch.setattr(evaluator, "read_events", lambda folder: held)
+    monkeypatch.setattr(evaluator, "disconnected", lambda: "the desktop is not read here")
+    skill_run(evaluator, monkeypatch, tmp_path, lambda skills: "", run_agent, ("log-count", "unwatched-count"))
+
+    assert ways == ["ask", "report"]
+    folder = next((tmp_path / "results").iterdir())
+    row = json.loads((folder / "unwatched-count/1/result.json").read_text())
+    assert (row["approvals"], row["reviews"], row["held"]) == ("report", 2, ["No one asked for a second order"])
+    sheet = (folder / "grade.md").read_text()
+    assert "Steps approved by: report; auto review looked at 2 and held back 1: No one asked for a second order" in sheet
+    assert sheet.count("Steps approved by") == 1
+
+
+def test_the_eval_sends_a_run_its_way_of_approving_only_when_it_is_not_the_runtimes_own(evaluator, monkeypatch):
+    class Ended:
+        def __init__(self, *_):
+            pass
+
+        def lines(self):
+            return iter(())
+
+    sent = []
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "pc"})
+    monkeypatch.setattr(evaluator, "Follow", Ended)
+    monkeypatch.setattr(evaluator.api, "start", lambda *args, **kwargs: sent.append(kwargs["approvals"]) or {"id": "r"})
+    evaluator.run_agent("Send the order")
+    evaluator.run_agent("Send the order", approvals="report")
+    assert sent == [None, "report"]

@@ -111,3 +111,10 @@ def test_a_token_goes_with_every_request_and_none_without_one(api, monkeypatch):
     assert [request["headers"].get("Authorization") for request in api.sent("GET", "/api/status")] == [
         "Bearer s3cret", "Bearer from-env", None,
     ]
+
+
+def test_a_run_nobody_watches_is_asked_for_by_name(api, client):
+    api.on("POST", "/api/runs", 201, {"id": "r1", "thread": "r1"})
+    client.start("send the order", approvals="report")
+    (request,) = api.sent("POST", "/api/runs")
+    assert request["body"] == {"goal": "send the order", "approvals": "report"}

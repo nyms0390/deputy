@@ -75,17 +75,19 @@ class Runner:
 
     def send(
         self, thread: str, text: str, choices: RunChoices = RunChoices(), queued: bool = False,
-        computers: Sequence[str] = (),
+        computers: Sequence[str] = (), keep_approvals: bool = False,
     ) -> tuple[str, Message] | None:
         """Hand a message, naming `computers` by id, to the conversation's run, or `queued` for the run after it: (its
         id, the message), or None when the conversation has no run here. ConversationBusy while its run is starting. The run keeps the models
-        it started with: those sent now are the next run's. Approvals apply from its next step that needs them."""
+        it started with: those sent now are the next run's. Approvals apply from its next step that needs them; a
+        message that did not say how steps are approved (`keep_approvals`) leaves that as the run has it, so one sent
+        to a run nobody watches does not make it wait for the user."""
         running = self.runs.get(thread)
         if running is None:
             return None
         if running.run is None:
             raise ConversationBusy(None)
-        running.choices = choices
+        running.choices = replace(choices, approvals=running.choices.approvals) if keep_approvals else choices
         return running.run, running.inbox.put(text, queued, computers)
 
     def choose(self, run: str, approvals: Approvals) -> bool:
