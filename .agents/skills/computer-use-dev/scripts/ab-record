@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Whether a branch that changes text a model reads records its evidence (prompt rule 11): a new row in ab-waivers.md, or
+a line "A/B result: ..." in one of its commits. It reads commits only, not the working tree, and cannot judge what the
+record says. Exits 1 when the text changed and there is no record.
+Usage: uv run --project runtime ab-record [BASE], where BASE is main unless given."""
+
+import io
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "runtime" / "tests"))
+from prompt_text import Text, answer_fields, skills, texts  # noqa: E402
+
+SOURCE = "runtime/src/computer_use"
+WAIVERS = ".agents/skills/computer-use-dev/playbooks/ab-waivers.md"
+RESULT = re.compile(r"^A/B result: *\S", re.M)
+ROW = re.compile(r"^\| *(#\d+) *\|", re.M)
+
+
+def git(*args: str) -> bytes:
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
+
+
+def model_text(commit: str) -> list[Text]:
+    with tempfile.TemporaryDirectory() as folder:
+        with tarfile.open(fileobj=io.BytesIO(git("archive", commit, SOURCE))) as tree:
+            tree.extractall(folder, filter="data")
+        source = Path(folder) / SOURCE
+        return [*texts(source), *skills(source), *answer_fields(source)]
+
+
+def places(texts: list[Text], others: list[Text]) -> set[str]:
+    """Where `texts` hold a text that `others` do not, wherever `others` have it: one only moved or renamed is no change."""
+    new = Counter(text.text for text in texts) - Counter(text.text for text in others)
+    return {text.where for text in texts if text.text in new}
+
+
+def recorded(commit: str) -> set[str]:
+    """The pull requests ab-waivers.md has a row for, in either table."""
+    listed = git("ls-tree", "--name-only", commit, "--", WAIVERS)
+    return set(ROW.findall(git("show", f"{commit}:{WAIVERS}").decode())) if listed else set()
+
+
+def main() -> int:
+    base = git("merge-base", sys.argv[1] if len(sys.argv) > 1 else "main", "HEAD").decode().strip()
+    before, after = model_text(base), model_text("HEAD")
+    changed = sorted(places(before, after) | places(after, before))
+    if not changed:
+        print("no text a model reads changed")
+        return 0
+    print("text a model reads changed in:", *changed, sep="\n  ")
+    if rows := recorded("HEAD") - recorded(base):
+        print("recorded in ab-waivers.md:", *sorted(rows))
+        return 0
+    if RESULT.search(git("log", "--no-merges", "--format=%B", f"{base}..HEAD").decode()):
+        print("recorded in a commit message")
+        return 0
+    print(f"No evidence for it (prompt rule 11). Add a row to {WAIVERS}, for a waiver the user gave or an A/B that was "
+          'run, or a line "A/B result: ..." to the commit message.')
+    return 1
+
+
+sys.exit(main())

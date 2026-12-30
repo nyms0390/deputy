@@ -6,18 +6,14 @@ do not prescribe; true in the code; no rule from one case) are left to review.
 A finding already recorded is listed in KNOWN with where the rule is broken; the prompt changes that fix it remove
 its entry, and a listed finding that is gone fails until they do, so the list stays the open findings."""
 
-import ast
 import re
 from collections import defaultdict
-from dataclasses import dataclass
 from pathlib import Path
 
-
 from computer_use.prompts import computer, review
+from prompt_text import skills, texts
 
 SOURCE = Path(__file__).parents[2] / "src" / "computer_use"
-FILES = [*sorted(SOURCE.glob("prompts/*.py")), *sorted(SOURCE.glob("tools/*.py")), SOURCE / "memory" / "tools.py"]
-SKILLS = sorted(SOURCE.glob("skills/*/*/SKILL.md"))
 
 # The texts in every turn of an agent, with the most words each may have: rule 6 asks to remove or reword before
 # adding, so a change that grows one raises its number here, where review sees it.
@@ -83,71 +79,7 @@ KNOWN = {
 }
 
 
-@dataclass(frozen=True)
-class Text:
-    where: str  # file and the top-level name it is written in, such as "prompts/main.py MAIN_PROMPT"
-    text: str
-
-
-def is_tool(function: ast.AST) -> bool:
-    for decorator in getattr(function, "decorator_list", []):
-        called = decorator.func if isinstance(decorator, ast.Call) else decorator
-        if getattr(called, "id", None) == "tool" or getattr(called, "attr", None) == "tool":
-            return True
-    return False
-
-
-def top_name(statement: ast.stmt) -> str:
-    if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        return statement.name
-    targets = statement.targets if isinstance(statement, ast.Assign) else [getattr(statement, "target", None)]
-    return next((target.id for target in targets if isinstance(target, ast.Name)), "")
-
-
-def model_facing(statement: ast.stmt, prompts: bool) -> list[tuple[str, ast.AST]]:
-    """The parts of a top-level statement that hold what a model reads, each with the name it is written under: all
-    of it in prompts/; elsewhere a string constant, and each tool's docstring and the descriptions given to it, under
-    the tool's name."""
-    name = top_name(statement)
-    if prompts or isinstance(statement, ast.Assign) and isinstance(statement.value, (ast.Constant, ast.JoinedStr)):
-        return [(name, statement)]
-    found = []
-
-    def visit(node: ast.AST, name: str) -> None:
-        if is_tool(node):
-            name = node.name
-            if ast.get_docstring(node):
-                found.append((name, node.body[0]))
-        if isinstance(node, ast.keyword) and node.arg == "description":
-            found.append((name, node.value))
-        for child in ast.iter_child_nodes(node):
-            visit(child, name)
-
-    visit(statement, name)
-    return found
-
-
-def texts() -> list[Text]:
-    """Each model-facing string literal in FILES, f-strings in pieces, without docstrings that only document code."""
-    found = []
-    documented = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-    for path in FILES:
-        tree = ast.parse(path.read_text())
-        skipped = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FormattedValue) and node.format_spec:
-                skipped.update(id(each) for each in ast.walk(node.format_spec))
-            if isinstance(node, documented) and ast.get_docstring(node) is not None and not is_tool(node):
-                skipped.add(id(node.body[0].value))
-        for statement in tree.body:
-            for name, part in model_facing(statement, path.parent.name == "prompts"):
-                for node in ast.walk(part):
-                    if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skipped:
-                        found.append(Text(f"{path.relative_to(SOURCE)} {name}".strip(), node.value))
-    return found
-
-
-TEXTS = texts()
+TEXTS = texts(SOURCE)
 
 
 def words(text: str) -> list[str]:
@@ -205,8 +137,7 @@ def test_system_prompts_stay_within_their_words():
 
 def test_no_provider_is_named():
     """Rule 7: no text names a model provider or model, so it holds whichever one runs."""
-    skills = [Text(str(path.relative_to(SOURCE)), path.read_text()) for path in SKILLS]
-    named = {f"{text.where}: {match}" for text in TEXTS + skills for match in PROVIDERS.findall(text.text)}
+    named = {f"{text.where}: {match}" for text in TEXTS + skills(SOURCE) for match in PROVIDERS.findall(text.text)}
     assert not named
 
 
