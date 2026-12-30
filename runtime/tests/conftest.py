@@ -43,7 +43,7 @@ from computer_use.storage import MAIN, TURN, Runs
 from computer_use.users import LOCAL_USER
 from computer_use.files.local import LocalFileStore
 from computer_use.storage.files import FileRunStore, FileRuns
-from computer_use.sandbox import CodeRunnerError, RunOutput, Status as CodeRunnerStatus
+from computer_use.sandbox import CodeRunnerError, Reference, RunOutput, Status as CodeRunnerStatus
 from computer_use.config import Settings
 from computer_use.agent.catalog import LOW_TO_MAX, MODELS, Model
 from computer_use.agent.usage import Price
@@ -750,6 +750,8 @@ class FakeCodeRunner:
 
     def __init__(self):
         self.connected = True
+        self.references: dict[str, Reference] = {}  # by project name
+        self.projects: list[str] = []  # the project each command ran for
         self.commands: list[tuple[str, str]] = []  # (thread, script)
         self.tasks: list[str] = []  # whose each command was
         self.files: dict[str, str] = {}
@@ -762,11 +764,17 @@ class FakeCodeRunner:
     async def status(self):
         return CodeRunnerStatus(self.connected, f"Code runner: {'connected' if self.connected else 'not reachable'}")
 
-    async def run(self, thread, task, script, seconds):
+    async def reference(self, project):
+        if not self.connected:
+            raise CodeRunnerError("ConnectError: gone")
+        return self.references.get(project)
+
+    async def run(self, thread, task, script, seconds, project=""):
         if not self.connected:
             raise CodeRunnerError("ConnectError: gone")
         self.commands.append((thread, script))
         self.tasks.append(task)
+        self.projects.append(project)
         output = self.answer(script)
         return await output if asyncio.iscoroutine(output) else output
 

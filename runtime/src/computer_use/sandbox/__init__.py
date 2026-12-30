@@ -15,6 +15,14 @@ class CodeRunnerError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class Reference:
+    """The reference texts a project's commands can read and not change."""
+
+    folder: str  # as its commands see it
+    texts: tuple[tuple[str, str], ...]  # each one's folder there, and which edition it is, in the deployment's words
+
+
+@dataclass(frozen=True)
 class Status:
     connected: bool
     detail: str = ""
@@ -35,7 +43,9 @@ class CodeRunner(Protocol):
     its run id (ordered by time): has/put preserve a file from that run or a later one, including the agent's edits."""
 
     async def status(self) -> Status: ...
-    async def run(self, thread: str, task: str, script: str, seconds: float) -> RunOutput: ...  # a script, with bash
+    # A script, with bash. `project`: the name of the conversation's project, whose reference texts it can read.
+    async def run(self, thread: str, task: str, script: str, seconds: float, project: str = "") -> RunOutput: ...
+    async def reference(self, project: str) -> Reference | None: ...  # of the project by this name; None without texts
     async def write(self, thread: str, path: str, content: str) -> str: ...  # a file in the working folder
     async def has(self, thread: str, path: str, source: str | None = None) -> bool: ...  # from this run or a later one
     async def put(self, thread: str, path: str, data: bytes, source: str | None = None) -> bool: ...  # whether written

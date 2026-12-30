@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-from computer_use.sandbox import CodeRunnerError, RunOutput, Status
+from computer_use.sandbox import CodeRunnerError, Reference, RunOutput, Status
 
 # How long a status read stands, so the settings page, which asks every second or two, does not ask the runner as often.
 STATUS_SECONDS = 30.0
@@ -40,18 +40,23 @@ class HttpCodeRunner:
         self._status = (time.monotonic(), status)
         return status
 
-    async def run(self, thread: str, task: str, script: str, seconds: float) -> RunOutput:
+    async def run(self, thread: str, task: str, script: str, seconds: float, project: str = "") -> RunOutput:
         """Run a script for a task with bash in the conversation's folder. A task stopped meanwhile stops its command
         too, and only its own."""
         try:
             body = await self._request(
-                "POST", "/run", {"thread": thread, "task": task, "script": script, "seconds": seconds},
+                "POST", "/run", {"thread": thread, "task": task, "script": script, "seconds": seconds, "project": project},
                 timeout=seconds + REQUEST_SECONDS,
             )
         except asyncio.CancelledError:
             await asyncio.shield(self.stop(task))
             raise
         return RunOutput(body["code"], body["output"], body["cut"])
+
+    async def reference(self, project: str) -> Reference | None:
+        body = await self._request("GET", "/reference", params={"project": project})
+        texts = tuple((each["name"], each["version"]) for each in body["texts"])
+        return Reference(body["folder"], texts) if texts else None
 
     async def write(self, thread: str, path: str, content: str) -> str:
         body = await self._request("POST", "/write", {"thread": thread, "path": path, "content": content})

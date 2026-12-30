@@ -16,7 +16,7 @@ from PIL import Image
 from pydantic import Field
 
 from computer_use.files.media import IMAGE_MIME, MAX_IMAGE_SIDE, MAX_MEDIA_BYTES
-from computer_use.sandbox import ATTACHMENTS_DIR, CodeRunner, CodeRunnerError
+from computer_use.sandbox import ATTACHMENTS_DIR, CodeRunner, CodeRunnerError, Reference
 from computer_use.tools.common import CallId
 
 logger = logging.getLogger(__name__)
@@ -85,12 +85,25 @@ def folder_of(thread: str) -> str:
     return f"/workspace/{thread}"
 
 
+def told(reference: Reference | None) -> str:
+    """What bash says of the project's reference texts; nothing without any."""
+    if reference is None:
+        return ""
+    texts = "; ".join(f"{name} ({version})" if version else name for name, version in reference.texts)
+    return (
+        f" The reference texts of this conversation's project are in {reference.folder}, which commands can read and not "
+        f"change, a folder for each: {texts}."
+    )
+
+
 def coding_tools(
     runner: CodeRunner, thread: str, task: Callable[[], str], ready: Callable[[], Awaitable[None]] | None = None,
+    project: str = "", reference: Reference | None = None,
 ) -> list[BaseTool]:
     """bash, write_file and view_image in the conversation's folder on the code runner. `task` names the log a command
     runs under, by which it is stopped: the turn under way. `ready` is awaited before each call: it puts what the user
-    attached in the folder. A runner that cannot be used fails the call, saying so."""
+    attached in the folder. `project`: the name of the conversation's project, whose `reference` texts its commands can
+    read. A runner that cannot be used fails the call, saying so."""
     folder = folder_of(thread)
 
     async def use(do: Callable[[], Awaitable]):
@@ -117,12 +130,13 @@ def coding_tools(
         f"Markdown by its full path, such as [primes.txt](sandbox:{folder}/primes.txt), is one the user downloads from "
         "there; a picture linked so is shown. On a Windows computer that has its command tools, or a Linux desktop "
         "that shares its files, the computer agent can copy files and folders between that computer and this folder."
+        + told(reference)
     ))
     async def bash(
         script: Annotated[str, Field(description="The commands, run with bash in your working folder.")],
         timeout: Annotated[int, Field(ge=1, le=MAX_RUN_SECONDS, description="seconds to let them run")] = RUN_SECONDS,
     ) -> str:
-        output = await use(lambda: runner.run(thread, task(), script, timeout))
+        output = await use(lambda: runner.run(thread, task(), script, timeout, project))
         if output.code is None:
             raise ToolException(f"Stopped: it ran for more than {timeout} seconds. What it printed:\n{output.text}")
         return f"Exit code {output.code}.\n{output.text}"

@@ -27,8 +27,10 @@ from langchain_core.messages import AIMessage
 import computer_use.agent.main_agent as main_agent
 from computer_use.files.media import MAX_IMAGE_SIDE
 from computer_use.tools.coding import MAX_VIEWED, Attached, coding_tools
+from computer_use.adapters import build_stores
 from computer_use.storage import MAIN
-from computer_use.sandbox import CodeRunnerError, RunOutput
+from computer_use.users import LOCAL_USER
+from computer_use.sandbox import CodeRunnerError, Reference, RunOutput
 from computer_use.sandbox.http import HttpCodeRunner
 from computer_use.agent.history import tasks
 from conftest import run_lock
@@ -593,6 +595,72 @@ async def test_the_client_reads_status_seldom_and_tells_refusals_from_failures(t
     assert not missing.connected and "unix://" in missing.detail
 
 
+def bash_told(binding) -> str:
+    return next(each for each in binding["tools"] if each.name == "bash").description
+
+
+async def test_a_projects_conversations_are_told_of_its_reference_texts_and_others_are_not(
+    settings, computer, code_runner, monkeypatch
+):
+    projects = build_stores(settings).projects
+    rules, other = await projects.create(LOCAL_USER, "Rules"), await projects.create(LOCAL_USER, "Other")
+    code_runner.references = {"Rules": Reference("/projects/Rules/reference", (("a", "A, 2020 edition"), ("b", "")))}
+    told = []
+    for project in (None, other.id, rules.id):
+        _, main_model = use_script(monkeypatch, [], main=[running(), AIMessage("Hi.")])
+        await run_turn(settings, "hi", max_steps=10, computer=computer, code_runner=code_runner, project=project,
+                       projects=projects)
+        told.append(bash_told(main_model.bindings[0]))
+    assert "/projects" not in told[0] and "/projects" not in told[1]
+    assert "/projects/Rules/reference" in told[2] and told[2].endswith("a folder for each: a (A, 2020 edition); b.")
+    # The runner hears whose texts a command may read.
+    assert code_runner.projects == ["", "Other", "Rules"]
+
+
+async def test_a_later_turn_of_a_session_is_told_the_reference_texts_as_they_are_then(
+    settings, computer, code_runner, monkeypatch
+):
+    projects = build_stores(settings).projects
+    project = await projects.create(LOCAL_USER, "Rules")
+    _, main_model = use_script(monkeypatch, [], main=[handing(), AIMessage("Done.")])
+    helper_script(monkeypatch, settings, [running(), AIMessage("It printed 4.")], code_runner)
+
+    def replaced_meanwhile(script):
+        code_runner.references = {"Rules": Reference("/projects/Rules/reference", (("a", "2026 edition"),))}
+        return RunOutput(0, "4\n", 0)
+
+    code_runner.references = {"Rules": Reference("/projects/Rules/reference", (("a", "2020 edition"),))}
+    code_runner.answer = replaced_meanwhile
+    await run_turn(settings, "add", max_steps=10, computer=computer, code_runner=code_runner, project=project.id,
+                   projects=projects)
+
+    assert "2020 edition" in bash_told(main_model.bindings[0]) and "2026 edition" in bash_told(main_model.bindings[-1])
+
+
+async def test_a_run_stopped_while_the_code_runner_does_not_answer_ends_its_log(
+    settings, computer, code_runner, monkeypatch
+):
+    use_script(monkeypatch, [], main=[AIMessage("Hi.")])
+    projects = build_stores(settings).projects
+    project = await projects.create(LOCAL_USER, "Rules")
+    asked, opened = asyncio.Event(), []
+
+    async def never(project):
+        asked.set()
+        await asyncio.Event().wait()
+
+    code_runner.reference = never
+    run = asyncio.create_task(run_turn(settings, "hi", max_steps=10, computer=computer, code_runner=code_runner,
+                                       project=project.id, projects=projects, opened=opened.append))
+    await asyncio.wait_for(asked.wait(), 5)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    [session] = opened
+    assert [(e["type"], e.get("stop_reason")) for e in events_of(settings, session.id)][-1] == ("end", "cancelled")
+
+
 async def test_status_reads_asked_for_at_once_share_one_request():
     # A runner that takes seconds to answer, or never does, while the page asks every 1.5 s.
     asked, answer = [], asyncio.Event()
@@ -653,7 +721,7 @@ def server(tmp_path, tmp_path_factory, monkeypatch):
         unconfined = tmp_path_factory.mktemp("sandbox") / "unconfined.py"
         # macOS adds this to a Python process's environment; the runner's Linux does not.
         unconfined.write_text(
-            "import os, sys\nos.environ.pop('__CF_USER_TEXT_ENCODING', None)\nos.execvp(sys.argv[2], sys.argv[2:])\n"
+            "import os, sys\nos.environ.pop('__CF_USER_TEXT_ENCODING', None)\nos.execvp(sys.argv[3], sys.argv[3:])\n"
         )
         monkeypatch.setattr(module, "SANDBOX", unconfined)
     return module
@@ -988,3 +1056,75 @@ def test_a_commands_home_and_temporary_folder_are_its_working_folder_as_bash_say
     assert "only in this folder, which is also their HOME and TMPDIR; nothing can be written in /tmp" in bash.description
     script = "echo $HOME; echo $TMPDIR; python3 -c 'import tempfile; print(tempfile.gettempdir())'"
     assert server.run("t1", "k1", script, 10)["output"] == f"{tmp_path / 't1'}\n" * 3
+
+
+@pytest.fixture
+def host_folder():
+    """A folder outside /tmp, where commands may remove files (sandbox.SOCKETS)."""
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as folder:
+        yield Path(folder)
+
+
+def project_folders(server, folder: Path, monkeypatch) -> Path:
+    """The deployment's project folders: two projects', each with a text, and what is not for a command to read."""
+    projects = folder / "projects"
+    for name in ("Rules", "A-B"):
+        (projects / name / "reference" / "text").mkdir(parents=True)
+        (projects / name / "reference" / "text" / "VERSION").write_text(f"{name}, 2020\nnot told\n", encoding="utf-8-sig")
+        (projects / name / "reference" / "text" / "article-14.md").write_text(f"Article 14 of {name}")
+    (projects / "Rules" / "cases").mkdir()
+    (projects / "Rules" / "cases" / "case.txt").write_text("case")
+    (projects / ".hidden" / "reference" / "text").mkdir(parents=True)
+    monkeypatch.setattr(server, "PROJECTS", projects)
+    return projects
+
+
+def test_a_projects_name_finds_its_own_root_folder_alone(server, host_folder, monkeypatch):
+    monkeypatch.setattr(server, "PROJECTS", host_folder / "missing")
+    assert server.reference("Rules") == {"folder": "", "texts": []}
+
+    projects = project_folders(server, host_folder, monkeypatch)
+    (projects / "Rules" / "reference" / "guidelines").mkdir()
+    (projects / "Rules" / "reference" / "notes.txt").write_text("not a text's folder")
+    assert server.reference("rules") == {"folder": f"{projects}/Rules/reference", "texts": [
+        {"name": "guidelines", "version": ""}, {"name": "text", "version": "Rules, 2020"}]}
+    assert server.reference("A/B")["folder"] == f"{projects}/A-B/reference"  # a folder's name holds no "/"
+    (projects / "Cafe\u0301" / "reference" / "text").mkdir(parents=True)  # as macOS may store "Café"
+    assert server.reference("Caf\u00e9")["texts"] == [{"name": "text", "version": ""}]
+    for none in ("", ".", "..", "../projects/Rules", ".hidden", "Rules/reference", "Rule"):
+        assert server.reference(none) == {"folder": "", "texts": []}, none
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems' folder names are Unicode")
+def test_a_text_folder_named_in_another_encoding_is_named_in_text_a_request_can_carry(server, host_folder, monkeypatch):
+    projects = project_folders(server, host_folder, monkeypatch)
+    os.mkdir(os.fsencode(projects / "Rules" / "reference") + b"/\xb3W\xabh")  # Big5, as an old zip unpacks
+    assert [text["name"] for text in server.reference("Rules")["texts"]] == ["text", "?W?h"]
+
+
+async def test_the_runtime_hears_of_a_projects_reference_texts():
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["project"])
+        texts = [{"name": "a", "version": "2020"}] if asked[-1] == "客戶 & A/B" else []
+        return httpx.Response(200, json={"folder": "/projects/x/reference" if texts else "", "texts": texts})
+
+    runner = runner_with(handler)
+    assert await runner.reference("客戶 & A/B") == Reference("/projects/x/reference", (("a", "2020"),))
+    assert await runner.reference("other") is None
+
+
+@pytest.mark.skipif(not landlocked(), reason="needs Landlock, as the runner's kernel has")
+def test_a_command_reads_its_own_projects_reference_texts_and_changes_none(server, host_folder, monkeypatch):
+    projects = project_folders(server, host_folder, monkeypatch)
+    own, before = projects / "Rules" / "reference", sorted(projects.rglob("*"))
+    run = lambda script, project: server.run("t1", "k1", script, 5, project)
+    assert run(f"grep -rh Article {own}", "Rules")["output"] == "Article 14 of Rules\n"
+    for refused in (f"echo x > {own}/text/article-14.md", f"echo x > {own}/new", f"rm -rf {own}/text", f"mv {own}/text .",
+                    f"cat {projects}/A-B/reference/text/article-14.md", f"cat {projects}/Rules/cases/case.txt",
+                    f"ls {projects}", f"ls {projects}/Rules"):
+        assert run(refused, "Rules")["code"] != 0, refused
+    for project in ("", "A/B", "none"):  # a conversation of no project, or of another
+        assert run(f"cat {own}/text/article-14.md", project)["code"] != 0, project
+    assert sorted(projects.rglob("*")) == before and (own / "text" / "article-14.md").read_text() == "Article 14 of Rules"

@@ -5,11 +5,13 @@ conversation's tasks share; tasks of one conversation run side by side. Commands
 use bash with only PATH, HOME, TMPDIR, LANG and PYTHONSAFEPATH, confined to their
 folder (sandbox.py), in a process group stopped as a unit when the command returns.
 The socket answers only callers outside this container, so a command cannot use
-it. Files stay on the workspace volume until the conversation is deleted or goes
-unused for IDLE_DAYS (expire). The runtime uses HTTP over SOCKET in a shared
+it. In a project's conversation they may also read, and not change, the reference
+folder of the project's root folder, PROJECTS/<name>/reference, and nothing else
+there. Files stay on the workspace volume until the conversation is deleted or
+goes unused for IDLE_DAYS (expire). The runtime uses HTTP over SOCKET in a shared
 volume; without SOCKET, the server listens on PORT.
 
-POST /run   {thread, task, script, seconds} -> {code, output, cut}; code null on timeout
+POST /run   {thread, task, script, seconds[, project]} -> {code, output, cut}; code null on timeout
 POST /write {thread, path, content}         -> {path, bytes}
 PUT /files?thread=&path=[&source=], the file -> {path, bytes, written}; keeps the same or a newer source run
 HEAD /files?thread=&path=[&source=]         -> 200 when that revision or newer is there, else 404
@@ -17,6 +19,7 @@ GET /files?thread=&path=                    -> the file's bytes; 404 when missin
 GET /files/list?thread=&path=&limit=        -> {folder, files: [{path, bytes}]}: the file, or those beneath a folder
 POST /stop  {task}                          -> {stopped}
 POST /delete {thread}                       -> {deleted}; false when it had no folder
+GET /reference?project=                     -> {folder, texts: [{name, version}]}: the project's reference texts
 GET /status                                -> {ok: true}
 
 Invalid ids and paths outside the working folder return 400 with {error}."""
@@ -36,11 +39,16 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 WORKSPACE = Path("/workspace")
+# The projects' root folders, mounted read-only (compose.yaml), each by its project's name (key). Its folder `reference`
+# holds a folder for each reference text, whose file VERSION, if it has one, says on its first line which edition it is.
+PROJECTS = Path("/projects")
+VERSION_LENGTH = 200  # what is told of that line, in characters
 SOCKET = os.environ.get("SOCKET")
 SANDBOX = Path(__file__).with_name("sandbox.py")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -177,12 +185,14 @@ def clipped(file) -> tuple[str, int]:
     return text, cut
 
 
-def run(thread: str, task: str, script: str, seconds: float) -> dict:
-    """Run a script for a task with bash in its conversation's folder until it exits or `seconds` pass."""
+def run(thread: str, task: str, script: str, seconds: float, project: str = "") -> dict:
+    """Run a script for a task with bash in its conversation's folder until it exits or `seconds` pass. `project`: the
+    name of the conversation's project, whose reference texts it may read; empty for none."""
     if not isinstance(script, str):
         raise Refused("script must be text")
     if not isinstance(task, str) or not ID.fullmatch(task):
         raise Refused("task must be a task id")
+    lent = reference_folder(project) if project else None
     cwd = folder(thread)
     seconds = min(max(float(seconds), 1.0), MAX_SECONDS)
     # /tmp is every conversation's, so a command's temporary files go in its own folder.
@@ -197,7 +207,7 @@ def run(thread: str, task: str, script: str, seconds: float) -> dict:
             if task in running:
                 raise Refused("a command of this task is still running")
             process = subprocess.Popen(
-                [sys.executable, "-I", str(SANDBOX), str(cwd), "bash", "-c", script], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=output,
+                [sys.executable, "-I", str(SANDBOX), str(cwd), str(lent or ""), "bash", "-c", script], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=output,
                 stderr=subprocess.STDOUT, start_new_session=True,
             )
             running[task] = process
@@ -306,6 +316,49 @@ def listing(thread: str, path: str, limit: int) -> dict:
     return {"folder": True, "files": files}
 
 
+def key(name: str) -> str:
+    """What a project and its root folder share: the name in lower case, with "-" for what a folder's name cannot hold.
+    Accents are composed alike: macOS may store a folder's name with them apart."""
+    return re.sub(r'[\\/:*?"<>|]', "-", unicodedata.normalize("NFC", name.strip()).casefold())
+
+
+def reference_folder(project: str) -> Path | None:
+    """The reference folder in the root folder of the project by this name; None when it has none. Chosen among the
+    folders there are, so no name leads out of PROJECTS."""
+    if not isinstance(project, str):
+        raise Refused("project must be a project's name")
+    try:
+        roots = sorted(path for path in PROJECTS.iterdir() if not path.name.startswith("."))
+    except OSError:
+        return None
+    root = next((path for path in roots if key(path.name) == key(project)), None)
+    return root / "reference" if root is not None and (root / "reference").is_dir() else None
+
+
+def reference(project: str) -> dict:
+    """The project's reference texts: where they are, and each by its folder's name, with the edition its VERSION file
+    names ("" for none). Read anew each time, so a text put there or taken away needs no restart."""
+    folder = reference_folder(project)
+    try:
+        texts = sorted(path for path in folder.iterdir() if path.is_dir() and not path.name.startswith(".")) if folder else []
+    except OSError:  # one the runner may not read
+        texts = []
+    return {"folder": str(folder or ""), "texts": [{"name": printable(path.name), "version": version_of(path)} for path in texts]}
+
+
+def printable(name: str) -> str:
+    """The name with "?" for bytes that are no UTF-8, which no request to a model could carry."""
+    return name.encode("utf-8", "replace").decode("utf-8")
+
+
+def version_of(text: Path) -> str:
+    try:
+        with open(text / "VERSION", encoding="utf-8-sig", errors="replace") as file:
+            return file.readline(VERSION_LENGTH).strip()
+    except OSError:
+        return ""
+
+
 def read(thread: str, path: str) -> bytes:
     """Read a regular file, without following symlinks or creating a missing conversation.
 
@@ -382,12 +435,14 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         elif self.path == "/status":
             self._send(200, {"ok": True})
+        elif url.path == "/reference":
+            self._send(200, reference(parse_qs(url.query).get("project", [""])[0]))
         else:
             self._send(404, {"error": "not found"})
 
     def do_POST(self) -> None:
         handlers = {
-            "/run": lambda body: run(body.get("thread"), body.get("task"), body.get("script"), body.get("seconds", 120)),
+            "/run": lambda body: run(body.get("thread"), body.get("task"), body.get("script"), body.get("seconds", 120), body.get("project") or ""),
             "/write": lambda body: write(body.get("thread"), body.get("path"), body.get("content")),
             "/stop": lambda body: {"stopped": stop(body.get("task"))},
             "/delete": lambda body: {"deleted": delete(body.get("thread"))},
