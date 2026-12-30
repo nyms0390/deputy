@@ -21,7 +21,7 @@ SYSTEM_PROMPTS = {
     "prompts/main.py MAIN_PROMPT": 310,
     "prompts/computer.py RULES": 520,
     "prompts/memory.py RECALLED": 51,
-    "prompts/review.py REVIEW_PROMPT": 404,
+    "prompts/review.py REVIEW_PROMPT": 435,
     "prompts/title.py TITLE_PROMPT": 133,
     "prompts/skills.py SKILLS": 17,
 }

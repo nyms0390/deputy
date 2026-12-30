@@ -40,7 +40,7 @@ MAX_HELD = MAX_DECLINES
 
 class Confirmations:
     """The steps of one task that ask for the user's approval, each held until they answer, or until auto review lets
-    it through (`review`: the step and its marked screen in, a verdict out) where the user has it look first (`mode`,
+    it through (`review`: the step, its tool, arguments and marked screen in, a verdict out) where the user has it look first (`mode`,
     asked as each step comes up). In a run nobody watches ("report") a step auto review does not let through is not
     run: nobody is asked. A step the agent does not flag is held in no run."""
 
@@ -50,7 +50,7 @@ class Confirmations:
         control: Control,
         executor: Executor,
         log: Trajectory,
-        review: Callable[[str, bytes | None], Awaitable[Verdict]],
+        review: Callable[[str, str, dict, bytes | None], Awaitable[Verdict]],
         mode: Callable[[], Approvals],
     ):
         self.approvals = approvals
@@ -135,8 +135,9 @@ class Confirmations:
         """Auto review's verdict on the call, logged. It reads what the agent `said` of the step and, in a run nobody
         watches, that nobody is there to ask."""
         facts = [said, UNWATCHED] if mode == "report" else [said]
-        step = f"{call['name']} {json.dumps(shown_args(call['args']), ensure_ascii=False)}\n" + "\n".join(facts)
-        verdict = await self.review(step, png)
+        args = shown_args(call["args"])
+        step = f"{call['name']} {json.dumps(args, ensure_ascii=False)}\n" + "\n".join(facts)
+        verdict = await self.review(step, call["name"], args, png)
         self.log.review(call["id"], verdict.allow, verdict.review)
         return verdict
 
