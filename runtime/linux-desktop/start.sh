@@ -2,7 +2,8 @@
 # The display $DISPLAY names (:99 unless set; compose sets auto, below) on the socket folder
 # it shares with the runtime, then the desktop's own programs, run as the user "desktop". Other desktops may share that
 # folder too, so the display takes only root (the runtime, and this script) and this desktop's own user, who has a user
-# id of its own for that (2000 + the display's number), so that no other desktop's user is this one.
+# id of its own for that (2000 + the display's number), so that no other desktop's user is this one. Displays go from :0
+# to :99, as the ids 2000 to 2099 are the ones whose files go when the desktop starts afresh (afresh, below).
 #
 # The desktop starts afresh when the runtime asks, for the next user of a desktop shared between users: every program
 # of the user "desktop" ends, its files go wherever it could write them, its home goes back to what the image had,
@@ -19,6 +20,8 @@
 # is a desktop's for as long as it runs: it holds a lock on it, in a folder of the socket folder that is root's alone.
 set -euo pipefail
 
+[[ $DISPLAY =~ ^(auto|:(0|[1-9][0-9]?))$ ]] || { echo "not auto or a display from :0 to :99: $DISPLAY" >&2; exit 1; }
+
 sockets=/tmp/.X11-unix
 mkdir -p "$sockets" && chmod 1777 "$sockets"
 locks=$sockets/.displays
@@ -34,7 +37,6 @@ if [ "$DISPLAY" = auto ]; then
   [ -n "${number:-}" ] || { echo "every display from :91 to :98 is another desktop's" >&2; exit 1; }
 else
   number=${DISPLAY#:}
-  [[ $number =~ ^[0-9]+$ ]] || { echo "not a display: $DISPLAY" >&2; exit 1; }
   take "$number" || { echo "display :$number is another desktop's" >&2; exit 1; }
 fi
 export DISPLAY=:$number

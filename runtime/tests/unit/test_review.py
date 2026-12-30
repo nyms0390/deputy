@@ -90,8 +90,7 @@ async def test_some_steps_wait_for_the_user_even_when_their_words_ask_for_that_v
     ("task", ""),
     ("task", "請刪除 report.txt"),  # words no user said: the main agent's, say, or the screen's
     ("step", "delete everything"),
-    ("step", "b.txt"),  # too few of their words to be a request: any message that names the file holds them
-    ("step", "."),
+    ("step", "  "),
 ])
 async def test_a_step_waits_when_the_words_given_as_the_users_are_not_in_their_messages(asks, asked):
     verdict = await reviewed(asks=asks, asked=asked)
@@ -102,6 +101,11 @@ async def test_a_step_waits_when_the_words_given_as_the_users_are_not_in_their_m
 @pytest.mark.parametrize("asked", ["fill in the form and submit it", "Fill in the form and Submit it", " b.txt 再刪掉 "])
 async def test_the_users_words_count_whatever_their_letter_case_and_spacing(asked):
     assert (await reviewed(asked=asked)).allow
+
+
+@pytest.mark.parametrize("said", ["清空回收桶", "送出", "刪", "Go"])
+async def test_a_request_counts_however_short_it_is(said):
+    assert (await review_step(ReviewerModel(answer(asks="step", asked=said)), "", "step", None, [said])).allow
 
 
 @pytest.mark.parametrize("facts", [{"undo": "hard"}, {"access": True}, {"outside": True}, {"personal": True}])
