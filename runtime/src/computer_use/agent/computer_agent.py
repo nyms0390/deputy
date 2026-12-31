@@ -1,7 +1,7 @@
 """The computer-use agent, and how each of its tasks picks and holds one of the user's desktops."""
 
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -12,13 +12,14 @@ from computer_use.agent.background import Refusal
 from computer_use.agent.blackboard import Board
 from computer_use.agent.inbox import SUBAGENT, Inbox
 from computer_use.agent.models import MAIN_AGENT, build_chat_model, chosen
-from computer_use.agent.review import Verdict, action_records, review_step
+from computer_use.agent.review import Verdict, review_step
 from computer_use.agent.subagent import Result, Subagent, TaskContext
 from computer_use.agent.trajectory import Trajectory
 from computer_use.computers import ComputerError
 from computer_use.computers.linux_browser import LinuxBrowser
 from computer_use.computers.linux_desktop import DesktopSocket, LinuxCommands, LinuxElements, LinuxFiles
 from computer_use.config import Approvals
+from computer_use.desktop.actions import ACTIONS
 from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, DesktopBusy, RunLock, release_input
 from computer_use.desktop.executor import STOP_REPEATS, ActionResult, Executor
 from computer_use.desktop.files import ComputerFiles
@@ -30,6 +31,7 @@ from computer_use.middleware.common import KEEP_SCREENSHOTS, PRUNE_EVERY
 from computer_use.middleware.desktop import DesktopMiddleware
 from computer_use.middleware.skills import SkillsMiddleware
 from computer_use.native import HostError
+from computer_use.native.ages import FileAges
 from computer_use.native.execution import Commands, WindowsElements
 from computer_use.native.files import WindowsFiles
 from computer_use.native.screen import layout as host_layout
@@ -89,6 +91,14 @@ def text_entry_screens(events: Iterable[dict], limit: int = 2) -> list[tuple[int
             if event.get("screenshot") and event["tool"] != "zoom":
                 screen = event["screenshot"]
     return checkpoints[-limit:] if limit > 0 else []
+
+
+def texts(value) -> list[str]:
+    """Every text in a call's arguments, those of a list or an object among them included."""
+    if isinstance(value, str):
+        return [value]
+    within = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return [text for each in within for text in texts(each)]
 
 
 class ComputerAgent(Subagent):
@@ -152,13 +162,11 @@ class ComputerAgent(Subagent):
     def how(self) -> str:
         return stopped(self.stop_reason, self.context.max_steps, MAX_DECLINES, MAX_HELD)
 
-    async def records(self) -> list[str]:
-        """Every action whose input an agent sent in this conversation, this task's included."""
-        runs = await self.log.store.runs(self.context.thread)
-        return [
-            record for each in runs
-            for record in action_records(await self.log.store.events(each.id, messages=False))
-        ]
+    async def began(self) -> float:
+        """When the work under way began: the user's message that began the session, or, where that is later, when the
+        user last gave the desktop back, as what is there then may be theirs."""
+        runs = {each.id: each for each in await self.log.store.runs(self.context.thread)}
+        return max(runs[runs[self.log.run].session].started, self.control.read().since)
 
     async def _run(self, task: str, told: Inbox) -> tuple[str, ActionResult]:
         board = await self.context.blackboard.read(self.task_id)
@@ -167,14 +175,22 @@ class ComputerAgent(Subagent):
         settings, agents = self.context.settings, self.context.choices.agents
         reviewer = chosen(settings, MAIN_AGENT, agents)
 
-        async def review(step: str, png: bytes | None) -> Verdict:
-            """Auto review by the main agent's model; the words it quotes as the user's must be in the user's messages,
-            and a target it names in them or in the input the agent sent."""
+        # Only Windows keeps when a file was made through a save that replaces it, which most Linux editors do.
+        ages = FileAges(self.windows) if self.windows is not None else None
+
+        async def review(step: str, tool: str, args: dict, png: bytes | None) -> Verdict:
+            """Auto review by the main agent's model; the words it quotes as the user's must be in the user's messages."""
             sent = [message.text for message in told.read(SUBAGENT)]
             context = review_context(text, sent, await self.steps())
             # Not `sent`: it opens with the main agent's own words. What the user said since is in words() too.
             said = [*self.words(), *board.requests]
-            return await review_step(build_chat_model(reviewer, settings), context, step, png, said, await self.records())
+
+            async def made(targets: Sequence[str]) -> bool:
+                worked = time.time() - await self.began()  # before the computer looks, so never too long
+                age = await ages.oldest(targets, texts(args), pointed=tool in ACTIONS)
+                return age is not None and age < worked
+
+            return await review_step(build_chat_model(reviewer, settings), context, step, png, said, made if ages else None)
 
         layout = partial(host_layout, self.windows) if self.windows is not None else None
         executor = Executor(self.computer, self.control, self.judge, layout)  # fresh for each task, so nothing carries over
@@ -215,7 +231,7 @@ class ComputerAgent(Subagent):
             return []
 
     def _equipped(
-        self, executor: Executor, told: Inbox, review: Callable[[str, bytes | None], Awaitable[Verdict]],
+        self, executor: Executor, told: Inbox, review: Callable[[str, str, dict, bytes | None], Awaitable[Verdict]],
         listed: list[dict], browser: LinuxBrowser | None,
     ) -> tuple[list[BaseTool], DesktopMiddleware]:
         """A task's tools, and the guard that holds, stops and re-observes around them."""

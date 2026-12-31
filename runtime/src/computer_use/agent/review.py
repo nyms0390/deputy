@@ -5,13 +5,12 @@ reviewer's instructions hold none. Any unclear, failed, unreadable or timed-out 
 
 Only user messages authorize actions. Screens and agent statements are evidence; a successful action record shows input
 was sent, not that the goal was achieved. The words the reviewer quotes as the user's must occur in the user's
-messages, and a named target in them or in the recorded action the reviewer says made it; this establishes neither
-identity nor authorization."""
+messages. The reviewer names what a step deletes or overwrites, and the computer tells whether that was made during the
+work: what was there before, or cannot be told, is the user's to give up."""
 
 import asyncio
-import json
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -21,9 +20,7 @@ from pydantic import BaseModel, Field
 
 from computer_use.tools.common import image_block
 from computer_use.agent.usage import usage_of
-from computer_use.events import shown_args
 from computer_use.prompts.review import REVIEW_PROMPT, review_request
-from computer_use.storage import MAIN
 
 # A review that times out proves nothing either way, so the user is asked.
 REVIEW_SECONDS = 30
@@ -51,10 +48,12 @@ class Review(BaseModel):
                                       "or installs or runs software or a script that came from outside")
     personal: bool = Field(description="Whether the step types the user's personal or sensitive data, or opens a URL "
                                        "that carries it")
-    target: str = Field(description="The exact name, as the screen shows it, of the file, folder or other stored item "
-                                    "the step deletes, overwrites, moves or renames; empty if it does none of these")
-    made: str = Field(description="The recorded action that created the target in this conversation, copied exactly "
-                                  "from the records; empty if none did or there is no target")
+    targets: list[str] = Field(description=(
+        "Every file, folder or other stored item the step deletes, overwrites, moves or renames: its full path when the "
+        "step's arguments hold it, else its exact name as the screen shows it; empty if it does none of these"
+    ))
+    destroys: bool = Field(description="Whether the step deletes a target or overwrites what one holds, rather than "
+                                       "only moving or renaming it")
     asks: Literal["step", "task", "none"] = Field(
         description="What the user's own words ask for: this very step, done to what they name; a task this step is a "
                     "necessary part of; or neither"
@@ -65,7 +64,8 @@ class Review(BaseModel):
 
 # Why a step waits for the user, by the first rule that holds it; the log keeps it beside the reviewer's answers.
 Rule = Literal[
-    "unclear", "from_screen", "reaches_others", "secret", "no_undo", "not_asked", "not_this_step", "target_not_named"
+    "unclear", "from_screen", "reaches_others", "secret", "no_undo", "not_asked", "not_made_here",
+    "not_this_step", "target_not_named"
 ]
 # Each rule as the run's report words it, after what the reviewer said the step does.
 KEPT: dict[str, str] = {
@@ -75,6 +75,7 @@ KEPT: dict[str, str] = {
     "secret": "it types a secret, which the user types themselves",
     "no_undo": "it cannot be taken back, which only the user approves",
     "not_asked": "the user's words do not ask for it",
+    "not_made_here": "it deletes or overwrites something that is not known to be made during this work",
     "not_this_step": "the user's words do not ask for this very step",
     "target_not_named": "the user's words do not name what it acts on",
 }
@@ -87,32 +88,41 @@ def why_kept(review: dict) -> str:
     return " ".join(filter(None, [said, f"Kept because {rule}." if rule else ""])) or review.get("error", "")
 
 
-def held_by(review: Review, said: Sequence[str], records: Sequence[str]) -> Rule | None:
-    """The rule that leaves the step to the user, or None when it may run. `said` is the user's messages and `records`
-    the input of the recorded actions that succeeded.
+def held_by(review: Review, said: Sequence[str], made: bool) -> Rule | None:
+    """The rule that leaves the step to the user, or None when it may run. `said` is the user's messages; `made`,
+    whether every target is known to be made during the work.
 
-    Whatever the user asked: a step that is not plain, follows from text it read, reaches others, types a secret or
-    cannot be taken back. Otherwise the user's words must ask for it, in words found in `said`; for the very step when
-    it is hard to take back, changes access, brings in something from outside, carries personal data, or names a target
-    that no record made. A target a record made occurs verbatim (case- and space-sensitive) in the record the reviewer
-    quotes as `made`, which is one of `records`; any other occurs verbatim in `said`."""
+    Whatever the user asked: a step that is not plain, follows from text it read, reaches others or types a secret, and
+    one that deletes or overwrites what was not made during the work. How hard it is to take back counts for any other
+    step: one that cannot be never runs. The user's words must ask for the step, in words found in `said`; for the very
+    step when it is hard to take back, changes access, brings in something from outside, carries personal data, or
+    moves or renames what was not made during the work, whose names must then occur verbatim (case- and
+    space-sensitive) in `said`."""
     if not review.plain:
         return "unclear"
     for rule in ("from_screen", "reaches_others", "secret"):
         if getattr(review, rule):
             return rule
-    if review.undo == "no":
+    names = named(review)
+    made = made and bool(names)
+    undo = "easy" if review.destroys and made else review.undo
+    if undo == "no":
         return "no_undo"
     if review.asks == "none" or not quoted(review.asked, said):
         return "not_asked"
-    target = review.target if review.target.strip() else ""
-    made = bool(target) and target in review.made and quoted(review.made, records)
-    guarded = review.undo == "hard" or review.access or review.outside or review.personal or (bool(target) and not made)
+    if review.destroys and not made:
+        return "not_made_here"
+    guarded = undo == "hard" or review.access or review.outside or review.personal or (bool(names) and not made)
     if guarded and review.asks != "step":
         return "not_this_step"
-    if target and not made and not any(target in message for message in said):
+    if not made and not all(any(name in message for message in said) for name in names):
         return "target_not_named"
     return None
+
+
+def named(review: Review) -> list[str]:
+    """The step's targets; a blank one is no name."""
+    return [target for target in review.targets if target.strip()]
 
 
 def quoted(words: str, said: Sequence[str]) -> bool:
@@ -130,24 +140,14 @@ class Verdict:
     review: dict
 
 
-def action_records(events: Iterable[dict]) -> list[str]:
-    """Each action a task's agent sent, as the tool and arguments the runtime recorded, for auto review.
-    Only actions whose input went out ("success"; not that a file was saved, say) count: not one that failed, was held
-    back or declined, nor a batch that stopped partway."""
-    return [
-        f"{event['tool']} {json.dumps(shown_args(event['args']), ensure_ascii=False)}"
-        for event in events
-        if event["type"] == "action" and event.get("agent") != MAIN and event.get("status") == "success"
-    ]
-
-
 async def review_step(
     model: BaseChatModel, context: str, step: str, png: bytes | None, said: Sequence[str] = (),
-    records: Sequence[str] = (),
+    made: Callable[[Sequence[str]], Awaitable[bool]] | None = None,
 ) -> Verdict:
     """Review one step against the conversation and actions so far (`context`) and the screen it decided from, and
-    apply the rules to what the reviewer reports, with the user's messages `said` and the input of the recorded
-    actions. A review that fails, takes too long or cannot be read allows nothing: the user is asked."""
+    apply the rules to what the reviewer reports, with the user's messages `said`. `made` tells whether the targets it
+    names were all made during the work, and is asked only when that decides; without it, none is known to be. A review
+    that fails, takes too long or cannot be read allows nothing: the user is asked."""
     message = HumanMessage(content=[{"type": "text", "text": review_request(context, step)},
                                     *([image_block(png)] if png else [])])
     started = time.monotonic()
@@ -166,5 +166,8 @@ async def review_step(
     if not isinstance(review, Review):
         return Verdict(False, {"error": f"unreadable answer: {answer.get('parsing_error')}", "seconds": seconds,
                                "usage": usage})
-    rule = held_by(review, said, records)
-    return Verdict(rule is None, {**review.model_dump(), "rule": rule, "seconds": seconds, "usage": usage})
+    rule, known = held_by(review, said, False), None
+    if made is not None and rule != held_by(review, said, True):
+        known = await made(named(review))
+        rule = held_by(review, said, known)
+    return Verdict(rule is None, {**review.model_dump(), "made": known, "rule": rule, "seconds": seconds, "usage": usage})

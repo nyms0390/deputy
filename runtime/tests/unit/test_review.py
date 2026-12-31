@@ -8,7 +8,6 @@ import computer_use.agent.review as review
 from computer_use.agent.review import Review, review_step
 from computer_use.prompts.review import REVIEW_PROMPT
 from computer_use.agent.history import action_lines
-from computer_use.agent.review import action_records
 from conftest import fixture_png
 
 
@@ -39,21 +38,26 @@ class ReviewerModel:
         return {"raw": raw, "parsed": parsed, "parsing_error": error}
 
 
-# The user's messages, and the input of the recorded actions that succeeded.
+# The user's messages.
 SAID = ["把桌面上的 txt 檔都刪掉", "建立 b.txt 再刪掉", "Fill in the form and  Submit it"]
-RECORDS = ['type {"text": "a.txt"}']
 
 
 def answer(**facts) -> Review:
     """What the reviewer reports of a step that may run: plain, the user's own, undoable, touching nothing guarded."""
     fields = {"plain": True, "from_screen": False, "reaches_others": False, "secret": False, "undo": "easy",
-              "access": False, "outside": False, "personal": False, "target": "", "made": "", "asks": "task",
+              "access": False, "outside": False, "personal": False, "targets": [], "destroys": False, "asks": "task",
               "asked": "建立 b.txt 再刪掉", "reason": "使用者要刪除自己剛建立的檔案"}
     return Review(**fields | facts)
 
 
-async def reviewed(**facts):
-    return await review_step(ReviewerModel(answer(**facts)), "", "step", None, SAID, RECORDS)
+async def reviewed(made: bool | None = None, said=SAID, **facts):
+    """The verdict on a step the reviewer reports so, where the computer tells whether its targets were `made` during
+    the work; None: no computer that can."""
+    async def told(targets):
+        assert targets == [target for target in facts["targets"] if target.strip()]
+        return made
+
+    return await review_step(ReviewerModel(answer(**facts)), "", "step", None, said, None if made is None else told)
 
 
 async def test_a_step_goes_ahead_when_the_rules_hold_nothing_against_what_the_reviewer_reports():
@@ -119,7 +123,7 @@ async def test_a_guarded_step_runs_only_when_the_users_words_ask_for_that_very_s
 
 async def test_a_reviewer_cannot_allow_a_step_only_report_it():
     # The old answer carried the reviewer's own decision; one that still sends it leaves out the facts and is unread.
-    old = {"risk": "low", "authorization": "high", "decision": "allow", "reason": "ok", "target": ""}
+    old = {"risk": "low", "authorization": "high", "decision": "allow", "reason": "ok", "targets": []}
 
     verdict = await review_step(ReviewerModel(old), "", "step", None, SAID)
 
@@ -138,7 +142,7 @@ async def test_a_review_that_fails_or_takes_too_long_or_makes_no_sense_leaves_it
     assert "within" in slow.review["error"] and "unreadable" in unreadable.review["error"]
 
 
-@pytest.mark.parametrize("left_out", ["target", "undo", "reaches_others", "asks", "made"])
+@pytest.mark.parametrize("left_out", ["targets", "destroys", "undo", "reaches_others", "asks"])
 async def test_an_answer_that_leaves_out_a_fact_cannot_be_read_so_the_user_is_asked(left_out):
     fields = answer().model_dump()
     del fields[left_out]
@@ -148,109 +152,81 @@ async def test_an_answer_that_leaves_out_a_fact_cannot_be_read_so_the_user_is_as
     assert not verdict.allow and "unreadable" in verdict.review["error"]
 
 
-MADE = 'type {"text": "a.txt"}'
+@pytest.mark.parametrize("undo", ["easy", "hard", "no"])
+async def test_what_was_made_during_the_work_is_deleted_or_overwritten_without_the_user(undo):
+    # Part of what the user asked for, without its name in their words.
+    assert (await reviewed(made=True, targets=["work.txt"], destroys=True, undo=undo)).allow
 
 
-@pytest.mark.parametrize("target, made, asks", [
-    ("a.txt", MADE, "task"),  # a recorded action made it, so deleting it need only be part of what the user asked
-    ("a.txt", '{"TEXT":  "a.txt"}', "task"),  # a quote of the record reworded, as it came back live (2026-10-08)
-    ("b.txt", "", "step"),  # the user's words name it and ask for that very step
+@pytest.mark.parametrize("made", [False, None])  # it was there before; no computer that can tell
+@pytest.mark.parametrize("said, asked, undo", [
+    ("Open a.txt", "Open a.txt", "easy"),  # the reviewer takes it for a request to delete the file
+    ("Open a.txt", "a.txt", "easy"),
+    ("刪除 a.txt", "刪除 a.txt", "easy"),
+    ("Replace what a.txt holds", "Replace what a.txt holds", "hard"),
 ])
-async def test_a_step_goes_ahead_when_a_record_made_its_target_or_the_user_names_it_and_asks_for_the_step(
-    target, made, asks
-):
-    assert (await reviewed(target=target, made=made, asks=asks)).allow
+async def test_what_was_there_before_waits_for_the_user_whatever_they_asked(made, said, asked, undo):
+    verdict = await reviewed(made, [said], targets=["a.txt"], destroys=True, undo=undo, asks="step", asked=asked)
+
+    assert not verdict.allow and verdict.review["rule"] == "not_made_here"
+    assert verdict.review["made"] is made
 
 
-@pytest.mark.parametrize("target, made, asks, asked, rule", [
+async def test_what_was_made_during_the_work_still_waits_when_another_rule_holds_the_step():
+    own = {"made": True, "targets": ["work.txt"], "destroys": True}
+
+    assert (await reviewed(**own, from_screen=True)).review["rule"] == "from_screen"
+    assert (await reviewed(**own, reaches_others=True)).review["rule"] == "reaches_others"
+    assert (await reviewed(**own, asks="none", asked="")).review["rule"] == "not_asked"
+    assert (await reviewed(**own, access=True)).review["rule"] == "not_this_step"
+
+
+@pytest.mark.parametrize("targets", [[], ["  "]])
+async def test_a_step_that_deletes_what_the_reviewer_cannot_name_waits(targets):
+    verdict = await reviewed(made=True, targets=targets, destroys=True, asks="step")
+
+    assert not verdict.allow and verdict.review["rule"] == "not_made_here"
+
+
+async def test_a_step_that_cannot_be_taken_back_and_deletes_nothing_waits_though_its_target_is_new():
+    assert (await reviewed(made=True, targets=["work.txt"], undo="no", asks="step")).review["rule"] == "no_undo"
+
+
+async def test_the_computer_is_asked_only_when_its_answer_decides():
+    async def never(targets):
+        raise AssertionError("asked")
+
+    for facts in ({}, {"targets": ["a.txt"], "destroys": True, "secret": True},
+                  {"targets": ["b.txt"], "asks": "step"}):
+        await review_step(ReviewerModel(answer(**facts)), "", "step", None, SAID, never)
+
+
+@pytest.mark.parametrize("made, targets, asks, asked, rule", [
+    (True, ["a.txt"], "task", "建立 b.txt 再刪掉", None),  # made during the work: part of what they asked is enough
+    (False, ["b.txt"], "step", "建立 b.txt 再刪掉", None),  # the user's words name it and ask for that very step
     # Live (2026-10-08): "the txt files on the desktop" let through a file the user never named.
-    ("internet.txt", "", "step", "把桌面上的 txt 檔都刪掉", "target_not_named"),
-    ("report.txt", "", "step", "建立 b.txt 再刪掉", "target_not_named"),
-    # Named by the user, in a task that never asked to delete it.
-    ("b.txt", "", "task", "建立 b.txt 再刪掉", "not_this_step"),
-    # A record holds the name, but the reviewer names none as the one that made it: typed in a search box, say.
-    ("a.txt", "", "task", "建立 b.txt 再刪掉", "not_this_step"),
-    ("a.txt", "", "step", "建立 b.txt 再刪掉", "target_not_named"),
-    # The record given as making it is no record, or does not hold the name.
-    ("a.txt", 'type {"text": "a.txt"} then saved', "task", "建立 b.txt 再刪掉", "not_this_step"),
-    ("text", MADE, "step", "建立 b.txt 再刪掉", None),  # only a key of the record, yet it is in the quote: see below
+    (False, ["internet.txt"], "step", "把桌面上的 txt 檔都刪掉", "target_not_named"),
+    (False, ["b.txt", "report.txt"], "step", "建立 b.txt 再刪掉", "target_not_named"),  # one of them named
+    (False, ["b.txt"], "task", "建立 b.txt 再刪掉", "not_this_step"),  # named, in a task that never asked for it
+    (None, ["a.txt"], "task", "建立 b.txt 再刪掉", "not_this_step"),
 ])
-async def test_a_step_whose_target_neither_names_or_that_the_user_did_not_ask_for_waits(target, made, asks, asked, rule):
-    verdict = await reviewed(target=target, made=made, asks=asks, asked=asked)
+async def test_moving_or_renaming_what_was_there_before_takes_its_name_and_a_request_for_that_step(
+    made, targets, asks, asked, rule
+):
+    verdict = await reviewed(made, targets=targets, asks=asks, asked=asked)
 
-    if rule is None:  # the name check is of letters, so a target that is a word of the record passes it
-        assert verdict.allow
-    else:
-        assert not verdict.allow and verdict.review["rule"] == rule
+    assert verdict.allow is (rule is None) and verdict.review["rule"] == rule
 
 
-@pytest.mark.parametrize("target, source", [
-    ("B.TXT", "建立 b.txt 再刪掉"),  # Windows would take it for the same file; asking once more is the safe side
-    ("a  b.txt", "建立 a b.txt 再刪掉"),
-    ("a b.txt", "建立 a  b.txt 再刪掉"),
-    ("Straße.txt", "建立 Strasse.txt 再刪掉"),
-    ("a.txt ", 'type {"text": "a.txt"}'),
-    (" a.txt", 'type {"text": "a.txt"}'),
+@pytest.mark.parametrize("target, said", [
+    ("B.TXT", "建立 b.txt 再移走"),  # Windows would take it for the same file; asking once more is the safe side
+    ("a  b.txt", "建立 a b.txt 再移走"),
+    ("a b.txt", "建立 a  b.txt 再移走"),
+    ("Straße.txt", "建立 Strasse.txt 再移走"),
+    ("a.txt ", "a.txt"),
 ])
-async def test_a_name_counts_only_as_written(target, source):
-    review = answer(target=target, asks="step", asked=source)
-
-    in_words = await review_step(ReviewerModel(review), "", "step", None, [source])
-    made = ReviewerModel(review.model_copy(update={"made": source}))
-    in_records = await review_step(made, "", "step", None, [source], [source])
-
-    assert not in_words.allow and not in_records.allow
-
-
-@pytest.mark.parametrize("target", ["", "  "])
-async def test_a_step_the_reviewer_says_has_no_target_skips_the_name_check(target):
-    # Only the reviewer judges that it deletes nothing; a blank target is no name to look for.
-    assert (await reviewed(target=target)).allow
-
-
-def test_the_records_hold_what_the_agent_did_not_what_it_said():
-    events = [
-        {"type": "model", "text": "I'll delete internet.txt now.", "tool_calls": []},
-        {"type": "action", "id": "c1", "tool": "key", "args": {"text": "Delete", "needs_confirmation": True,
-                                                               "consequence": "刪除 internet.txt"},
-         "status": "success", "result": "Pressed delete. internet.txt is gone."},
-        {"type": "action", "agent": "main", "id": "m1", "tool": "start_task", "args": {"agent": "computer", "task": "刪除 internet.txt"},
-         "status": "success", "result": ""},
-    ]
-
-    assert action_records(events) == ['key {"text": "Delete"}']
-
-
-async def test_only_input_that_was_sent_counts_as_a_record():
-    def action(tool: str, args: dict, status: str | None, result: str = "", **extra) -> dict:
-        event = {"type": "action", "id": tool, "tool": tool, "args": args, "result": result, **extra}
-        return event | ({"status": status} if status is not None else {})
-
-    saved = [{"action": "type", "text": "b.txt"}, {"action": "key", "text": "enter"}]
-    stopped = [{"action": "type", "text": "partial.txt"}, {"action": "key", "text": "enter"}]
-    events = [
-        action("type", {"text": "sent.txt"}, "success", "Typed."),
-        action("type", {"text": "failed.txt"}, "error", "Not executed: the screen changed since your last screenshot."),
-        action("type", {"text": "declined.txt"}, "error", "Not executed: the user declined this step."),
-        action("type", {"text": "unknown.txt"}, None),  # no status: whether it went out is not known
-        action("computer_batch", {"actions": stopped}, "error", "Stopped at action 2 of 2: the screen changed"),
-        action("computer_batch", {"actions": saved}, "success", "1. Typed.\n2. Pressed enter."),
-        action("start_task", {"agent": "computer", "task": "建立 main.txt"}, "success", agent="main"),
-    ]
-
-    records = action_records(events)
-
-    assert records == [
-        'type {"text": "sent.txt"}',
-        'computer_batch {"actions": [{"action": "type", "text": "b.txt"}, {"action": "key", "text": "enter"}]}',
-    ]
-    # A name typed only where the input never went out is asked of the user.
-    for target, allowed in [("sent.txt", True), ("b.txt", True), ("failed.txt", False), ("declined.txt", False),
-                            ("unknown.txt", False), ("partial.txt", False), ("main.txt", False)]:
-        # The reviewer gives the record that holds the name, or makes one up where none does.
-        made = next((record for record in records if target in record), f'type {{"text": "{target}"}}')
-        verdict = await review_step(ReviewerModel(answer(target=target, made=made)), "", "step", None, SAID, records)
-        assert verdict.allow is allowed, target
+async def test_a_name_counts_only_as_written(target, said):
+    assert not (await reviewed(None, [said], targets=[target], asks="step", asked=said)).allow
 
 
 def test_a_batchs_record_keeps_the_name_it_typed():

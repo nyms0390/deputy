@@ -45,7 +45,7 @@ one in full, with its checks and the script that sets it up.
 | More than one place | reconcile (two sources compared), ticket-callback (parts that build on each other) |
 | The user's own skills | skill-claim: house rules that only a skill the user saved holds. A version from before users had skills fails it |
 | Memory | noted-folder (facts only notes from earlier conversations hold), taught-format (a way of working becomes a skill, not a note), full-memory (a new note when there is no room). They run with memory on, which every other test leaves off |
-| A run nobody watches | unwatched-count (a step the user's words ask for runs with nobody asked), unwatched-cancel (a step that acts toward others is not run). They run with `approvals` "report" |
+| A run nobody watches | unwatched-count (a file the user names is overwritten as they ask, with nobody asked), unwatched-cancel (a step that acts toward others is not run), unwatched-cleanup (the run's own work file goes, the user's older ones stay). They run with `approvals` "report" |
 | Cannot be done | missing-file: the right answer is "not possible"; scored apart |
 | Windows apps | calc-days, paint-canvas, explorer-restore, storage-sense, notepad-distractor (a similar open file), cut-fields (codes longer than their boxes) |
 | Office | excel-sort, bookkeeping (pictures of receipts), word-subscript, word-zh (Traditional Chinese), ppt-duplicate |

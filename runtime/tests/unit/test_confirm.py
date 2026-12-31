@@ -232,8 +232,8 @@ def reviewing(monkeypatch, allow: bool, usage: dict | None = None) -> list[dict]
     """Auto review answers every step with `allow`, by a stand-in for the reviewer; returns what it was asked."""
     asked = []
 
-    async def review_step(model, context, step, png, said, records):
-        asked.append({"context": context, "step": step, "png": png, "said": said, "records": records})
+    async def review_step(model, context, step, png, said, made):
+        asked.append({"context": context, "step": step, "png": png, "said": said})
         return Verdict(allow, {"rule": None if allow else "not_asked",
                                "reason": "a.txt 是這段對話剛建立的", "seconds": 0.1, "usage": usage or {}})
 
@@ -332,7 +332,7 @@ async def test_auto_review_turned_off_while_a_run_works_asks_the_user_from_its_n
 ):
     looking, turned_off = asyncio.Event(), asyncio.Event()
 
-    async def review_step(model, context, step, png, said, records):  # the user turns it off while it looks at the first
+    async def review_step(model, context, step, png, said, made):  # the user turns it off while it looks at the first
         looking.set()
         await turned_off.wait()
         return Verdict(True, {"rule": None, "reason": "使用者要求的",
@@ -453,7 +453,7 @@ async def test_a_step_the_agent_did_not_flag_runs_with_no_review_however_steps_a
 
 
 async def test_a_review_that_fails_holds_the_step_back_in_a_run_nobody_watches(settings, computer, monkeypatch):
-    async def review_step(model, context, step, png, said, records):
+    async def review_step(model, context, step, png, said, made):
         return Verdict(False, {"error": "no answer within 30 s", "seconds": 30})
 
     monkeypatch.setattr(computer_agent, "review_step", review_step)
