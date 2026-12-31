@@ -87,10 +87,6 @@ def why_kept(review: dict) -> str:
     return " ".join(filter(None, [said, f"Kept because {rule}." if rule else ""])) or review.get("error", "")
 
 
-# The fewest characters that count as the user's words: a shorter quote is in any message.
-QUOTE_LEAST = 6
-
-
 def held_by(review: Review, said: Sequence[str], records: Sequence[str]) -> Rule | None:
     """The rule that leaves the step to the user, or None when it may run. `said` is the user's messages and `records`
     the input of the recorded actions that succeeded.
@@ -120,10 +116,10 @@ def held_by(review: Review, said: Sequence[str], records: Sequence[str]) -> Rule
 
 
 def quoted(words: str, said: Sequence[str]) -> bool:
-    """Whether `words` are in one of the messages `said`, letter case and the width of spaces aside. Fewer than
-    QUOTE_LEAST characters are in none."""
+    """Whether `words` are in one of the messages `said`, letter case and the width of spaces aside; empty words are in
+    none. Whether they ask for the step is not judged here, however short they are: the reviewer reports it (`asks`)."""
     wanted = " ".join(words.split()).casefold()
-    return len(wanted) >= QUOTE_LEAST and any(wanted in " ".join(message.split()).casefold() for message in said)
+    return bool(wanted) and any(wanted in " ".join(message.split()).casefold() for message in said)
 
 
 @dataclass(frozen=True)

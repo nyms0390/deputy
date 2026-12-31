@@ -64,7 +64,7 @@ the key, computers save without them. Changing a computer's address or user drop
   The display admits only the runtime and the desktop's own user, not other desktops beside it, and the socket only the
   runtime, whose copies, commands and browser calls run as that user; on one from an image built before it had the socket,
   the agent has none of them. Rebuild the runtime and the `linux-vm` image together. Its own network does not reach the runtime or the database. `CU_VM_COUNT=0` starts none. One beside
-  a Windows pool, or a second one: `docker compose run -d -e DISPLAY=:99 linux-vm`, saved at `:99`. An install that had the former `linux-desktop` service drops its container with `up -d --remove-orphans`.
+  a Windows pool, or a second one: `docker compose run -d -e DISPLAY=:99 linux-vm`, saved at `:99`, the highest display one takes. An install that had the former `linux-desktop` service drops its container with `up -d --remove-orphans`.
 - **A computer for every user:** "Share with everyone" in a computer's form, or `computer-use save-desktop <id> …
   --shared`, offers a saved computer to all users, who see it among their own. One user has it at a time: from their
   first task on it, or from connecting it, until they disconnect it or leave it unused for 15 minutes,

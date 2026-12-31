@@ -77,6 +77,23 @@ def test_common_entrypoint_needs_no_rdp_configuration_and_execs_the_api(launch):
     assert "--no-tcp-relay" in relay  # a TCP relay would reach the API's port from the container's own address
 
 
+@pytest.mark.parametrize("display, starts", [
+    (":0", True), (":89", True), (":99", True), ("auto", True),
+    (":100", False), (":1000", False), (":08", False), ("99", False), (":", False), ("host:99", False),
+])
+def test_a_linux_desktop_starts_only_on_a_display_whose_users_files_it_can_clear(tmp_path, display, starts):
+    # The first commands after the check of the display stand in: the script ends there and touches nothing.
+    for name, code in (("mkdir", 0), ("chmod", 3)):
+        (tmp_path / name).write_text(f"#!/bin/sh\nexit {code}\n")
+        (tmp_path / name).chmod(0o755)
+
+    ended = subprocess.run(["bash", str(RUNTIME / "linux-desktop" / "start.sh")], capture_output=True, text=True,
+                           env={"PATH": f"{tmp_path}:{os.defpath}", "DISPLAY": display}, timeout=5)
+
+    assert ended.returncode == (3 if starts else 1)
+    assert ("from :0 to :99" in ended.stderr) != starts
+
+
 def session(tmp_path, password: str, *args: str, until, **settings) -> str:
     """Run rdp-session.sh until `until(folder)` holds, then stop it: its output."""
     folder = tmp_path / "session"
