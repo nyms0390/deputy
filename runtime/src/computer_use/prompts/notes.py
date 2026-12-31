@@ -117,6 +117,8 @@ PLAN_UPDATED = "The plan was updated. If that may affect your work, read_blackbo
 EMPTY_BOARD = "The blackboard is empty: no plan, no other task at work and nothing done before this task."
 # What tell_task answers.
 TOLD = "Told it. It reads it before its next step."
+# A tool's result when the runtime has no reason on record for it to run unasked (agent.main_agent.STANDING).
+NO_STANDING = "Not executed: the runtime has no rule that lets this tool run."
 # What ask_user answers.
 ASKED = "Shown to the user. Their next message answers it."
 # What stop_task answers.

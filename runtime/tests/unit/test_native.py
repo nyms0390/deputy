@@ -29,7 +29,7 @@ from computer_use.tools.commands import command_tools
 from computer_use.tools.browser import CHROME, RETURNS, SNAPSHOT, browser_tools
 
 from conftest import approval_file
-from conftest import run_turn, use_script
+from conftest import reviews, run_turn, use_reviewer, use_script
 
 TARGET = {"environmentGeneration": "g", "hostInstance": "h", "sessionId": 1, "controlEpoch": 1}
 RAN = {"state": "succeeded", "exitCode": 0, "error": None, "durationMs": 340, "output": "22\r\n", "outputTruncated": False}
@@ -283,10 +283,10 @@ def test_a_report_says_how_the_command_ended():
     assert len(long.split("\n", 1)[1]) == MAX_OUTPUT_CHARACTERS
 
 
-def test_a_command_can_be_held_for_approval_like_other_input(executor, control):
+def test_a_command_takes_its_text_and_a_timeout_and_no_word_of_the_agents_on_its_approval(executor, control):
     [tool] = command_tools(commands(Host(), control, executor)[0], "windows")
     schema = tool.tool_call_schema.model_json_schema()
-    assert tool.name == "run_command" and "needs_confirmation" in schema["required"] and "consequence" in schema["properties"]
+    assert tool.name == "run_command" and set(schema["properties"]) == {"command", "timeout", "opens"}
     assert schema["properties"]["timeout"]["maximum"] == 600 and schema["properties"]["command"]["maxLength"] == 32000
 
 
@@ -303,7 +303,9 @@ async def test_a_task_has_commands_unless_the_user_turned_them_off(settings, com
     assert host.sent() == ["describe", "control.resume", "tools/list", "control.takeover"]
     host.calls.clear()
     assert "run_command" not in await offered(choices=RunChoices(commands=False))
-    assert not host.calls
+    # The lease is still held: the runtime reads its own facts of each step through the host. The agent is given
+    # none of the host's tools.
+    assert host.sent() == ["describe", "control.resume", "control.takeover"]
 
 
 async def test_the_hosts_tools_are_listed_once_the_lease_is_held(settings, computer, control, monkeypatch):
@@ -341,21 +343,24 @@ def test_a_channel_lists_the_hosts_tools_and_calls_one_by_its_name():
     assert posted[-1]["params"] == {"name": "browser_click", "arguments": {"uid": "1_2"}, "_meta": {"windows-tools/target": TARGET}}
 
 
-def test_only_the_offered_browser_tools_are_given_and_those_that_act_ask_like_other_input(executor, control):
-    tools = {tool.name: tool.tool_call_schema for tool in browser_tools(LISTED, commands(Host(), control, executor)[0], "windows")}
-    assert set(tools) == {"browser_click", "browser_take_snapshot"}
-    click, snapshot = tools["browser_click"], tools["browser_take_snapshot"]
-    assert "needs_confirmation" in click["required"] and "consequence" in click["properties"]
-    assert "needs_confirmation" not in snapshot["properties"]
-    assert "filePath" not in click["properties"] and click["required"] == ["pageId", "uid", "needs_confirmation"]
+def test_only_the_offered_browser_tools_are_given_and_none_of_the_hosts_own_reading_calls(executor, control):
+    # The host also lists the calls the runtime reads a step with: they are the runtime's, not a model's.
+    reading = [{"name": f"windows_{name}", "inputSchema": {"type": "object"}}
+               for name in ("screen_at", "screen_selection", "exec_parse", "file_list", "screen_elements")]
+    listed = [*LISTED, *reading, {"name": "browser_evaluate_script", "inputSchema": FORM}]
+    tools = {tool.name: tool.tool_call_schema for tool in browser_tools(listed, commands(Host(), control, executor)[0], "windows")}
+    assert set(tools) == {"browser_click", "browser_take_snapshot", "browser_evaluate_script"}
+    click = tools["browser_click"]
+    assert "filePath" not in click["properties"] and click["required"] == ["pageId", "uid"]
+    assert not {"needs_confirmation", "consequence"} & {name for each in tools.values() for name in each["properties"]}
 
 
-async def test_a_browser_call_goes_to_the_host_without_the_flags_and_says_what_the_page_did(executor, control):
+async def test_a_browser_call_goes_to_the_host_and_says_what_the_page_did(executor, control):
     host = Host()
     run, lease = commands(host, control, executor)
     [click, _] = browser_tools(LISTED, run, "windows")
     await lease.step()
-    args = {"pageId": 1, "uid": "1_2", "includeSnapshot": None, "needs_confirmation": False, "consequence": None}
+    args = {"pageId": 1, "uid": "1_2", "includeSnapshot": None}
     runtime = SimpleNamespace(tool_call_id="c1")  # what the agent's tool node passes
     message = await click.coroutine(runtime, **args)
     assert host.calls[-1] == ("browser_click", TARGET, {"pageId": 1, "uid": "1_2"})
@@ -365,8 +370,6 @@ async def test_a_browser_call_goes_to_the_host_without_the_flags_and_says_what_t
     host.fail = HostError("cancelled", "Stopped: the desktop changed hands.")
     lost = await click.coroutine(runtime, **args)
     assert "Outcome unknown" in lost.content and "its pages are gone" in lost.content
-    bad = await click.coroutine(runtime, pageId=1, uid="1")
-    assert bad.status == "error" and bad.content.startswith("Not executed") and len(host.calls) == 4
 
 
 def test_a_page_report_keeps_the_start_and_says_when_a_call_failed():
@@ -376,25 +379,33 @@ def test_a_page_report_keeps_the_start_and_says_when_a_call_failed():
     assert long.startswith("start") and long.endswith("(Only the start is shown.)")
 
 
-async def test_a_browser_step_that_commits_waits_for_the_users_approval(settings, computer, control, monkeypatch):
+async def test_a_browser_step_the_reviewer_does_not_pass_waits_for_the_users_approval(
+    settings, computer, control, monkeypatch, fast_polls,
+):
     host = Host()
     host.listed = LISTED
     windows = Lease(host, control)
-    args = {"pageId": 1, "uid": "2_27", "needs_confirmation": True, "consequence": "送出訂單"}
+    args = {"pageId": 1, "uid": "2_27"}  # an element no snapshot told of: code cannot place the click
     call = AIMessage(content="", tool_calls=[{"id": "c1", "name": "browser_click", "args": args, "type": "tool_call"}])
-    model, _ = use_script(monkeypatch, [call, AIMessage(content="Submitted.")])
+    reviewer = use_reviewer(monkeypatch, [reviews({"reaches_others": True, "reason": "Places the order."})])
+    use_script(monkeypatch, [call, AIMessage(content="Submitted.")])
     approvals = approval_file(settings)
 
     async def approve():
         while (pending := approvals.read()) is None:
             await asyncio.sleep(0.01)
         assert "browser_click" not in host.sent()
+        # What the step is comes from code; the reviewer's sentence and why it was kept come apart from it.
+        assert pending.consequence == "Click an element the page's snapshot does not name with the browser"
+        assert pending.said == "Places the order."
+        assert pending.why == "it reaches other people, which only the user approves"
         approvals.decide(pending.id, "approve", "", "web")
 
     user = asyncio.create_task(approve())
     await asyncio.wait_for(run_turn(settings, "submit the order", max_steps=5, computer=computer, windows=windows), 20)
-    await user
+    await asyncio.wait_for(user, 20)
     assert ("browser_click", TARGET, {"pageId": 1, "uid": "2_27"}) in host.calls
+    assert len(reviewer.received) == 1
 
 
 async def test_browser_calls_of_one_reply_run_in_order_stop_at_a_failure_and_the_screen_follows_once(
@@ -411,7 +422,7 @@ async def test_browser_calls_of_one_reply_run_in_order_stop_at_a_failure_and_the
     host.call_tool = call_tool
     clicks = [
         {"id": f"c{n}", "name": "browser_click", "type": "tool_call",
-         "args": {"pageId": 1, "uid": uid, "needs_confirmation": False}}
+         "args": {"pageId": 1, "uid": uid}}
         for n, uid in enumerate(("1_2", "bad", "1_3"))
     ]
     model, _ = use_script(monkeypatch, [AIMessage(content="", tool_calls=clicks), AIMessage(content="Done.")])
@@ -457,7 +468,7 @@ async def test_opening_a_page_brings_its_snapshot(executor, control):
     assert "The page's snapshot comes with the result." in new_page.description
     await lease.step()
     message = await new_page.coroutine(SimpleNamespace(tool_call_id="c1"), url="https://example.com",
-                                       needs_confirmation=False)
+)
     assert [call[0] for call in host.calls[-2:]] == ["browser_new_page", "browser_take_snapshot"]
     assert host.calls[-1][2] == {"pageId": 2} and "RootWebArea" in message.content
 
@@ -537,7 +548,7 @@ async def copies(host, control, executor, code_runner) -> dict:
 
     async def call(name: str, **args):
         return await tools[name].ainvoke({"type": "tool_call", "id": "c1", "name": name,
-                                          "args": {"needs_confirmation": False, **args}})
+                                          "args": args})
     return {name: (lambda name=name, **args: call(name, **args)) for name in tools}
 
 

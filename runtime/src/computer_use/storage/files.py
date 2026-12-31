@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import asdict, replace
 from pathlib import Path
 
+from computer_use.allow import ListName, Saved, kept as kept_entry, new as new_entry
 from computer_use.users import user_id
 from computer_use.files import FileStore
 from computer_use.files.local import atomic_write
@@ -289,6 +290,48 @@ class FileProjectStore:
             return index is not None
 
         return await _edit(self._path(user), _projects, remove)
+
+
+class FileAllowStore:
+    """A user's allow entries in data/users/<user>/allow.json."""
+
+    def __init__(self, data_dir: Path):
+        self.users = data_dir / "users"
+
+    def _path(self, user: str) -> Path:
+        return self.users / user_id(user) / "allow.json"
+
+    async def list(self, user: str) -> list[Saved]:
+        return _saved(self._path(user))
+
+    async def add(self, user: str, entry: dict, list: ListName = "allow", project: str | None = None) -> Saved:
+        added = new_entry(entry, list, project)
+
+        def add(saved: list[Saved]) -> Saved:
+            if found := kept_entry(saved, added.entry, list, project):
+                return found
+            saved.append(added)
+            return added
+
+        return await _edit(self._path(user), _saved, add)
+
+    async def remove(self, user: str, id: str) -> bool:
+        def remove(saved: list[Saved]) -> bool:
+            before = len(saved)
+            saved[:] = [each for each in saved if each.id != id]
+            return len(saved) < before
+
+        return await _edit(self._path(user), _saved, remove)
+
+    async def drop_project(self, user: str, project: str) -> None:
+        def drop(saved: list[Saved]) -> None:
+            saved[:] = [each for each in saved if each.project != project]
+
+        await _edit(self._path(user), _saved, drop)
+
+
+def _saved(path: Path) -> list[Saved]:
+    return [Saved(**row) for row in _rows(path)]
 
 
 class FileDesktopStore:

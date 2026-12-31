@@ -1,6 +1,7 @@
 """The `computer-use` command: send the agent a goal, follow its run, and answer it, through the runtime's API."""
 
 import argparse
+import json
 import struct
 import sys
 import time
@@ -170,14 +171,22 @@ def cmd_return(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
-def answer(client: Client, decision: str, note: str, desktop: str | None) -> int:
+def answer(client: Client, decision: str, note: str, desktop: str | None, always: str | None = None) -> int:
     """Answer the step a run waits for the user to approve on the desktop, as the web page does."""
     on = desktop_of(client.status(), desktop)
     pending = on.get("approval")
+    if pending is not None and always and not pending.get("entry"):
+        print(f"Nothing names this step for an allow list, so it can only be approved once: {pending['consequence']}",
+              file=sys.stderr)
+        return OTHER
+    answered = {}
     if pending is not None:
         try:
-            client.answer(on["id"], pending["id"], decision, note.strip())
+            answered = client.answer(on["id"], pending["id"], decision, note.strip(), always=always)
         except ApiError as error:
+            if error.status == 400 and always:  # nowhere to keep it, as in a run that is in no project
+                print(f"Not approved, as the entry cannot be kept: {error}", file=sys.stderr)
+                return OTHER
             if error.status != 409:  # 409: answered meanwhile, or no longer waiting
                 raise
             pending = None
@@ -185,11 +194,52 @@ def answer(client: Client, decision: str, note: str, desktop: str | None) -> int
         print("No step is waiting for your approval.", file=sys.stderr)
         return OTHER
     print(f"{'Approved' if decision == 'approve' else 'Declined'}: {pending['consequence']}")
+    # What was kept is what the runtime answers that it kept, not what was asked for.
+    if kept := answered.get("always"):
+        print(f"Kept in the {kept}'s allow list: {entry_line(pending['entry'])}")
+    elif always:
+        print("The runtime did not say that it kept the step in an allow list.", file=sys.stderr)
     return 0
 
 
 def cmd_approve(client: Client, args: argparse.Namespace) -> int:
-    return answer(client, "approve", "", args.desktop)
+    return answer(client, "approve", "", args.desktop, args.always)
+
+
+def entry_line(entry: dict) -> str:
+    """An allow entry in a line: its kind, then each thing it names."""
+    return f"{entry['kind']} " + ", ".join(
+        f"{field}={' '.join(value) if isinstance(value, list) else value}"
+        for field, value in entry.items() if field != "kind"
+    )
+
+
+def cmd_allow(client: Client, args: argparse.Namespace) -> int:
+    """List the steps that run unasked (*), by the user's own list, a project's or the deployment's, and those always
+    asked (?), each by the id --remove takes; or add an entry, given as JSON, or remove one."""
+    if args.remove:
+        client.disallow(args.remove)
+        print(f"Removed {args.remove}.")
+        return 0
+    if args.add:
+        try:
+            entry = json.loads(args.add)
+        except ValueError:
+            print("--add takes an entry as JSON, e.g. '{\"kind\": \"site\", \"site\": \"https://example.com\"}'.",
+                  file=sys.stderr)
+            return OTHER
+        saved = client.allow(entry, "ask" if args.ask else "allow", args.project)
+        print(f"Kept {saved['id']}: {entry_line(saved['entry'])}")
+        return 0
+    listed = client.allowed()
+    for each in listed["entries"]:
+        where = f" (project {each['project']})" if each["project"] else ""
+        print(f"{'?' if each['list'] == 'ask' else '*'} {each['id']}{where}  {entry_line(each['entry'])}")
+    for entry in listed["deployment"]:
+        print(f"* (deployment)  {entry_line(entry)}")
+    if not listed["entries"] and not listed["deployment"]:
+        print("No entries.")
+    return 0
 
 
 def cmd_reject(client: Client, args: argparse.Namespace) -> int:
@@ -207,6 +257,12 @@ def cmd_status(client: Client, args: argparse.Namespace) -> int:
               f"used by {desktop['active'] or 'no run'}.")
         if approval := desktop.get("approval"):
             print(f"  Waiting for your approval: {approval['consequence']}")
+            for each in render.step_lines(approval):
+                print(f"  {each}")
+            keeps = approval.get("keeps") or []
+            if approval.get("entry") and "user" in keeps:
+                project = " (`--always project`: in the list of the run's project)" if "project" in keeps else ""
+                print(f"  `approve --always` would keep allowing: {entry_line(approval['entry'])}{project}")
     for item in status["running"]:
         print(f"Running: {item['run']} in conversation {item['thread']}.")
     busy = status["running"] or any(each["active"] or each["control"]["owner"] != "agent" for each in status["desktops"])
@@ -342,6 +398,7 @@ COMMANDS = {
     "return": cmd_return,
     "approve": cmd_approve,
     "reject": cmd_reject,
+    "allow": cmd_allow,
     "status": cmd_status,
     "desktops": cmd_desktops,
     "save-desktop": cmd_save_desktop,
@@ -367,11 +424,14 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--computer", nargs="+", metavar="MODEL [EFFORT]",
                              help="the computer-use agent's model and effort")
         command.add_argument("--no-commands", action="store_true",
-                             help="mouse and keyboard only: no commands run on the computer")
+                             help="the agent works by mouse and keyboard only, with no command or browser tool; "
+                                  "the runtime still asks the computer about each step before it runs (what is "
+                                  "under the pointer, which files a key would remove), which on Windows can start "
+                                  "its shell there")
         command.add_argument("--approvals", choices=("ask", "auto", "report"),
-                             help="how steps are approved: ask you for each step the agent flags (the default), auto "
-                                  "for auto review to look at those first, or report for a run nobody watches: auto "
-                                  "review looks at them too, and one it does not let through is not run")
+                             help="how steps are approved: ask (the default) and auto both ask you for each step "
+                                  "neither the runtime's lists nor its reviewer let through; report is for a run "
+                                  "nobody watches, where such a step is not run and the run's report lists it")
         command.add_argument("--desktop", metavar="ID",
                              help="a saved computer the goal names, connected as a task needs it (default: none "
                                   "named; with several saved, the agent names one)")
@@ -394,8 +454,11 @@ def build_parser() -> argparse.ArgumentParser:
     observe.add_argument("--out", help="where to save it (default: observations/<time>.png)")
     on(sub.add_parser("takeover", help="Take control of the desktop; the agent stops acting"))
     on(sub.add_parser("return", help="Return control to the agent"))
-    on(sub.add_parser("approve", help="Approve the step the agent is waiting for you to approve"))
-    reject = on(sub.add_parser("reject", help="Decline the step the agent is waiting for you to approve"))
+    approve = on(sub.add_parser("approve", help="Approve the step that waits for your approval"))
+    approve.add_argument("--always", nargs="?", const="user", choices=("user", "project"),
+                         help="also keep the step in your allow list, or in that of the run's project, so that the "
+                              "same step later runs unasked")
+    reject = on(sub.add_parser("reject", help="Decline the step that waits for your approval"))
     reject.add_argument("--message", default="", help="why, or what to do instead; the agent reads it")
     status = sub.add_parser("status", help="Who has each connected computer and which runs are going")
     status.add_argument("--idle", action="store_true",
@@ -417,6 +480,12 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument("id")
     disconnect = sub.add_parser("disconnect", help="Disconnect a connected computer")
     disconnect.add_argument("id")
+    allow = sub.add_parser("allow", help="List the steps that run unasked (*) and those always asked (?)")
+    allow.add_argument("--add", metavar="JSON", help="keep an entry: a click (program, window, role, name), a command "
+                                                     "(names, folder), a site (site) or a copy (folder)")
+    allow.add_argument("--ask", action="store_true", help="with --add: always ask for this step instead")
+    allow.add_argument("--project", metavar="ID", help="with --add: for the runs of this project only")
+    allow.add_argument("--remove", metavar="ID", help="remove an entry, by the id the list shows")
     skills = sub.add_parser("skills", help="List your skills (- is switched off) and the proposals waiting for you (?)")
     one = skills.add_mutually_exclusive_group()
     one.add_argument("--show", metavar="NAME_OR_ID", help="print a skill's instructions, or what a proposal would write")

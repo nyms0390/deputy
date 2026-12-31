@@ -58,6 +58,12 @@ class Trajectory:
         self.models: dict[str | None, str] = {}
         self.names: dict[str | None, str] = {MAIN: MAIN}
         self.recorded: set[str] = set()  # ids of the messages written
+        # The gate's work in this run: its steps by how each was settled ("allow" by holder too), the reviewer's calls
+        # with their tokens, and the lookups made of the computer with the time they took in all and at most.
+        self.settled: dict[str, int] = {}
+        self.reviews = 0
+        self.review_usage = no_tokens()
+        self.lookups, self.unanswered, self.lookup_ms, self.lookup_max_ms = 0, 0, 0.0, 0.0
         self.files: set[str] = set()
 
     @classmethod
@@ -79,8 +85,7 @@ class Trajectory:
         """A turn's log. `goal` is the user's message that began the session, "" for a later turn. Both agents' models
         are recorded since a model's reasoning carries over only within its family; `computers` are the saved computers
         the message names, by id; `approvals` is how the user chose
-        to have steps approved as the session started, which they may change while it works (each `confirm` says how
-        it was). `sent` is when a message that waited for this run came."""
+        to have steps approved as the session started, which they may change while it works. `sent` is when a message that waited for this run came."""
         self._write({
             "type": "start", "v": FORMAT, "kind": TURN, "run": self.run, "thread": thread or self.run,
             "session": session or self.run, "goal": goal, "model": model, "main_model": main_model,
@@ -193,6 +198,8 @@ class Trajectory:
         }
         if self.searches:
             event["searches"] = sum(self.searches.values())
+        if self.settled or self.reviews:
+            event["gate"] = self.gate()
         if error is not None:
             event |= {"error": f"{type(error).__name__}: {error}", "error_code": error_code(error)}
         if by is not None:
@@ -200,6 +207,18 @@ class Trajectory:
         if agent_stop_reason is not None:
             event["agent_stop_reason"] = agent_stop_reason
         self._write(event)
+
+    def gate(self) -> dict:
+        """What the gate did in this run: its steps by how each was settled, the reviewer's calls and what they cost
+        (None without a known price), and the lookups made of the computer."""
+        model = self.models.get(MAIN, "")
+        cost = cost_breakdown(self.review_usage, MODELS[model].price) if model in MODELS else None
+        return {
+            "steps": dict(self.settled), "reviews": self.reviews, "review_usage": dict(self.review_usage),
+            "review_cost": sum(cost.values()) if cost is not None else None, "lookups": self.lookups,
+            "lookups_unanswered": self.unanswered, "lookup_ms": round(self.lookup_ms, 1),
+            "lookup_max_ms": self.lookup_max_ms,
+        }
 
     def note(self, text: str, code: NoteCode | None = None, **data: Unpack[NoteData]) -> None:
         event: NoteEvent = {"type": "note", "text": text, "code": code, "data": data}
@@ -227,25 +246,38 @@ class Trajectory:
                      **({"computers": list(computers)} if computers else {})})
 
     async def confirm(
-        self, call: dict, args: dict, consequence: str, png: bytes | None, auto_review: bool = False,
+        self, call: dict, args: dict, consequence: str, png: bytes | None, auto_review: bool = False, *,
+        part: int | None = None, read: str = "", entry: dict | None = None, files: dict | None = None,
+        waits: bool = False, why: str = "",
     ) -> str | None:
-        """A step the computer-use agent asked the user to approve, with `auto_review` as the user had it then; returns
-        the screenshot's file name. Not a message the model saw, so it carries none."""
+        """A step the gate keeps for the reviewer (`auto_review`) or the user; returns the screenshot's file name.
+        `consequence` is the step in words, from what code gathered; `read`, what the runtime read off the computer
+        about it; `entry`, the allow entry an answer of "always" would save; `files`, those it removes or replaces;
+        `part`, its number in a batch; `waits`, the user is asked from here on; `why`, code's reason where code itself
+        keeps the step for the user. Not a message the model saw, so it carries none."""
         screenshot = None
         if png is not None:
             screenshot = f"{self._free(self._named(None, 'confirm'))}.png"
             await self.store.put_file(self.run, screenshot, png)
         self._event(
             "confirm", None, id=call["id"], tool=call["name"], args=args, consequence=consequence,
-            screenshot=screenshot, auto_review=auto_review,
+            screenshot=screenshot, auto_review=auto_review, read=read, entry=entry, files=files, waits=waits,
+            **({"why": why} if why else {}), **({"part": part} if part is not None else {}),
         )
         return screenshot
 
-    def review(self, id: str, allow: bool, review: dict) -> None:
-        """What auto review made of the step `id`. Its model is the main agent's, so its tokens count as the main
-        agent's."""
-        self._count(review.get("usage") or {}, MAIN)
-        self._event("review", None, id=id, allow=allow, **review)
+    def review(self, id: str, allow: bool, review: dict, part: int | None = None, waits: bool = False) -> None:
+        """What the reviewer made of the step `id`. Its model is the main agent's, so its tokens count as the main
+        agent's. One call reads several steps: its time and tokens come with the first of them. `waits`: the step
+        did not pass, and the user is asked from here on."""
+        usage = review.get("usage") or {}
+        self._count(usage, MAIN)
+        if "seconds" in review:
+            self.reviews += 1
+        for kind, count in usage.items():
+            self.review_usage[kind] += count
+        self._event("review", None, id=id, allow=allow, waits=waits, **review,
+                    **({"part": part} if part is not None else {}))
 
     def searched(self, usage: dict[str, int], searches: int, price: float | None, agent: str | None = None) -> None:
         """A web_search call of `agent`, with its model: its tokens count as the agent's, and its searches too, which
@@ -255,10 +287,13 @@ class Trajectory:
         self.searches[key] = self.searches.get(key, 0) + searches
         self.search_prices[key] = price
 
-    def decision(self, id: str, outcome: str, note: str = "", by: str = "") -> None:
-        """How the step `id` was answered: approved, declined (with what the user said), took_control, or held (auto
-        review held it back with nobody to ask); `by` is "web", "cli" or "auto" (with its reason as the note)."""
-        self._event("decision", None, id=id, outcome=outcome, note=note, by=by)
+    def decision(self, id: str, outcome: str, note: str = "", by: str = "", part: int | None = None,
+                 always: str = "") -> None:
+        """How the step `id` was answered: approved, declined (with what the user said), took_control, or held (not
+        run, with nobody to ask); `by` is "web", "cli" or "auto" (the reviewer or code, with the reason as the note);
+        `always`, whose allow list the user's approval added the step to."""
+        self._event("decision", None, id=id, outcome=outcome, note=note, by=by,
+                    **({"part": part} if part is not None else {}), **({"always": always} if always else {}))
 
     async def model(self, message: AIMessage, agent: str | None = None, cut: bool = False) -> None:
         """A model's reply. The part of one a stop cut off (`cut`) has no usage: its call was counted by `cut()`."""
@@ -278,7 +313,18 @@ class Trajectory:
         cost is not known."""
         self.cut_calls += 1
 
-    async def action(self, call: dict, result: ToolMessage, agent: str | None = None) -> None:
+    async def action(self, call: dict, result: ToolMessage, agent: str | None = None, gate: Sequence[dict] = ()) -> None:
+        """A tool call and its result. `gate`: how the gate settled each of its steps, one entry a step (an action of
+        a batch each its own): {"how", "what", "lookups", "unanswered", "ms", "slowest"} (the lookups of the computer
+        made for it, those that told nothing, the time they took in all and the longest of them), with "part" in a
+        batch and "holder" for an allow entry."""
+        for each in gate:
+            how = f"allow_{each['holder']}" if each.get("holder") else each["how"]
+            self.settled[how] = self.settled.get(how, 0) + 1
+            self.lookups += each.get("lookups", 0)
+            self.unanswered += each.get("unanswered", 0)
+            self.lookup_ms += each.get("ms", 0.0)
+            self.lookup_max_ms = max(self.lookup_max_ms, each.get("slowest", 0.0))
         # Numbered before the record is written: calls of one turn can finish while another writes.
         if agent == MAIN:
             self.main_actions += 1
@@ -304,5 +350,6 @@ class Trajectory:
             result=text_of(result),
             screenshot=shots[0] if shots else None,
             **({"screenshots": shots} if len(shots) > 1 else {}),
+            **({"gate": list(gate)} if gate else {}),
             message=record,
         )

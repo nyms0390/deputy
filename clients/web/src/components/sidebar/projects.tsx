@@ -30,9 +30,11 @@ import {
   FolderOpenIcon,
   FolderPlusIcon,
   MemoryIcon,
+  ShieldCheckIcon,
   PencilIcon,
   TrashIcon,
 } from "@/components/icons"
+import { openProjectAllow } from "@/lib/allow-lists"
 import { openProjectMemory } from "@/lib/memory"
 import {
   DropdownMenu,
@@ -313,6 +315,15 @@ export function ProjectGroup({
                 >
                   <MemoryIcon />
                   {t.sidebar.projectMemory}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    openProjectAllow(project)
+                    if (isMobile) setOpenMobile(false)
+                  }}
+                >
+                  <ShieldCheckIcon />
+                  {t.settings.allow.projectItem}
                 </DropdownMenuItem>
                 <DropdownMenuItem variant="destructive" onClick={onDelete}>
                   <TrashIcon />

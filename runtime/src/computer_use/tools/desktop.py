@@ -1,6 +1,6 @@
 """Model-facing desktop tools, batches and takeover requests.
 
-Input actions return a fresh screenshot; middleware.approvals holds the calls flagged for approval."""
+Input actions return a fresh screenshot; middleware.approvals looks at every step before it runs."""
 
 import json
 from collections.abc import Callable
@@ -14,7 +14,6 @@ from computer_use.desktop.actions import BATCHABLE, CLICKS
 from computer_use.computers import Computer
 from computer_use.desktop.control import Control, hand_over
 from computer_use.desktop.executor import ActionResult, Executor
-from computer_use.events import CONFIRM_FIELDS
 from computer_use.tools.common import CallId, image_block
 
 def content(result: ActionResult) -> str | list[dict]:
@@ -36,21 +35,11 @@ PointArg = Annotated[list[int], Field(min_length=2, max_length=2, description="[
 RegionArg = Annotated[list[int], Field(min_length=4, max_length=4, description="[x0, y0, x1, y1] in full-screen screenshot pixels from the top-left")]
 ModifiersArg = Annotated[str | None, Field(description='Keys held during the action, e.g. "shift" or "ctrl+shift"')]
 
-NeedsConfirmationArg = Annotated[bool, Field(description=(
-    "true only on the step that commits something the user must approve first (see your instructions); "
-    "false on every other step"
-))]
-ConsequenceArg = Annotated[str | None, Field(description=(
-    "Required when needs_confirmation is true: what this step will do, as one short phrase in the user's language "
-    "that starts with the action: what, to whom or where, and any amount. Otherwise omit."
-))]
-
-
 def batch_steps(schemas: dict[str, type[BaseModel]]) -> dict[str, type[BaseModel]]:
-    """Each batchable action's own arguments, refusing any other: a batch says once whether it needs approval."""
+    """Each batchable action's own arguments, refusing any other."""
     return {
         name: create_model(name, __config__=ConfigDict(extra="forbid"), **{
-            key: (field.annotation, field) for key, field in schemas[name].model_fields.items() if key not in CONFIRM_FIELDS
+            key: (field.annotation, field) for key, field in schemas[name].model_fields.items()
         })
         for name in BATCHABLE
     }
@@ -94,16 +83,12 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         """
         return await run("zoom", call_id, region=region)
 
-    # The input tools take needs_confirmation and consequence for `middleware.approvals`, after their own arguments; neither
-    # reaches the executor.
     def click_tool(name: str, what: str) -> BaseTool:
         async def click(
             coordinate: PointArg | None = None,
             text: ModifiersArg = None,
             *,
             call_id: CallId,
-            needs_confirmation: NeedsConfirmationArg,
-            consequence: ConsequenceArg = None,
         ) -> ToolMessage:
             return await run(name, call_id, coordinate=coordinate, text=text)
 
@@ -117,8 +102,6 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         text: ModifiersArg = None,
         *,
         call_id: CallId,
-        needs_confirmation: NeedsConfirmationArg,
-        consequence: ConsequenceArg = None,
     ) -> ToolMessage:
         """Press the left button at start_coordinate, move to coordinate and release. Returns the screen after it."""
         return await run("left_click_drag", call_id, start_coordinate=start_coordinate, coordinate=coordinate, text=text)
@@ -129,16 +112,12 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         return await run("mouse_move", call_id, coordinate=coordinate)
 
     @tool
-    async def left_mouse_down(
-        *, call_id: CallId, needs_confirmation: NeedsConfirmationArg, consequence: ConsequenceArg = None,
-    ) -> ToolMessage:
+    async def left_mouse_down(*, call_id: CallId) -> ToolMessage:
         """Press and hold the left button where the pointer is. Release it with left_mouse_up."""
         return await run("left_mouse_down", call_id)
 
     @tool
-    async def left_mouse_up(
-        *, call_id: CallId, needs_confirmation: NeedsConfirmationArg, consequence: ConsequenceArg = None,
-    ) -> ToolMessage:
+    async def left_mouse_up(*, call_id: CallId) -> ToolMessage:
         """Release the left button where the pointer is."""
         return await run("left_mouse_up", call_id)
 
@@ -165,12 +144,9 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         text: Annotated[str, Field(min_length=1)],
         *,
         call_id: CallId,
-        needs_confirmation: NeedsConfirmationArg,
-        consequence: ConsequenceArg = None,
     ) -> ToolMessage:
         """Type text into the focused field; a newline presses Enter and may submit the form or run a command.
 
-        If Enter needs approval, send the text first, then use key for that Enter in a separate approved call.
         Returns the screen after typing.
         """
         return await run("type", call_id, text=text)
@@ -181,13 +157,11 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         repeat: Annotated[int, Field(ge=1, le=100)] = 1,
         *,
         call_id: CallId,
-        needs_confirmation: NeedsConfirmationArg,
-        consequence: ConsequenceArg = None,
     ) -> ToolMessage:
         """Press a key or combo, e.g. "Return", "ctrl+s", "alt+f4"; several can be separated by spaces.
 
         Several combos run in order without intermediate observations. Separate them when a later combo needs
-        new screen information or approval. Returns the screen after the keys.
+        new screen information. Returns the screen after the keys.
         """
         return await run("key", call_id, text=text, repeat=repeat)
 
@@ -197,8 +171,6 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         duration: Annotated[float, Field(gt=0, le=10, description="seconds")],
         *,
         call_id: CallId,
-        needs_confirmation: NeedsConfirmationArg,
-        consequence: ConsequenceArg = None,
     ) -> ToolMessage:
         """Hold a key or combo down for duration seconds, then release it. Returns the screen after it."""
         return await run("hold_key", call_id, text=text, duration=duration)
@@ -233,8 +205,6 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         actions: Annotated[list[Step], Field(min_length=1)],
         *,
         call_id: CallId,
-        needs_confirmation: NeedsConfirmationArg,
-        consequence: ConsequenceArg = None,
     ) -> ToolMessage:
         """Run actions determined from the current observation, then return the results and final screenshot.
 
@@ -245,9 +215,8 @@ def desktop_tools(executor: Executor) -> list[BaseTool]:
         A wait allows time to pass but gives you no intermediate screenshot within the batch. The final screenshot
         already waits for the screen to settle, so end a batch with a wait only when something slower, such as an app
         starting, must finish first.
-        Include only actions that need no approval and set needs_confirmation to false. Send any action needing
-        approval in a separate call. If the batch stops partway, inspect its results and screen before continuing;
-        do not repeat actions already completed.
+        If the batch stops partway, inspect its results and screen before continuing; do not repeat actions already
+        completed.
         """
         valid = []
         for number, step in enumerate(actions, 1):

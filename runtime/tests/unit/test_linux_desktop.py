@@ -15,6 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -28,7 +29,7 @@ from computer_use.storage.desktops import DesktopSpec
 from computer_use.tools.commands import command_tools
 from computer_use.tools.files import file_tools
 
-from conftest import OneDesktop, run_turn, use_script
+from conftest import OneDesktop, logged, reviews, run_turn, tool_call, use_reviewer, use_script
 
 SERVER = Path(__file__).parents[2] / "linux-desktop" / "serve.py"
 
@@ -66,7 +67,7 @@ def copy(home, executor, code_runner):
 
     async def call(name: str, **args):
         return await tools[name].ainvoke({"type": "tool_call", "id": "c1", "name": name,
-                                          "args": {"needs_confirmation": False, **args}})
+                                          "args": args})
     return call
 
 
@@ -256,7 +257,7 @@ def run(home, executor):
 
     async def call(command: str, **args):
         return await tool.ainvoke({"type": "tool_call", "id": "c1", "name": "run_command",
-                                   "args": {"command": command, "needs_confirmation": False, **args}})
+                                   "args": {"command": command, **args}})
     return call
 
 
@@ -357,3 +358,38 @@ async def test_a_command_with_no_whole_answer_may_have_run_and_one_not_sent_has_
     assert result.text == "Not executed: the computer runs no commands right now."
     home.rmdir()  # bash cannot start there
     assert (await run("true")).content == f"Not executed: the computer answered: {home}: No such file or directory."
+
+
+async def test_a_step_on_a_linux_desktop_is_settled_from_the_elements_its_socket_tells(settings, computer, monkeypatch):
+    def box(depth, role, name, left, top, right, bottom):
+        return {"depth": depth, "role": role, "name": name, "left": left, "top": top, "right": right, "bottom": bottom,
+                "states": []}
+
+    window = {"screen": {"width": 1280, "height": 800}, "cut": None, "elements": [
+        box(0, "window", "Files", 0, 0, 1280, 800), box(1, "list", "", 0, 100, 1280, 700),
+        box(2, "listitem", "a.txt", 0, 100, 1280, 130), box(1, "button", "Empty trash", 1000, 20, 1200, 60),
+    ]}
+    asked = []
+
+    def answer(request):
+        asked.append(request.url.path)
+        return httpx.Response(200, json=window)
+
+    monkeypatch.setattr(DesktopSocket, "served", lambda _self: True)
+    monkeypatch.setattr(DesktopSocket, "client", lambda _self, timeout: httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://desktop", timeout=timeout))
+    reviewer = use_reviewer(monkeypatch, [reviews({"undo": "no", "reason": "Empties the trash."})])
+    use_script(monkeypatch, [
+        AIMessage(content="", tool_calls=[tool_call("c1", "left_click", coordinate=[300, 115])]),
+        AIMessage(content="", tool_calls=[tool_call("c2", "left_click", coordinate=[1100, 40])]),
+        AIMessage(content="Selected it."),
+    ])
+
+    result = await run_turn(settings, "select a.txt", max_steps=5, computer=linux(":5", computer, settings),
+                            choices=RunChoices(approvals="report", commands=False))
+
+    # The row is one a click only selects; the button is not, and the reviewer's report keeps it.
+    assert computer.calls == [("click", (300, 115), "left", 1, [])] and len(reviewer.received) == 1
+    assert [each["how"] for action in logged(result, "action") for each in action["gate"]] == ["safe", "held"]
+    assert asked == ["/elements", "/elements"]
+    assert 'button "Empty trash", in the window "Files"' in reviewer.received[0][1].content[0]["text"]

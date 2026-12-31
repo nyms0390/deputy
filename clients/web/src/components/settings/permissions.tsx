@@ -11,12 +11,14 @@ import {
   useChoices,
 } from "@/lib/choices"
 import { useT } from "@/lib/i18n"
+import { AllowLists } from "@/components/settings/allow-lists"
 import { Group, Rows, Section } from "@/components/settings/layout"
 
-const APPROVALS: Approvals[] = ["ask", "auto"]
+const APPROVALS: Approvals[] = ["ask", "report"]
 
-/** Choose manual approval or auto review, and whether the agent may run commands. Approval
- * changes reach runs in progress at their next flagged step. Persist choices through lib/choices.ts. */
+/** Choose to be asked about a step nothing lets through or, for tasks nobody watches, to have it not run and reported;
+ * whether the agent may search the web and run commands; and the user's allow list and "always ask" list. A change of
+ * approvals reaches runs in progress at their next step. Persist choices through lib/choices.ts. */
 export function Permissions({
   status,
   offline,
@@ -130,6 +132,7 @@ export function Permissions({
           </label>
         </Rows>
       </Group>
+      <AllowLists />
     </Section>
   )
 }

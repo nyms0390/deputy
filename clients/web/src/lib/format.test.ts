@@ -26,6 +26,33 @@ describe("formatDuration", () => {
   })
 })
 
+describe("the approval card's question", () => {
+  // The step as the runtime words it for the card (runtime desktop/reading.py): what it is, and nothing about why.
+  const steps = [
+    'Left click on button "Send" in "Weekly report - Mail"',
+    "Run remove-item in C:\\work\\out",
+    'Press delete on 2 selected items in "Reports"',
+    'Click button "Place order" on https://shop.example.com/cart with the browser',
+  ]
+
+  it.each([
+    ["en", en],
+    ["zh-Hant", zhHant],
+  ])("is one sentence around the step in %s", (_, locale) => {
+    for (const step of steps) {
+      for (const on of [null, "Office PC"]) {
+        const question = locale.composer.approval.ask(step, on)
+        expect(question).toContain(step)
+        // One question: it ends once, and no sentence ends inside it.
+        expect(question).toMatch(/[?？]$/)
+        expect(question).not.toMatch(/[.。!！][?？]/)
+        expect(question.match(/[?？]/g)).toHaveLength(1)
+        expect(question).not.toMatch(/\bthe user\b/i)
+      }
+    }
+  })
+})
+
 describe("describeAction", () => {
   it("leaves screen coordinates out", () => {
     expect(
@@ -200,7 +227,6 @@ describe("a file copy step", () => {
     const args = {
       paths: ["Documents/a.txt", "Documents/b.txt"],
       to: "split",
-      needs_confirmation: false,
     }
     expect(
       stepCode("copy_to_folder", args, "Copied 2 files:\nsplit/a.txt\n")
@@ -285,11 +311,11 @@ describe("a browser step", () => {
     ).toBe("Opened pages, clicked, filled in forms, ran scripts")
   })
 
-  it("opens on its call, without the tab's number and the approval, and its result", () => {
+  it("opens on its call, without the tab's number, and its result", () => {
     expect(
       stepCode(
         "browser_evaluate_script",
-        { pageId: 1, function: "() => 18", needs_confirmation: false },
+        { pageId: 1, function: "() => 18" },
         "18\n"
       )
     ).toEqual({ code: "() => 18", output: "18" })
@@ -299,8 +325,6 @@ describe("a browser step", () => {
         {
           pageId: 1,
           uid: "2_4",
-          needs_confirmation: true,
-          consequence: "Pays",
         },
         "Error: gone\nTake a new snapshot.",
         true

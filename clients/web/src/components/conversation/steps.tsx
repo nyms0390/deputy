@@ -37,6 +37,7 @@ import {
   XCircleIcon,
 } from "@/components/icons"
 import { Markdown } from "@/components/markdown/markdown"
+import { howPassed } from "@/lib/unattended"
 import { ScreenshotPeek } from "@/components/screenshot-viewer"
 
 /** The structured reason an action was held back, or null for one that ran or failed. */
@@ -154,7 +155,19 @@ export function StepLine({
       : waiting
         ? HandIcon
         : Icon
-  const details = [asked, skipped, error].filter(Boolean)
+  // How the runtime let it through, or why it did not run with nobody watching (its action's `gate`).
+  const passed = howPassed(
+    step.action?.gate,
+    Boolean(approval?.reviewed),
+    t.run.settled
+  )
+  const held = step.action?.gate?.some((each) => each.how === "held")
+  const details = [
+    asked,
+    ...passed,
+    held && passed.length > 0 ? null : skipped,
+    error,
+  ].filter(Boolean)
   // A step with nothing more to show does not open.
   const opens =
     details.length > 0 ||

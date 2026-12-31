@@ -6,7 +6,7 @@ import {
   type DesktopStatus,
   type RunEvent,
 } from "@/lib/api"
-import records from "../../../../runtime/tests/fixtures/events-v7.json"
+import records from "../../../../runtime/tests/fixtures/events-v8.json"
 import { applyEventBatch, type EventState } from "@/lib/events"
 import { mergeSession, sameLogs, type SessionLog } from "@/lib/logs"
 import { buildThread, runningTask } from "@/lib/thread"

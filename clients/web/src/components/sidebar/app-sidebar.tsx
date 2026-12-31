@@ -77,6 +77,7 @@ import {
 import { SearchDialog } from "@/components/search-dialog"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { ProjectMemoryDialog } from "@/components/memory/project-memory"
+import { ProjectAllowDialog } from "@/components/sidebar/project-allow"
 import { ConversationItem } from "@/components/sidebar/conversation-item"
 import { UserAvatar } from "@/components/sidebar/user-avatar"
 import { NewProjectRow, ProjectGroup } from "@/components/sidebar/projects"
@@ -781,6 +782,7 @@ export function AppSidebar({
       <SettingsDialog status={status} offline={offline} />
       {/* A project's rules, from its menu or a line in the conversation; outside the sheet, as the settings are. */}
       <ProjectMemoryDialog names={names} />
+      <ProjectAllowDialog names={names} />
       {/* Outside it too: in its sheet on a phone they would be dialogs within a dialog, which draw no backdrop of their
           own and leave a press outside them to the sheet. */}
       <CreateProjectDialog

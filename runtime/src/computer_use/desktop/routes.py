@@ -257,8 +257,9 @@ def desktop_routes(
         return JSONResponse({"type": "answer", "sdp": answer})
 
     async def approve(request: Request) -> JSONResponse:
-        """Approves or rejects the step awaiting approval, with an optional note. A takeover (…/control) answers it
-        too."""
+        """Approves or rejects the step awaiting approval, with an optional note. An approval with "always" also
+        keeps the entry the step came with in the asker's allow list ("user", or true), or in that of the run's
+        project ("project"). A takeover (…/control) answers it too."""
         desktop = await connected(request, acting=True)
         data = await body(request)
         id, decision, note = data.get("id"), data.get("decision"), data.get("message", "")
@@ -269,10 +270,21 @@ def desktop_routes(
             raise HTTPException(400, f"message must be text of at most {MAX_NOTE} characters")
         if by not in ANSWERED_FROM:
             raise HTTPException(400, f"by must be one of {', '.join(ANSWERED_FROM)}")
+        given = data.get("always")
+        always = "user" if given is True else "" if given is None or given is False else given
+        if always not in ("", "user", "project") or always and decision != "approve":
+            raise HTTPException(400, 'always goes with an approval, and is true, "user" or "project"')
         pending = await awaiting(request, desktop)
-        if pending is None or pending.id != id or not desktop.approvals.decide(id, decision, note.strip(), by):
+        if pending is None or pending.id != id:
             return JSONResponse({"error": "this step is not awaiting approval"}, 409)
-        return JSONResponse({"id": id, "decision": decision})
+        if always and pending.entry is None:
+            raise HTTPException(400, "this step has no entry to keep")
+        if always and always not in pending.keeps:  # a run in no project has no project's list
+            raise HTTPException(400, f'this run cannot keep the entry in "{always}": it can in '
+                                     f'{" or ".join(pending.keeps) or "no list"}')
+        if not desktop.approvals.decide(id, decision, note.strip(), by, always):
+            return JSONResponse({"error": "this step is not awaiting approval"}, 409)
+        return JSONResponse({"id": id, "decision": decision, **({"always": always} if always else {})})
 
     async def set_control(request: Request) -> JSONResponse:
         desktop = await connected(request, acting=True)

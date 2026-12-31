@@ -1,4 +1,10 @@
-import type { Approvals, Choice, MemoryChoice, RunChoices, Status } from "@/lib/api"
+import type {
+  Approvals,
+  Choice,
+  MemoryChoice,
+  RunChoices,
+  Status,
+} from "@/lib/api"
 import { EFFORTS } from "@/lib/efforts"
 import { store } from "@/lib/store"
 
@@ -39,7 +45,8 @@ function load(): RunChoices {
     const parsed: unknown = JSON.parse(localStorage.getItem(AGENTS_KEY) ?? "{}")
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
       agents = parsed as Chosen
-    if (localStorage.getItem(APPROVALS_KEY) === "auto") approvals = "auto"
+    // "auto", kept by an earlier page, is "ask" now: both were one way of being asked.
+    if (localStorage.getItem(APPROVALS_KEY) === "report") approvals = "report"
     memory.learn = localStorage.getItem(LEARN_KEY) !== "off"
     memory.use = localStorage.getItem(USE_KEY) !== "off"
     commands = localStorage.getItem(COMMANDS_KEY) !== "off"
@@ -57,7 +64,8 @@ function save(next: RunChoices) {
     if (Object.keys(next.agents).length)
       localStorage.setItem(AGENTS_KEY, JSON.stringify(next.agents))
     else localStorage.removeItem(AGENTS_KEY)
-    if (next.approvals === "auto") localStorage.setItem(APPROVALS_KEY, "auto")
+    if (next.approvals === "report")
+      localStorage.setItem(APPROVALS_KEY, "report")
     else localStorage.removeItem(APPROVALS_KEY)
     for (const [key, on] of [
       [LEARN_KEY, next.memory.learn],

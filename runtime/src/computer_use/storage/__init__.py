@@ -15,7 +15,7 @@ from typing import Protocol
 
 from computer_use.files import FileStore, run_key
 
-FORMAT = 7
+FORMAT = 8
 # The tag of the main agent's events; a subagent's are untagged.
 MAIN = "main"
 # Hits a search lists at a time.

@@ -14,6 +14,7 @@ import { describeAction, formatDuration } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import type { Messages } from "@/locales/zh-Hant"
 import type { Remembered } from "@/lib/memory"
+import { heldSteps, type HeldStep } from "@/lib/unattended"
 
 export type Step = {
   key: string
@@ -167,6 +168,9 @@ export type Thread = {
   // In the order to show them: each where it happened, a task where it was handed over, done or not.
   items: Item[]
   end: EndEvent | null
+  // A run nobody watched (its start says so), and the steps it did not run for that, in the order they came up.
+  unattended: boolean
+  held: HeldStep[]
   started: number | null
   sent: number | null // when what began it was sent
   last: number | null
@@ -268,6 +272,10 @@ export function buildThread(events: RunEvent[], messages = t()): Thread {
     attachments: [],
     items: [],
     end: null,
+    unattended: events.some(
+      (event) => event.type === "start" && event.approvals === "report"
+    ),
+    held: heldSteps(events),
     started: events[0]?.time ?? null,
     sent: null,
     last: events.at(-1)?.time ?? null,

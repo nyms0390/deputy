@@ -153,7 +153,7 @@ def task_steps(events: Iterable[dict]) -> list[Step]:
     run died mid-action) is left out: whether it happened shows on the next screenshot. A screen the agent was given
     apart from a result, such as the one after its browser calls, belongs to the step before it."""
     steps = [Step("The task began.", "The task began.")]
-    thought, reviewed, declined, held = "", set(), {}, {}
+    thought, passed, declined, held = "", {}, {}, {}
     for event in events:
         if event.get("agent") == MAIN:
             continue
@@ -165,8 +165,12 @@ def task_steps(events: Iterable[dict]) -> list[Step]:
             steps[-1].screens += [block["file"] for block in blocks if is_screenshot(block) and "file" in block]
         elif event["type"] == "decision" and event.get("outcome") == "held":
             held[event["id"]] = " ".join((event.get("note") or "").split())
-        elif event["type"] == "decision" and event.get("by") == "auto":
-            reviewed.add(event["id"])
+        elif event["type"] == "decision" and event.get("outcome") == "approved":
+            # A step that waited for someone: the user's approval of any part of a batch is what the line says.
+            if event.get("by") != "auto":
+                passed[event["id"]] = "the user approved it"
+            else:
+                passed.setdefault(event["id"], "the reviewer let it through")
         elif event["type"] == "decision" and event.get("outcome") == "declined":
             declined[event["id"]] = " ".join((event.get("note") or "").split())
         elif event["type"] == "note" and event.get("code") == "controlReturned":
@@ -174,10 +178,7 @@ def task_steps(events: Iterable[dict]) -> list[Step]:
             steps.append(Step(had, had))
         elif event["type"] == "action":
             args = json.dumps(shown_args(event["args"]), ensure_ascii=False)
-            asked = ""
-            if event["args"].get("needs_confirmation") is True and event.get("id") not in held:
-                who = "auto review let it through" if event.get("id") in reviewed else "asked the user to approve"
-                asked = f" ({who}: {event['args'].get('consequence')})"
+            asked = f" ({passed[event['id']]})" if event.get("id") in passed and event.get("id") not in held else ""
             result = event["result"] or ""
             if event["tool"] == "computer_batch":
                 # A batch can stop partway: keep every reported step and the unsent suffix.
@@ -189,7 +190,7 @@ def task_steps(events: Iterable[dict]) -> list[Step]:
                 outcome = "the user declined it" + (f", saying: {note}" if note else ", saying nothing")
             elif event.get("id") in held:
                 why = held[event["id"]]
-                outcome = "not run: auto review held it back" + (f", saying: {why}" if why else "")
+                outcome = "not run: the runtime held it back" + (f", saying: {why}" if why else "")
             else:
                 outcome = result.split("\n", 1)[0][:200]
             said = f"{thought} -> " if thought else ""

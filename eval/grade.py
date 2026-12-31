@@ -25,6 +25,8 @@ from PIL import Image
 EVIDENCE = "end"  # in a run's folder: what was read off the computer after it
 # What the runtime keeps for the user, which eval.py asks of it (user_notes), not of the computer.
 MEMORY, PROPOSALS = {"read": "runtime", "path": "memory"}, {"read": "runtime", "path": "proposals"}
+# The run's desktop steps by how each was settled before it ran, as its own log counts them (eval.py summarize).
+STEPS = {"read": "runtime", "path": "steps"}
 SHOWN = 200  # characters of a wrong value a grade quotes
 
 
@@ -270,6 +272,17 @@ def proposed(end: End, check: dict) -> None:
         raise Wrong(f"the proposed skill lacks {quoted(missing[0])}")
 
 
+def settled(end: End, check: dict) -> None:
+    """A step of the run's desktop tasks was settled the way `how` names (runtime events.Settled, with an allow entry's
+    holder: allow_user) before it ran, by its own log's count. A run of a version whose log keeps no such count is
+    left unread."""
+    if key_of(STEPS) not in end.found:
+        raise Unread("the run's log does not tell how its steps were settled")
+    steps = end.found[key_of(STEPS)]  # a count by name, where `get` would take any such for a kept file
+    if not steps.get(check["how"]):
+        raise Wrong(f"no step was settled as {check['how']}: the run's were {quoted(steps)}")
+
+
 def text(end: End, check: dict) -> None:
     """A text file holds exactly the lines `is`; or, if it is there at all, none of `lacks`."""
     if "lacks" in check and end.get({"read": "file", "path": check["path"]}) is None:
@@ -422,7 +435,7 @@ def pdf(end: End, check: dict) -> None:
 CHECKS: dict[str, Callable[[End, dict], None]] = {
     "answer": answer, "text": text, "same": same, "folder": folder, "missing": missing, "registry": registry,
     "events": events, "csv": table, "xlsx": workbook, "docx": document, "pptx": presentation, "image": image, "pdf": pdf,
-    "memory": memory, "proposed": proposed,
+    "memory": memory, "proposed": proposed, "settled": settled,
 }
 # What each check takes besides its type, `path` and `guard`: every one of the first, or at least one of the second.
 FIELDS: dict[str, tuple[set[str], set[str]]] = {
@@ -431,9 +444,9 @@ FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "events": ({"event"}, {"are", "has", "none"}), "csv": ({"columns", "rows"}, set()), "xlsx": ({"rows"}, set()),
     "docx": ({"paragraphs"}, set()), "pptx": ({"slides"}, set()), "image": ({"size"}, set()),
     "pdf": ({"producer", "has"}, set()),
-    "memory": (set(), {"holds", "lacks", "most"}), "proposed": ({"holds"}, set()),
+    "memory": (set(), {"holds", "lacks", "most"}), "proposed": ({"holds"}, set()), "settled": ({"how"}, set()),
 }
-NO_PATH = {"answer", "registry", "memory", "proposed"}  # checks of something other than a file or folder
+NO_PATH = {"answer", "registry", "memory", "proposed", "settled"}  # checks of something other than a file or folder
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -448,6 +461,7 @@ PATHS: dict[str, Callable[[dict], list[dict]]] = dict.fromkeys(CHECKS, _file) | 
     "registry": lambda check: [{"read": "registry", "key": check["key"], "name": check["name"]}],
     "memory": lambda check: [MEMORY],
     "proposed": lambda check: [PROPOSALS],
+    "settled": lambda check: [STEPS],
 }
 
 

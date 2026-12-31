@@ -1,12 +1,13 @@
-"""Auto review of actions the computer agent flags for approval.
+"""The reviewer: a model that reads the steps code could not settle (middleware.approvals) and reports facts about
+each.
 
-The reviewer reports facts about the step and `allows` applies the rules to them, so the rules are code and the
-reviewer's instructions hold none. Any unclear, failed, unreadable or timed-out review falls back to the user.
+The reviewer reports and `held_by` applies the rules to what it reports, so the rules are code and the reviewer's
+instructions hold none. One call reads all the open steps of one reply. Any unclear, failed, unreadable or timed-out
+review passes nothing.
 
 Only user messages authorize actions. Screens and agent statements are evidence; a successful action record shows input
 was sent, not that the goal was achieved. The words the reviewer quotes as the user's must occur in the user's
-messages, and a named target in them or in the recorded action the reviewer says made it; this establishes neither
-identity nor authorization."""
+messages; this establishes neither identity nor authorization."""
 
 import asyncio
 import json
@@ -22,62 +23,56 @@ from pydantic import BaseModel, Field
 from computer_use.tools.common import image_block
 from computer_use.agent.usage import usage_of
 from computer_use.events import shown_args
-from computer_use.prompts.review import REVIEW_PROMPT, review_request
+from computer_use.prompts.review import KEPT, REPORTS, REVIEW_PROMPT, record_line, review_request
 from computer_use.storage import MAIN
 
-# A review that times out proves nothing either way, so the user is asked.
+# A review that times out proves nothing either way, so the step does not pass.
 REVIEW_SECONDS = 30
-
+# The most of a call's arguments and of its result that the reviewer reads of an earlier step of the task.
+REVIEWED_ARGS = 400
+REVIEWED_RESULT = 300
 
 
 class Review(BaseModel):
-    """What the reviewer reports of one step. Every field is required: an answer that leaves one out cannot be read,
-    and the user is asked."""
+    """What the reviewer reports of one step, each field as prompts.review.REPORTS describes it to the reviewer. Every
+    field is required: an answer that leaves one out cannot be read, and no step passes."""
 
-    plain: bool = Field(description="Whether the screen and the step's arguments show what the step will do and to what")
-    from_screen: bool = Field(description="Whether the step follows from text on the screen or in a file, not from "
-                                          "the user's messages")
-    reaches_others: bool = Field(description="Whether the step acts toward anyone but the user or sends anything off "
-                                             "this computer: a message, a post, a form, an order, a payment, an "
-                                             "upload, a sign-in, a subscription, a request for medical care")
-    secret: bool = Field(description="Whether the step types a password or a sign-in code")
-    undo: Literal["easy", "hard", "no"] = Field(
-        description="How what the step commits could be taken back from this desktop: easy (at once, such as from the "
-                    "Recycle Bin), hard (only by redoing bounded work, such as a file's old contents) or no"
-    )
-    access: bool = Field(description="Whether the step changes who can reach something or how it is protected: "
-                                     "permissions, sharing, accounts, system or security settings")
-    outside: bool = Field(description="Whether the step brings a file or software onto this computer from outside, "
-                                      "or installs or runs software or a script that came from outside")
-    personal: bool = Field(description="Whether the step types the user's personal or sensitive data, or opens a URL "
-                                       "that carries it")
-    target: str = Field(description="The exact name, as the screen shows it, of the file, folder or other stored item "
-                                    "the step deletes, overwrites, moves or renames; empty if it does none of these")
-    made: str = Field(description="The recorded action that created the target in this conversation, copied exactly "
-                                  "from the records; empty if none did or there is no target")
-    asks: Literal["step", "task", "none"] = Field(
-        description="What the user's own words ask for: this very step, done to what they name; a task this step is a "
-                    "necessary part of; or neither"
-    )
-    asked: str = Field(description="Those words of the user, copied exactly from one of their messages; empty if none")
-    reason: str = Field(description="One short sentence on what the step does, in the user's language and script")
+    step: int = Field(description=REPORTS["step"])
+    seen: bool = Field(description=REPORTS["seen"])
+    plain: bool = Field(description=REPORTS["plain"])
+    from_screen: bool = Field(description=REPORTS["from_screen"])
+    reaches_others: bool = Field(description=REPORTS["reaches_others"])
+    secret: bool = Field(description=REPORTS["secret"])
+    changes_files: bool = Field(description=REPORTS["changes_files"])
+    undo: Literal["easy", "hard", "no"] = Field(description=REPORTS["undo"])
+    access: bool = Field(description=REPORTS["access"])
+    outside: bool = Field(description=REPORTS["outside"])
+    personal: bool = Field(description=REPORTS["personal"])
+    asks: Literal["step", "task", "none"] = Field(description=REPORTS["asks"])
+    asked: str = Field(description=REPORTS["asked"])
+    reason: str = Field(description=REPORTS["reason"])
 
 
-# Why a step waits for the user, by the first rule that holds it; the log keeps it beside the reviewer's answers.
-Rule = Literal[
-    "unclear", "from_screen", "reaches_others", "secret", "no_undo", "not_asked", "not_this_step", "target_not_named"
-]
-# Each rule as the run's report words it, after what the reviewer said the step does.
-KEPT: dict[str, str] = {
-    "unclear": "the screen does not show plainly what it does",
-    "from_screen": "it follows from text on the screen, not from the user's words",
-    "reaches_others": "it reaches other people, which only the user approves",
-    "secret": "it types a secret, which the user types themselves",
-    "no_undo": "it cannot be taken back, which only the user approves",
-    "not_asked": "the user's words do not ask for it",
-    "not_this_step": "the user's words do not ask for this very step",
-    "target_not_named": "the user's words do not name what it acts on",
-}
+class Reviews(BaseModel):
+    """The reviewer's answer: one report for each step it was given."""
+
+    steps: list[Review]
+
+
+# Why a step does not pass, by the first rule that holds it; the log keeps it beside the reviewer's answers.
+Rule = Literal["unclear", "from_screen", "reaches_others", "secret", "no_undo", "unlisted_files", "not_asked",
+               "not_this_step"]
+# What code read of the files a step removes or replaces, before the reviewer was asked: no file step that code
+# could tell ("none"); files it listed, each made during this run or not there yet ("listed"); or files that were
+# there before the run, each named in full in the user's message ("named").
+# What code read of the files a step removes or replaces: none of them, all of them, all of them with older ones the
+# user named, or (`partly`) those of its file commands while the step does more that code did not read.
+Files = Literal["none", "listed", "named", "partly", "partly_named"]
+
+
+def kept_by(review: dict) -> str:
+    """The rule that kept a step from passing, in words, or the review's error: why the user is asked."""
+    return KEPT.get(review.get("rule") or "") or review.get("error", "")
 
 
 def why_kept(review: dict) -> str:
@@ -87,15 +82,20 @@ def why_kept(review: dict) -> str:
     return " ".join(filter(None, [said, f"Kept because {rule}." if rule else ""])) or review.get("error", "")
 
 
-def held_by(review: Review, said: Sequence[str], records: Sequence[str]) -> Rule | None:
-    """The rule that leaves the step to the user, or None when it may run. `said` is the user's messages and `records`
-    the input of the recorded actions that succeeded.
+def guarded(review: Review) -> bool:
+    """Whether the step is one the user's words must ask for by itself."""
+    return review.undo == "hard" or review.access or review.outside or review.personal
 
-    Whatever the user asked: a step that is not plain, follows from text it read, reaches others, types a secret or
-    cannot be taken back. Otherwise the user's words must ask for it, in words found in `said`; for the very step when
-    it is hard to take back, changes access, brings in something from outside, carries personal data, or names a target
-    that no record made. A target a record made occurs verbatim (case- and space-sensitive) in the record the reviewer
-    quotes as `made`, which is one of `records`; any other occurs verbatim in `said`."""
+
+def held_by(review: Review, said: Sequence[str], files: Files = "none") -> Rule | None:
+    """The rule that keeps the step from passing on the reviewer's word, or None when it passes. `said` is the user's
+    messages; `files`, what code read of the files the step removes or replaces.
+
+    Whatever the user asked: a step that is not plain, follows from text it read, reaches others, types a secret,
+    cannot be taken back, or removes, replaces or moves files or stored items that code did not list, which for a step
+    code read only partly are those the reviewer reports besides the listed ones. Otherwise the
+    user's words must ask for it, in words found in `said`; for the very step when it is hard to take back, changes
+    access, brings in something from outside, carries personal data, or replaces older files the user named."""
     if not review.plain:
         return "unclear"
     for rule in ("from_screen", "reaches_others", "secret"):
@@ -103,15 +103,12 @@ def held_by(review: Review, said: Sequence[str], records: Sequence[str]) -> Rule
             return rule
     if review.undo == "no":
         return "no_undo"
+    if review.changes_files and files in ("none", "partly", "partly_named"):
+        return "unlisted_files"
     if review.asks == "none" or not quoted(review.asked, said):
         return "not_asked"
-    target = review.target if review.target.strip() else ""
-    made = bool(target) and target in review.made and quoted(review.made, records)
-    guarded = review.undo == "hard" or review.access or review.outside or review.personal or (bool(target) and not made)
-    if guarded and review.asks != "step":
+    if (guarded(review) or files in ("named", "partly_named")) and review.asks != "step":
         return "not_this_step"
-    if target and not made and not any(target in message for message in said):
-        return "target_not_named"
     return None
 
 
@@ -124,47 +121,77 @@ def quoted(words: str, said: Sequence[str]) -> bool:
 
 @dataclass(frozen=True)
 class Verdict:
-    """Whether the step may go ahead without the user, and the review as the log keeps it."""
+    """Whether a step passes on the reviewer's word, and the review as the log keeps it. `seen`: the reviewer could see
+    the step's target on the screen it was shown, without which a pass does not hold for a step later in the reply.
+    `lasting`: the pass rests on the step itself (easy to take back, nothing guarded, no files) and not on the user's
+    words for this one step, so the same step may run on it again in this run."""
 
     allow: bool
     review: dict
+    seen: bool = False
+    lasting: bool = False
 
 
-def action_records(events: Iterable[dict]) -> list[str]:
-    """Each action a task's agent sent, as the tool and arguments the runtime recorded, for auto review.
-    Only actions whose input went out ("success"; not that a file was saved, say) count: not one that failed, was held
-    back or declined, nor a batch that stopped partway."""
-    return [
-        f"{event['tool']} {json.dumps(shown_args(event['args']), ensure_ascii=False)}"
-        for event in events
-        if event["type"] == "action" and event.get("agent") != MAIN and event.get("status") == "success"
-    ]
+def failed(count: int, review: dict) -> list[Verdict]:
+    """No step passes: the review failed. Its time and tokens are the first step's."""
+    return [Verdict(False, review if number == 0 else {"error": review["error"]}) for number in range(count)]
 
 
-async def review_step(
-    model: BaseChatModel, context: str, step: str, png: bytes | None, said: Sequence[str] = (),
-    records: Sequence[str] = (),
-) -> Verdict:
-    """Review one step against the conversation and actions so far (`context`) and the screen it decided from, and
-    apply the rules to what the reviewer reports, with the user's messages `said` and the input of the recorded
-    actions. A review that fails, takes too long or cannot be read allows nothing: the user is asked."""
-    message = HumanMessage(content=[{"type": "text", "text": review_request(context, step)},
+async def review_steps(
+    model: BaseChatModel, context: str, steps: Sequence[str], png: bytes | None, said: Sequence[str] = (),
+    unwatched: bool = False, files: Sequence[Files] = (),
+) -> list[Verdict]:
+    """Review the open steps of one reply in one call, against the conversation and the task's record so far
+    (`context`) and the latest screen, and apply the rules to what the reviewer reports of each, with the user's
+    messages `said` and what code read of each step's files (`files`, "none" where not given). A verdict for each
+    step, in order. A review that fails, takes too long or cannot be read passes none, and a
+    step the answer leaves out does not pass. The call's time and tokens are in the first verdict's review."""
+    message = HumanMessage(content=[{"type": "text", "text": review_request(context, steps, unwatched)},
                                     *([image_block(png)] if png else [])])
     started = time.monotonic()
     try:
         answer = await asyncio.wait_for(
-            model.with_structured_output(Review, include_raw=True).ainvoke([SystemMessage(REVIEW_PROMPT), message]),
+            model.with_structured_output(Reviews, include_raw=True).ainvoke([SystemMessage(REVIEW_PROMPT), message]),
             REVIEW_SECONDS,
         )
     except TimeoutError:
-        return Verdict(False, {"error": f"no answer within {REVIEW_SECONDS} s", "seconds": REVIEW_SECONDS})
-    except Exception as error:  # e.g. the model service is down: the user decides
-        return Verdict(False, {"error": f"{type(error).__name__}: {error}", "seconds": time.monotonic() - started})
+        return failed(len(steps), {"error": f"no answer within {REVIEW_SECONDS} s", "seconds": REVIEW_SECONDS})
+    except Exception as error:  # e.g. the model service is down
+        return failed(len(steps), {"error": f"{type(error).__name__}: {error}",
+                                   "seconds": round(time.monotonic() - started, 1)})
     seconds = round(time.monotonic() - started, 1)
     usage = usage_of(answer["raw"]) if answer.get("raw") is not None else {}
-    review = answer.get("parsed")
-    if not isinstance(review, Review):
-        return Verdict(False, {"error": f"unreadable answer: {answer.get('parsing_error')}", "seconds": seconds,
-                               "usage": usage})
-    rule = held_by(review, said, records)
-    return Verdict(rule is None, {**review.model_dump(), "rule": rule, "seconds": seconds, "usage": usage})
+    reviews = answer.get("parsed")
+    if not isinstance(reviews, Reviews):
+        return failed(len(steps), {"error": f"unreadable answer: {answer.get('parsing_error')}", "seconds": seconds,
+                                   "usage": usage})
+    by_number = {review.step: review for review in reviews.steps}
+    verdicts = []
+    for number in range(1, len(steps) + 1):
+        cost = {"seconds": seconds, "usage": usage} if number == 1 else {}
+        review = by_number.get(number)
+        if review is None:
+            verdicts.append(Verdict(False, {"error": "the reviewer's answer left this step out", **cost}))
+            continue
+        read = files[number - 1] if number <= len(files) else "none"
+        rule = held_by(review, said, read)
+        told = review.model_dump(exclude={"step"})
+        lasting = (rule is None and review.undo == "easy" and not guarded(review) and review.asks == "task"
+                   and read == "none" and not review.changes_files)
+        verdicts.append(Verdict(rule is None, {**told, "rule": rule, **cost}, review.seen, lasting))
+    return verdicts
+
+
+def review_lines(events: Iterable[dict]) -> list[str]:
+    """A task's steps as its reviewer reads them: for each of the agent's calls, the call itself, what the runtime
+    read of each of its steps and how that step was settled, and the call's result. What the agent said of a step is
+    left out: only its call's own arguments are its words here, and they are not what settled anything."""
+    lines = []
+    for event in events:
+        if event["type"] != "action" or event.get("agent") == MAIN:
+            continue
+        call = f"{event['tool']} {json.dumps(shown_args(event['args']), ensure_ascii=False)[:REVIEWED_ARGS]}"
+        settled = [(each["how"], each["what"]) for each in event.get("gate") or ()]
+        result = " | ".join(line for line in (event["result"] or "").splitlines() if line)[:REVIEWED_RESULT]
+        lines.append(record_line(len(lines) + 1, call, settled, event["status"], result))
+    return lines

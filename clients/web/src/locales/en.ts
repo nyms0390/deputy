@@ -203,9 +203,67 @@ export const en: Messages = {
         on
           ? `Allow the agent, on ${on}, to: ${consequence}?`
           : `Allow the agent to: ${consequence}?`,
-      approve: "Allow",
+      approve: "Allow once",
       decline: "Decline",
       placeholder: "Or tell the agent what to do instead",
+      fact: (consequence, on) =>
+        on ? `On ${on}: ${consequence}` : consequence,
+      reviewed: (said) => `Auto review: ${said}`,
+      plain: "This step needs your OK before it runs.",
+      olderFiles: (older, count) =>
+        count === 1
+          ? "This file is older than this task, and your message doesn’t name it."
+          : `${older} of these ${count} files are older than this task, and your message doesn’t name them.`,
+      unlisted:
+        "The computer could not list which files this step removes or replaces.",
+      always: "Always allow…",
+      alwaysConfirm: "Always allow",
+      back: "Back",
+      saveTo: "Save to",
+      holder: {
+        user: "Your allow list",
+        project: "This project’s allow list",
+      },
+      saved: {
+        user: "Added to your allow list",
+        project: "Added to this project’s allow list",
+      },
+      already: {
+        user: "Already on your allow list",
+        project: "Already on this project’s allow list",
+      },
+      undo: "Undo",
+      undoFailed: "Couldn’t remove the entry from the allow list",
+      files: {
+        older: (count) => `Older than this task · ${count}`,
+        made: (count) => `Made in this task · ${count}`,
+        olderAtLeast: (count) => `Older than this task · at least ${count}`,
+        madeAtLeast: (count) => `Made in this task · at least ${count}`,
+        more: (count) =>
+          count === 1
+            ? "and 1 more file, not listed by name"
+            : `and ${count} more files, not listed by name`,
+        listedFor: "Listed by the computer for",
+      },
+      entry: {
+        title: "Always allow, without asking",
+        clickOn: "Click on",
+        element: (role, name) => `${role} “${name}”`,
+        window: "Window",
+        program: "Program",
+        commands: (count) => (count === 1 ? "Command" : "Commands"),
+        runIn: "Run in",
+        site: "Site",
+        copyInto: "Copy into",
+        clickNote:
+          "A click that matches all three runs without asking, in every task of yours.",
+        commandNote: (count) =>
+          count === 1
+            ? "Any command made of only this one, run in this folder, runs without asking, whatever files and targets it names: later runs are not listed first, older files included."
+            : "Any command made of only these, run in this folder, runs without asking, whatever files and targets it names.",
+        siteNote: "Every browser step on this site runs without asking.",
+        copyNote: "Files copied into this folder are copied without asking.",
+      },
     },
     takeover: {
       ask: (reason, on) =>
@@ -408,9 +466,8 @@ export const en: Messages = {
         "Not run: the screen changed, so the agent decides again from the new screen",
       disconnected: "Not run: the desktop is disconnected",
       declined: "Not run: you declined this step",
+      heldBack: "Not run: nobody was watching to approve it",
       tookControl: "Not run: you took this step over",
-      batched: "Not run: a step that needs approval goes on its own",
-      unexplained: "Not run: it didn't say what this step would do",
       desktopBusy: "Not run: another conversation is using the desktop",
       taskLimit: "Not run: the same work goes to the computer twice at most",
       computerInUse: "Not run: another task is using the computer",
@@ -439,6 +496,50 @@ export const en: Messages = {
           : "Auto review allowed this step",
       reviewing: "Auto review is checking this step",
       unanswered: "No answer, so this step didn't run",
+    },
+    settled: {
+      user: (what) =>
+        what
+          ? `You always allow this: ${what.charAt(0).toLowerCase()}${what.slice(1)}`
+          : "On your allow list",
+      project: "Allowed by this project’s allow list",
+      deployment: "Allowed by this deployment’s allow list",
+      file: "Changed only files this task made, or files you named",
+      reused: "Same step as one auto review allowed earlier in this task",
+      held: "Not run: nobody was watching to approve it",
+      heldReviewed:
+        "Not run: auto review did not pass it, and nobody was watching",
+    },
+    unattended: {
+      title: (count) =>
+        count === 1 ? "1 step was not run" : `${count} steps were not run`,
+      nobody: "Nobody was watching, so nobody was asked",
+      reviewed: (said) => `Auto review: ${said}`,
+      always: "Always allow…",
+      addTo: "Your allow list",
+      files: (count) => (count === 1 ? "1 file" : `${count} files`),
+      ran: (ran, looked, acted, approved) =>
+        `${ran === 1 ? "1 step ran" : `${ran} steps ran`}, ${
+          approved === 0
+            ? "none seen by a person"
+            : `${approved} approved by a person`
+        }: ${looked} only looked or read, ${acted} acted`,
+      rows: {
+        safe: "Only looked, selected or read",
+        safeNote: "built-in safe list",
+        file: "Changed files this task made, or files you named",
+        allow: "On an allow list",
+        allowBy: {
+          user: (count) => `yours ${count}`,
+          project: (count) => `this project ${count}`,
+          deployment: (count) => `this deployment ${count}`,
+        },
+        join: ", ",
+        review: "Passed by auto review",
+        reused: "Same step as one auto review passed earlier",
+        asked: "Asked a person",
+        held: "Not run",
+      },
     },
     enlarge: (label) => `Enlarge: ${label}`,
     agentAsks: "The agent needs you to take over",
@@ -711,15 +812,101 @@ export const en: Messages = {
     deleteMemory: "Delete",
     saveMemory: "Save",
     permissions: "Permissions",
-    approvals: "Risky actions",
+    approvals: "Approvals",
     approvalModes: {
       ask: {
-        label: "Ask me every time",
-        description: "Wait for my approval each time",
+        label: "Ask me",
+        description:
+          "Safe steps and steps on an allow list run. AI reviews the rest and asks me only when needed",
       },
-      auto: {
-        label: "Auto review",
-        description: "AI reviews first and asks me only when needed",
+      report: {
+        label: "Don’t ask, report",
+        description:
+          "For tasks nobody watches. A step that doesn’t pass isn’t run, and is listed when the task ends",
+      },
+    },
+    unattended: "Unattended",
+    allow: {
+      title: "Allow list",
+      note: "A step that matches an entry runs without asking, in every task of yours. “Always allow” on an approval adds one.",
+      askTitle: "Always ask",
+      askNote:
+        "A step that matches is never run unseen, whatever an allow list says. In a task nobody watches it isn’t run.",
+      add: "Add",
+      addEntry: "Add an entry",
+      remove: "Remove",
+      empty: "No entries yet",
+      loadFailed: "Couldn’t load the lists",
+      saveFailed: "Couldn’t save the entry",
+      removeFailed: "Couldn’t remove the entry",
+      deployment: (count) =>
+        count === 1
+          ? "1 more entry is set for everyone on this deployment"
+          : `${count} more entries are set for everyone on this deployment`,
+      addTo: {
+        allow: "Add to your allow list",
+        ask: "Add to your “always ask” list",
+        project: (name) => `Add to the allow list in ${name}`,
+      },
+      removed: {
+        allow: "Removed from your allow list",
+        ask: "Removed from your “always ask” list",
+        project: "Removed from the project’s allow list",
+      },
+      undo: "Undo",
+      projectTitle: (name) => `Allow list in ${name}`,
+      projectNote:
+        "Used only by this project’s tasks. A task nobody watches uses the list as it was when the task started.",
+      projectItem: "Allow list",
+      added: (when) => `Added ${when}`,
+      kind: "Kind",
+      kinds: { command: "Command", click: "Click", site: "Site", copy: "Copy" },
+      line: {
+        click: (role, name, window) =>
+          `Click on ${role} “${name}” in “${window}”`,
+        command: (names, folder) => `Run ${names} in “${folder}”`,
+        site: (site) => `Send to ${site}`,
+        copy: (folder) => `Copy files to “${folder}”`,
+      },
+      under: {
+        command: "Whatever the command names",
+        site: "Buttons and forms on this site, in the browser",
+        copy: "Files already there may be replaced",
+        siteDead: "Not a site’s address, so no step matches it",
+      },
+      problems: {
+        missing: (field) => `Fill in “${field}”`,
+        site: "Enter a site’s address, such as https://example.com",
+      },
+      fields: {
+        names: "Commands",
+        namesHint: "The names PowerShell resolves them to, separated by commas",
+        folder: "Run in",
+        folderHint: "The folder the command works in",
+        program: "Program",
+        window: "Window title",
+        role: "Element",
+        name: "Named",
+        site: "Site",
+        siteHint: "The address with https://: scheme, host and port",
+        copyFolder: "Copy into",
+      },
+      notes: {
+        allow: {
+          command:
+            "A command made of only these names, run in this folder, runs without asking, whatever files and targets it names.",
+          click:
+            "Every field has to match exactly. A click is easier to add from its approval, which fills these in.",
+          site: "Every browser step on this site runs without asking.",
+          copy: "Files copied into this folder are copied without asking.",
+        },
+        ask: {
+          command:
+            "Any command that runs one of these names in this folder or beneath it is asked about first, and so is any program or script run there.",
+          click: "Every field has to match exactly.",
+          site: "Every browser step on this site is asked about first.",
+          copy: "Files copied into this folder are asked about first.",
+        },
       },
     },
   },

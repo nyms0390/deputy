@@ -1,4 +1,5 @@
 import type { AgentUsage, Cost, EndEvent, RunEvent, Tokens } from "@/lib/api"
+import { gateOf } from "@/lib/unattended"
 
 /**
  * One log of a session (agent/session.py): a turn of the main agent or a task it handed over, as its stream has it so
@@ -199,6 +200,8 @@ export function mergeSession(
       cost: costOf(ends.map((end) => end.cost)),
       agents: agentsOf(ends),
       searches: sumOf(ends.map((end) => end.searches)) || undefined,
+      // Its steps by how the runtime settled them: a task's are counted in its own log's end.
+      gate: gateOf(ends),
     })
   return { events, streamed }
 }

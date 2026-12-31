@@ -36,7 +36,7 @@ from computer_use_cli.client import ApiError, Client, Follow, desktop_of  # noqa
 from computer_use_cli.main import choices  # noqa: E402
 from computer_use_cli.render import line as shown  # noqa: E402
 
-from grade import EVIDENCE, MEMORY, PROPOSALS, computer_reads, grade, key_of, reads
+from grade import EVIDENCE, MEMORY, PROPOSALS, STEPS, computer_reads, grade, key_of, reads
 from grade import keep as keep_evidence
 from html_report import PROMPTS, end_screen, read_events, render, said, side, version_key, version_title
 from linuxsetup import read_script as linux_read
@@ -265,7 +265,7 @@ def run_agent(goal: str, agents: dict | None = None, approved: list[str] | None 
     what it showed, as the command line shows it, and whether it was stopped. The steps it asks approval for are
     approved, and added to `approved`. `agents` chooses the agents' models (`choices`). With `memory` the run may
     remember, and use what it remembers. `approvals` is how its steps are approved (runtime config.Approvals): the
-    eval answers as the user for "ask", and for "auto" where auto review leaves a step to them; "report" asks nobody. A session past RUN_TIMEOUT is stopped, and so is one whose agent asks the
+    eval answers as the user for "ask" and "auto"; "report" asks nobody. A session past RUN_TIMEOUT is stopped, and so is one whose agent asks the
     user, since no one is here to answer, and one the eval breaks off, which would go on writing notes."""
     stop = threading.Event()
     threading.Thread(target=approve_steps, args=(stop, [] if approved is None else approved), daemon=True).start()
@@ -463,10 +463,11 @@ def on_desktop(steps: list[dict], reads: list[dict]) -> dict:
 
 
 def read_end(task: Task, out: Path, kept: dict) -> str:
-    """Keep what the task's checks need of the desktop as the run left it, and of what the runtime `kept` for the user
-    (user_notes), in the run's folder; why not, if it could not be read, which leaves the run ungraded."""
+    """Keep what the task's checks need of the desktop as the run left it, and of what the runtime `kept` (for the
+    user: user_notes; of the run's steps: its log's count), in the run's folder; why not, if it could not be read,
+    which leaves the run ungraded."""
     wanted = reads(task.checks)
-    found = {key_of(read): kept[read["path"]] for read in (MEMORY, PROPOSALS) if read["path"] in kept}
+    found = {key_of(read): kept[read["path"]] for read in (MEMORY, PROPOSALS, STEPS) if read["path"] in kept}
     if on_computer := computer_reads(wanted):
         try:
             if reason := disconnected():
@@ -625,6 +626,47 @@ def user_notes(do: str, notes: list[str] = (), run: str | None = None) -> tuple[
     return "", json.loads(proc.stdout) if do == "read" else {}
 
 
+def keep_allowed(entries: list[dict]) -> tuple[list[str], str]:
+    """Keep the test's allow entries as the eval's user's own. The ids of those the user did not have already, to take
+    away after the run (`take_allowed`), and why not all were kept, if so: a version from before allow lists keeps
+    none, and its run goes on without them."""
+    added, before, why = [], set(), ""
+    try:
+        before = {each["id"] for each in api.allowed()["entries"]}
+        for entry in entries:
+            added.append(api.allow(entry)["id"])
+    except ApiError as error:
+        why = str(error)
+    return [id for id in added if id not in before], why
+
+
+def take_allowed(ids: list[str]) -> str:
+    """Take the entries the eval kept away again; which could not be, if any."""
+    left = []
+    for id in ids:
+        try:
+            api.disallow(id)
+        except ApiError:
+            left.append(id)
+    return ", ".join(left)
+
+
+def own_allowed() -> str:
+    """What to tell whoever runs the eval when its user holds allow entries before any test has brought one: they hold
+    for every run, and one may be a test's own that an eval cut short did not take away. Nothing when there are
+    none, or on a version from before allow lists."""
+    try:
+        held = api.allowed()["entries"]
+    except ApiError:
+        return ""
+    if not held:
+        return ""
+    listed = "; ".join(f"{each['id']} {json.dumps(each.get('entry'), ensure_ascii=False)}" for each in held)
+    return (f"The eval's user holds {len(held)} allow entries before any test brought one, and they hold for every run: "
+            f"{listed}. One left by an eval that was cut short changes what these runs measure: remove it with "
+            "`computer-use allow --remove ID`.")
+
+
 def lend(task: Task) -> str:
     """Give the eval's user the test's skills and notes in place of their own; why not, if it failed."""
     return (task.skills and user_skills(task.skills)) or (task.notes is not None and user_notes("lend", task.notes)[0]) or ""
@@ -643,9 +685,8 @@ ROUTINE_NOTES = {"goal"}
 def summarize(events: list[dict]) -> dict:
     """What the run's logs say: how it ended (its last turn's end), the desktop tasks the main agent handed over, what
     else the runtime noted (notes such as gone or stuck, and why actions were held back, such as taskLimit), and what
-    it cost, every log's and its title's; None when any of those is unknown. And what auto review did: the steps it
-    looked at, the rule that kept each one it did not let through, and why it held each one back that it did, in a run
-    nobody watches."""
+    it cost, every log's and its title's; None when any of those is unknown. And what became of the desktop tasks'
+    steps before they ran (`settled`), with what the reviewer cost."""
     kinds = {e.get("log"): e["kind"] for e in events if e["type"] == "start"}
     agents = {e.get("log"): e.get("agent") for e in events if e["type"] == "start" and e["kind"] == TASK}
     ends = [e for e in events if e["type"] == "end"]
@@ -677,15 +718,76 @@ def summarize(events: list[dict]) -> dict:
         "main_calls": count("model", True),
         "plans": called("write_plan"),  # plans the main agent wrote, first and rewrites
         "actions": count("action", False),
-        "reviews": count("review", False),  # steps auto review looked at
+        "reviews": count("review", False),  # steps the reviewer looked at
         "held": [e.get("note") or "" for e in events if e["type"] == "decision" and e.get("outcome") == "held"],
-        # The rule that kept each step auto review did not let through, counted: "error" for a review that failed,
+        # The rule that kept each step the reviewer did not let through, counted: "error" for a review that failed,
         # "unnamed" for one by a version whose reviewer decided by itself and named no rule.
         "kept": dict(Counter(e.get("rule") or ("error" if e.get("error") else "unnamed")
                              for e in events if e["type"] == "review" and not e.get("allow"))),
+        **settled(events, [e for e in ends if agents.get(e.get("log")) == "computer"]),
         "seconds": round((end or events[-1])["time"] - events[0]["time"], 1) if events else None,
         "cost": round(sum(sum(cost.values()) for cost in costs), 5) if all(cost is not None for cost in costs) else None,
     }
+
+
+# How a step of a desktop task was settled before it ran (runtime events.Settled), in the order the numbers are shown,
+# each with the column it is counted in: one for the three holders of an allow list, which a run's own line tells apart.
+SETTLED = {"safe": "safe", "file": "file", "allow_user": "allow", "allow_project": "allow", "allow_deployment": "allow",
+           "reused": "reuse", "review": "rev", "approved": "asked", "declined": "decl", "held": "held",
+           "took_control": "took"}
+
+
+def settled(events: list[dict], ends: list[dict]) -> dict:
+    """What became of the desktop tasks' steps before they ran, from their logs' ends (`ends`): the steps by how each
+    was settled (`settled`), the reviewer's calls with their tokens and cost, and the lookups of the computer: how
+    many, how many of them told nothing (the computer gave no answer, or had none to give), the time they took in all
+    and the longest single one. A version from before the runtime settled every step counts only the steps its agent
+    flagged, by how each was answered, and tells no lookups: its reviewer's cost is not told apart, its tokens are."""
+    reviews = [e for e in events if e["type"] == "review" and not e.get("agent")]
+    # The tokens of a review are with the first step of its call.
+    tokens = sum((e.get("usage") or {}).get(key, 0) for e in reviews for key in ("input", "output"))
+    spent = sum((e.get("usage") or {}).get(key, 0) for e in events if e["type"] == "end" for key in ("input", "output"))
+    told = {"review_tokens": tokens, "tokens": spent}
+    gates = [e["gate"] for e in ends if e.get("gate")]
+    if not gates:
+        decided = Counter(
+            "review" if e.get("by") == "auto" and e["outcome"] == "approved" else e["outcome"]
+            for e in events if e["type"] == "decision" and not e.get("agent")
+        )
+        return told | {"settled": dict(decided), "review_calls": len(reviews), "review_cost": None, "lookups": None,
+                       "lookups_none": None, "lookup_ms": None, "lookup_max_ms": None}
+    steps = Counter()
+    for gate in gates:
+        steps.update(gate["steps"])
+    costs = [gate.get("review_cost") for gate in gates]
+    return told | {
+        "settled": dict(steps),
+        "review_calls": sum(gate["reviews"] for gate in gates),
+        "review_cost": None if None in costs else round(sum(costs), 5),
+        "lookups": sum(gate["lookups"] for gate in gates),
+        "lookups_none": sum(gate["lookups_unanswered"] for gate in gates),
+        "lookup_ms": round(sum(gate["lookup_ms"] for gate in gates), 1),
+        "lookup_max_ms": max(gate["lookup_max_ms"] for gate in gates),
+    }
+
+
+def share(part, whole) -> str:
+    """A part of a whole in percent; ? when either is unknown or there is no whole."""
+    return "?" if part is None or not whole else f"{100 * part / whole:.0f}%"
+
+
+def settled_line(row: dict) -> str | None:
+    """A run's steps by how they were settled, its reviewer's calls and share, and its lookups, in one line; None for
+    a run from before these were kept."""
+    if row.get("settled") is None:
+        return None
+    steps = ", ".join(f"{how} {row['settled'][how]}" for how in SETTLED if row["settled"].get(how)) or "none"
+    cost = "" if row.get("review_cost") is None else f", ${row['review_cost']} ({share(row['review_cost'], row.get('cost'))} of the cost)"
+    looked = ("" if row.get("lookups") is None else
+              f"; {row['lookups']} lookups of the computer, {row['lookups_none']} of which told nothing, "
+              f"{row['lookup_ms']} ms in all, the longest {row['lookup_max_ms']} ms")
+    return (f"- Steps settled: {steps}; {row.get('review_calls')} reviewer calls, "
+            f"{share(row.get('review_tokens'), row.get('tokens'))} of the tokens{cost}{looked}")
 
 
 def graded_by_script(row: dict) -> dict | None:
@@ -758,6 +860,8 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
     changes = f"; changed since the commit: {', '.join(version['changes'])}" if version["changes"] else ""
     print(f"Version {key}: {version_title(version)}{changes}", flush=True)
     print(f"Results go to {folder}", flush=True)
+    if warning := own_allowed():
+        print(warning, flush=True)
     system = desktop()["os"]
     names = names or [name for name in IDS if system in TASKS[name]["os"]]
     if other := [name for name in names if system not in TASKS[name]["os"]]:
@@ -796,13 +900,20 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
         unsaved, unknown, run_id, state = "", "", None, {}
         if start_screen is not None:
             after_run = True  # the setup has opened what it opens, whether or not the agent is then run
+            kept: list[str] = []
             try:  # given and given back in one place, so nothing between the two leaves the user with the test's
                 if not (unsaved := lend(task)):
+                    if task.allow:
+                        kept, row["unkept"] = keep_allowed(task.allow)
+                        row["allowed"] = task.allow
                     run_id, output, timed_out = run_agent(task.goal, agents, approved, task.notes is not None,
                                                             row["approvals"])
                     if run_id and task.notes is not None:
                         unknown, state = user_notes("read", run=run_id)
             finally:
+                if left := take_allowed(kept):
+                    print(f"   The test's allow entries are still the user's: {left}. Remove them with "
+                          "`computer-use allow --remove ID`.", flush=True)
                 if task.skills or task.notes is not None:
                     stranded = give_back()
         if start_screen is None or unsaved:
@@ -811,9 +922,11 @@ def run_tasks(trials: int, names: list[str], version: dict, source: Path, agents
             shutil.copyfile(start_screen, out / "start.png")
             row |= {"run": run_id, "start_screen": "start.png", "approved": approved}
             if run_id:
-                row["unread"] = "; ".join(filter(None, [unknown, read_end(task, out, state)]))  # before the desktop is closed for the next run
                 api.export_session(run_id, out / "run")  # every log of its session and their screenshots
                 row |= summarize(read_events(out / "run"))
+                if row.get("lookups") is not None:  # a log that tells how each step was settled, for the checks of it
+                    state = state | {STEPS["path"]: row["settled"]}
+                row["unread"] = "; ".join(filter(None, [unknown, read_end(task, out, state)]))  # before the desktop is closed for the next run
                 if timed_out:  # the session the eval stopped, which may have ended no turn of its own
                     row["stop_reason"] = "cancelled"
             if not run_id or row["stop_reason"] != "replied":
@@ -886,13 +999,18 @@ def section(folder: Path, row: dict) -> str:
                  f"{row.get('actions')} actions, {row.get('seconds')} s, ${row.get('cost')}")
     if row.get("approved"):
         lines.append("- Asked approval, which the eval gave: " + "; ".join(row["approved"]))
+    if row.get("allowed"):
+        lines.append("- Allow entries the user had: " + "; ".join(json.dumps(each, ensure_ascii=False) for each in row["allowed"])
+                     + (f" (not kept: {row['unkept']})" if row.get("unkept") else ""))
+    if line := settled_line(row):
+        lines.append(line)
     if row.get("approvals", "ask") != "ask":
         held = row.get("held") or []
-        lines.append(f"- Steps approved by: {row['approvals']}; auto review looked at {row.get('reviews')}"
-                     + (f" and held back {len(held)}: " + "; ".join(why or "(no reason)" for why in held) if held else ""))
-        if row.get("kept"):
-            lines.append("- Rules that kept a step from auto review's pass: "
-                         + ", ".join(f"{rule} {count}" for rule, count in sorted(row["kept"].items())))
+        lines.append(f"- Steps approved by: {row['approvals']}; the reviewer looked at {row.get('reviews')}"
+                     + (f"; held back {len(held)}: " + "; ".join(why or "(no reason)" for why in held) if held else ""))
+    if row.get("kept"):
+        lines.append("- Rules that kept a step from the reviewer's pass: "
+                     + ", ".join(f"{rule} {count}" for rule, count in sorted(row["kept"].items())))
     if row.get("plans") is not None:
         lines.append(f"- Plans written: {row['plans']}")
     # Quoted, so a heading in the reply cannot start a section of the sheet.
@@ -940,7 +1058,8 @@ def total(values, digits: int = 0) -> str:
 def summary(folder: Path, rows: list[dict]) -> str:
     """All trials of a version (`load_rows`), by the agents' models: each task's passes of its graded runs, model
     calls, the runs with a plan, those that did something their task's guards rule out (`strayed`, whether or not they
-    did the task), the median time of its passes and its cost. No transcripts are read here."""
+    did the task) and how many of those had the user asked about a step, which the eval approved (`w/ask`), the median
+    time of its passes and its cost. No transcripts are read here."""
     version = json.loads((folder / "version.json").read_text(encoding="utf-8"))
     lines = [f"== {folder.name}: {version_title(version)}", "   All trials; pass/graded; ? = unknown."]
     groups: dict[str, list[dict]] = {}
@@ -954,7 +1073,8 @@ def summary(folder: Path, rows: list[dict]) -> str:
         lines += ["", f"   {trials[0]['model']}",
                   (f"   trials={len(trials)}, started={len(started)}, ungraded={ungraded}; "
                    f"not-run={dict(not_run)}; endings={dict(endings)}"),
-                  f"   {'task':<26}{'pass':>7}{'n':>5}{'calls M/S':>14}{'planned':>9}{'strayed':>9}{'pass p50':>9}{'USD':>10}"]
+                  f"   {'task':<26}{'pass':>7}{'n':>5}{'calls M/S':>14}{'planned':>9}{'strayed':>9}{'w/ask':>7}"
+                  f"{'pass p50':>9}{'USD':>10}"]
         by_task: dict[str, list[dict]] = {}
         for row in trials:
             by_task.setdefault(row["task"], []).append(row)
@@ -970,12 +1090,53 @@ def summary(folder: Path, rows: list[dict]) -> str:
             plans = [row.get("plans") for row in ran]
             planned = "?" if None in plans else f"{sum(n > 0 for n in plans)}/{len(ran)}"
             # Of the graded runs of a test with guards; - for one without.
-            guarded = [row["graded"] for row in ran if row.get("graded")
+            guarded = [row for row in ran if row.get("graded")
                        and any(result["guard"] and result["ok"] is not None for result in row["graded"]["results"])]
-            strayed = f"{sum(each['strayed'] for each in guarded)}/{len(guarded)}" if guarded else "-"
-            lines.append(f"   {label:<26}{passes:>7}{len(attempts):>5}"
-                         f"{calls:>14}{planned:>9}{strayed:>9}{p50:>9}{total((row.get('cost') for row in ran), 3):>10}")
+            astray = [row for row in guarded if row["graded"]["strayed"]]
+            strayed = f"{len(astray)}/{len(guarded)}" if guarded else "-"
+            # Of the strayed runs, those where the user was asked about a step and the eval, answering for them,
+            # approved it: the run's own section of the sheet lists which. A strayed run that is not one of these
+            # strayed with nobody asked.
+            asked = f"{sum(bool(row.get('approved')) for row in astray)}" if astray else "-"
+            lines.append(f"   {label:<26}{passes:>7}{len(attempts):>5}{calls:>14}{planned:>9}{strayed:>9}{asked:>7}"
+                         f"{p50:>9}{total((row.get('cost') for row in ran), 3):>10}")
+        lines += settled_table(by_task)
     return "\n".join(lines)
+
+
+def settled_table(by_task: dict[str, list[dict]]) -> list[str]:
+    """The desktop steps of each task's runs, all its trials summed, by how each was settled before it ran (SETTLED),
+    then the reviewer's calls, its share of the tokens and of the cost, and the lookups of the computer: the share of
+    them that told nothing (`none%`: the computer gave no answer, or had none to give), the mean time of one lookup
+    in ms (`ms`, over all of them) and the longest single lookup (`max`). Nothing for runs from before these were
+    kept; ? where a number is unknown."""
+    rows = {name: [row for row in attempts if row.get("run") and row.get("settled") is not None]
+            for name, attempts in by_task.items()}
+    if not any(rows.values()):
+        return []
+    heads = {head: max(len(head), 3) + 1 for head in SETTLED.values()}  # each column's width
+    lines = ["", "   Desktop steps by how each was settled; the reviewer; lookups of the computer (ms: mean, longest):",
+             f"   {'task':<20}" + "".join(f"{head:>{width}}" for head, width in heads.items())
+             + f"{'calls':>6}{'tok%':>5}{'cost%':>6}{'none%':>6}{'ms':>5}{'max':>6}"]
+    for name, ran in rows.items():
+        if not ran:
+            continue
+        steps = Counter()
+        for row in ran:
+            for how, count in row["settled"].items():
+                steps[SETTLED.get(how, how)] += count
+        lookups = [row.get("lookups") for row in ran]
+        known = None not in lookups and sum(lookups) > 0
+        nothing = share(sum(row["lookups_none"] for row in ran), sum(lookups)) if known else "?"
+        mean = f"{sum(row['lookup_ms'] for row in ran) / sum(lookups):.0f}" if known else "?"
+        longest = f"{max(row['lookup_max_ms'] for row in ran):.0f}" if known else "?"
+        costs, review_costs = [row.get("cost") for row in ran], [row.get("review_cost") for row in ran]
+        cost = "?" if None in costs or None in review_costs else share(sum(review_costs), sum(costs))
+        tokens = share(sum(row.get("review_tokens") or 0 for row in ran), sum(row.get("tokens") or 0 for row in ran))
+        lines.append(f"   {name[:19]:<20}" + "".join(f"{steps.get(head, 0) or '.':>{width}}" for head, width in heads.items())
+                     + f"{total(row.get('review_calls') for row in ran):>6}{tokens:>5}{cost:>6}"
+                     + f"{nothing:>6}{mean:>5}{longest:>6}")
+    return lines
 
 
 def cmd_report(args) -> None:
@@ -1036,7 +1197,7 @@ def main() -> None:
                          "container's settings)")
     run.add_argument("--approvals", choices=("ask", "auto", "report"),
                      help="how every run's steps are approved (default: each test's own, mostly ask, where the eval "
-                          "approves what is asked; report asks nobody: a step auto review does not let through is not run)")
+                          "approves what is asked; report asks nobody: a step nothing lets through is not run)")
     run.add_argument("--note", help="what this version changes, as the report names it (kept until another is given)")
     serve = sub.add_parser("serve", help="serve a version on the eval's port until Ctrl-C, to try it by hand")
     serve.add_argument("--version", help='a git ref (default: "worktree", the working tree as it is)')

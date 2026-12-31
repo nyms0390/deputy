@@ -83,6 +83,9 @@ class Executor:
         self.repeats = 0  # of those, the latest action and its repeats right before it
         self._last_unchanged: str | None = None  # that action, as JSON
         self.approved = False  # the next action was approved on the screen it was decided from (middleware.approvals)
+        self.approved_on: Image.Image | None = None  # the screen as the wait for that approval began, where it was seen
+        # What looks at each action of a batch right before it is sent (the gate): why it must not run, or None.
+        self.before: Callable[[str, dict], Awaitable[ActionResult | None]] | None = None
         self.unshown = False  # a call changed the screen without showing it; the next model call gets it first
         self.passing = False  # a batch step before the last runs: its screen goes to the next step, not the model
         self._actions: dict[str, Callable[..., Awaitable[ActionResult]]] = {
@@ -174,9 +177,10 @@ class Executor:
         await asyncio.sleep(RECONNECT_SIGN_IN_SECONDS)
         return gone
 
-    def approve_next(self) -> None:
-        """The next action was approved, by the user or auto review, on the screen it was decided from."""
-        self.approved = True
+    def approve_next(self, since: Image.Image | None = None) -> None:
+        """The next action was approved, by the user or the reviewer, on the screen it was decided from. `since`: the
+        screen, in gray, as the wait for the approval began."""
+        self.approved, self.approved_on = True, since
 
     async def run(self, name: str, args: dict, *, in_batch: bool = False) -> ActionResult:
         try:
@@ -227,6 +231,8 @@ class Executor:
             return ActionResult(False, f"Nothing was sent: {', '.join(others)} cannot be part of a batch.")
         done: list[str] = []
         for number, (name, args) in enumerate(steps, 1):
+            if self.before is not None and (kept := await self.before(name, args)) is not None:
+                return _stopped(done, kept, len(steps))
             self.passing = number < len(steps)
             result = await self.run(name, args, in_batch=True)
             if not result.ok:
@@ -325,9 +331,12 @@ class Executor:
         the focus to have moved. A change is watched for MOVING_WATCH_SECONDS, and what kept moving meanwhile does
         not count."""
         if not points and self.approved:
-            # Approval delays can change taskbar widgets or tooltips without moving keyboard focus.
-            # Send approved keys without this stale-screen check; pointer targets are still checked.
-            return False
+            # A wait for approval can change taskbar widgets or tooltips without moving the keyboard focus, so
+            # approved keys are checked against the screen as that wait began, not as it is now: what changed while
+            # the model decided still counts. Pointer targets are checked as always.
+            if self.approved_on is None:
+                return False
+            now = self.approved_on
         least = NOISE if points else FOCUS_CHANGE
         if await diff(seen, now, points) < least:
             return False

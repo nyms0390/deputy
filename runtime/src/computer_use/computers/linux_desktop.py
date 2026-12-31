@@ -13,7 +13,9 @@ import httpx
 from computer_use.computers import x11
 from computer_use.desktop.commands import PROGRAM_SECONDS, REPLY_MARGIN_SECONDS, report
 from computer_use.desktop.control import Control
+from computer_use.computers import Point
 from computer_use.desktop.elements import READ_SECONDS, ElementsUnread
+from computer_use.desktop.facts import LOOKUP_SECONDS, Element, NoFacts
 from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.desktop.files import COPY_SECONDS, MAX_COPY_BYTES, CopyFailed, stopped
 
@@ -106,6 +108,64 @@ class LinuxElements:
         if answer.status_code != 200:  # also one from an image built before it read any
             raise ElementsUnread(f"the computer answered HTTP {answer.status_code}")
         return answer.json()
+
+
+def element_of(told: dict, point: Point | None, screen: tuple[int, int]) -> Element | None:
+    """The element at `point` among those a window told of (desktop.elements), or the one with the keyboard: the
+    innermost that holds the point, with what holds it, in the first window told of that the point is in (an open
+    menu comes before the window it lies over). None when the reading was cut short, the screen is drawn at another
+    size than the screenshot, nothing told of is there, or two elements are there of which neither holds the
+    other."""
+    if told["cut"] is not None or (told["screen"]["width"], told["screen"]["height"]) != tuple(screen):
+        return None
+
+    def holds(each: dict) -> bool:
+        if "offscreen" in each["states"]:
+            return False
+        if point is None:
+            return "focused" in each["states"]
+        return each["left"] <= point[0] < each["right"] and each["top"] <= point[1] < each["bottom"]
+
+    found, holding, above, within = None, [], [], False  # `above`: what holds the element at hand, outermost first
+    for each in told["elements"]:
+        while above and above[-1]["depth"] >= each["depth"]:
+            above.pop()
+        if not above:  # a window begins
+            if found is not None:
+                break
+            within = point is None or holds(each)
+        if within and holds(each):
+            holding.append(each)
+            found = (each, list(above))
+        above.append(each)
+    if found is None:
+        return None
+    element, inside = found
+    # Which of two boxes is drawn over the other is not told: with one there that does not hold the element found,
+    # what a click lands on is not known.
+    if any(each is not element and all(each is not held for held in inside) for each in holding):
+        return None
+    window = inside[0] if inside else element
+    return Element(
+        element["role"], element["name"], frozenset(element["states"]),
+        tuple((each["role"], each["name"]) for each in inside), window["name"] or None,
+    )
+
+
+class LinuxFacts(NoFacts):
+    """What a Linux desktop's socket tells of a step: the element at a point or with the keyboard, read off the
+    elements of the window in front. Its program's name, a command's parse and a file's age are not told."""
+
+    def __init__(self, socket: DesktopSocket):
+        self.socket = socket
+
+    async def at(self, point: Point | None, screen: tuple[int, int]) -> Element | None:
+        try:
+            async with self.socket.client(LOOKUP_SECONDS) as client:
+                answer = await client.post("/elements")
+            return element_of(answer.json(), point, screen) if answer.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
 
 
 class LinuxCommands:

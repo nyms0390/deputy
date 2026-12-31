@@ -51,6 +51,20 @@ import {
 import { reducedMotion } from "@/lib/motion"
 import { Kbd } from "@/components/ui/kbd"
 import { QuestionRow } from "@/components/composer/question-row"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  cardLines,
+  holderSent,
+  holdersOf,
+  offersAlways,
+  type Holder,
+} from "@/lib/approval-card"
 import { Queue } from "@/components/composer/queue"
 import {
   AnswerPair,
@@ -149,7 +163,12 @@ export function Composer({
   running: boolean
   blocked: string | null // why a new task cannot start now, if it cannot
   approval?: Approval | null // the step the open run waits for the user to approve
-  onAnswer?: (decision: Decision, note: string) => Promise<boolean> // true once answered
+  // True once answered. `always` approves the step and keeps its allow entry in that holder's list.
+  onAnswer?: (
+    decision: Decision,
+    note: string,
+    always?: Holder
+  ) => Promise<boolean>
   takeover?: Takeover | null
   choice?: { accept: () => Promise<boolean>; browse: () => void } | null // the open question's options, with nothing written
   queued?: Pending[] // sent to the run in progress, not read by its agents yet
@@ -191,63 +210,84 @@ export function Composer({
   // A step is answered once: its buttons and keys rest until the run moves on.
   const [answered, setAnswered] = useState<string | null>(null)
   const waiting = approval !== null && answered !== approval.id
-  async function answer(decision: Decision, note = "") {
+  async function answer(decision: Decision, note = "", always?: Holder) {
     if (!approval || !onAnswer) return false
     setAnswered(approval.id)
-    const done = await onAnswer(decision, note)
+    const done = await onAnswer(decision, note, always)
     if (!done) setAnswered(null)
     return done
   }
+  // "Always allow…" opens the entry it would save before anything is saved: the step it was opened for, and the list
+  // chosen to save it to. A step with no entry, or with one this page cannot show, has no such answer.
+  const holders = approval ? holdersOf(approval, t.composer.approval) : []
+  const [grantFor, setGrantFor] = useState<string | null>(null)
+  const granting = approval !== null && grantFor === approval.id
+  const [saveTo, setSaveTo] = useState<Holder>("user")
+  const holder = holderSent(holders, saveTo)
   const textarea = useRef<HTMLTextAreaElement>(null)
   // A step waits while the agent has the desktop and a takeover while the user has it, so the two never meet.
   const asking = !approval ? takeover : null
   // What the composer asks, as one pair of answers that its buttons and its keys both give.
-  const ask: Ask | null = approval
+  const ask: Ask | null = granting
     ? {
-        // Something written goes as the reason to decline the step, which the primary answer then sends, and Enter
-        // too, as it sends anything written; declining without it keeps it. One pair throughout, so writing changes
-        // only that answer's words.
-        key: "approval",
+        key: "always",
         decline: {
-          label: t.composer.approval.decline,
-          onClick: () => answer("reject"),
+          label: t.composer.approval.back,
+          onClick: () => setGrantFor(null),
           disabled: !waiting,
         },
         accept: {
-          label: (
-            <span className="swap">
-              <span
-                data-hidden={declining ? "before" : undefined}
-                aria-hidden={declining}
-              >
-                {t.composer.approval.approve}
-              </span>
-              <span
-                data-hidden={declining ? undefined : ""}
-                aria-hidden={!declining}
-              >
-                {t.composer.send}
-              </span>
-            </span>
-          ),
-          onClick: () => (declining ? submit() : answer("approve")),
-          disabled: !waiting || (declining && sending),
-          byEnter: !declining,
+          label: t.composer.approval.alwaysConfirm,
+          onClick: () => answer("approve", "", holder),
+          disabled: !waiting,
         },
       }
-    : asking
+    : approval
       ? {
-          key: "takeover",
+          // Something written goes as the reason to decline the step, which the primary answer then sends, and Enter
+          // too, as it sends anything written; declining without it keeps it. One pair throughout, so writing changes
+          // only that answer's words.
+          key: "approval",
           decline: {
-            label: t.composer.takeover.skip,
-            onClick: asking.onSkip,
+            label: t.composer.approval.decline,
+            onClick: () => answer("reject"),
+            disabled: !waiting,
           },
           accept: {
-            label: t.liveView.takeOver,
-            onClick: asking.onTakeOver,
+            label: (
+              <span className="swap">
+                <span
+                  data-hidden={declining ? "before" : undefined}
+                  aria-hidden={declining}
+                >
+                  {t.composer.approval.approve}
+                </span>
+                <span
+                  data-hidden={declining ? undefined : ""}
+                  aria-hidden={!declining}
+                >
+                  {t.composer.send}
+                </span>
+              </span>
+            ),
+            onClick: () => (declining ? submit() : answer("approve")),
+            disabled: !waiting || (declining && sending),
+            byEnter: !declining,
           },
         }
-      : null
+      : asking
+        ? {
+            key: "takeover",
+            decline: {
+              label: t.composer.takeover.skip,
+              onClick: asking.onSkip,
+            },
+            accept: {
+              label: t.liveView.takeOver,
+              onClick: asking.onTakeOver,
+            },
+          }
+        : null
   useAnswerKeys(
     ask && {
       ...(!ask.decline.disabled && { Escape: ask.decline.onClick }),
@@ -379,19 +419,30 @@ export function Composer({
   const dragging = useFileDrop(attachable, attach)
   const picker = useRef<HTMLInputElement>(null)
   // What the composer asks, in the row over its text: a step to approve, or the takeover the agent asks.
-  const question = approval
-    ? t.composer.approval.ask(approval.consequence, approval.on)
-    : asking
-      ? asking.text
-      : null
+  // A step's card says first, in plain words, why it waits, and under that what code read of the step.
+  const lines = approval ? cardLines(approval, t.composer.approval) : null
+  const question = lines ? lines.sentence : asking ? asking.text : null
+  const detail = lines?.fact ?? null
   // The screen the step was decided from, its target marked (middleware/approvals.py), to see what it will act on.
   const shot = approval?.screenshot
     ? { run: approval.run, name: approval.screenshot }
     : null
   // Kept while its row folds away, so it does not go blank as it closes.
-  const [asked, setAsked] = useState({ question, shot })
-  if (question !== null && question !== asked.question)
-    setAsked({ question, shot })
+  const [asked, setAsked] = useState({
+    question,
+    detail,
+    shot,
+    approval,
+    granting,
+  })
+  if (
+    question !== null &&
+    (question !== asked.question ||
+      detail !== asked.detail ||
+      approval !== asked.approval ||
+      granting !== asked.granting)
+  )
+    setAsked({ question, detail, shot, approval, granting })
   const [viewing, setViewing] = useState(false)
   // The row is opening or closing, which the conversation follows a frame at a time (index.css).
   const [opened, setOpened] = useState(question !== null)
@@ -654,7 +705,7 @@ export function Composer({
         />
         {/* The focus stays put, so a screen reader hears the question as it appears. */}
         <span className="sr-only" aria-live="polite">
-          {question ?? ""}
+          {[question, detail].filter(Boolean).join(" ")}
         </span>
         <label htmlFor="goal" className="sr-only">
           {t.composer.goal}
@@ -681,7 +732,10 @@ export function Composer({
           rows keep to their content while its height eases past it, rather than stretching to fill it. */}
         <div
           ref={grid}
-          className="grid grid-cols-[auto_minmax(0,1fr)_auto] content-start items-end gap-x-2 p-2"
+          className={cn(
+            "grid grid-cols-[auto_minmax(0,1fr)_auto] content-start items-end gap-x-2 p-2",
+            granting && "pt-2.5"
+          )}
           style={{
             gridTemplateAreas: stacked
               ? '"text text text" "plus . corner"'
@@ -726,6 +780,52 @@ export function Composer({
               </TooltipContent>
             </Tooltip>
           )}
+          {/* Where the plus button is otherwise, apart from the two answers: the lasting answer, which first opens the
+            entry it would save, and then the list to save it to. Not while a reason to decline is being written. */}
+          {approval && offersAlways(holders, granting, declining) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="lg"
+              className={cn(
+                ANSWERS,
+                "rounded-full px-2.5 font-normal text-muted-foreground [grid-area:plus]"
+              )}
+              disabled={!waiting}
+              onClick={() => setGrantFor(approval.id)}
+            >
+              {t.composer.approval.always}
+            </Button>
+          )}
+          {granting && holder && (
+            <div
+              className={cn(
+                ANSWERS,
+                "flex items-center gap-2 pl-2.5 text-sm [grid-area:plus]"
+              )}
+            >
+              <span className="text-muted-foreground">
+                {t.composer.approval.saveTo}
+              </span>
+              <Select
+                value={holder}
+                onValueChange={(value) => setSaveTo(value as Holder)}
+              >
+                <SelectTrigger aria-label={t.composer.approval.saveTo}>
+                  <SelectValue>
+                    {(value: Holder) => t.composer.approval.holder[value]}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {holders.map((each) => (
+                    <SelectItem key={each} value={each}>
+                      {t.composer.approval.holder[each]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <input
             ref={picker}
             type="file"
@@ -742,7 +842,7 @@ export function Composer({
             className={cn(
               "relative min-w-0 [grid-area:text]",
               stacked && "pl-1.5",
-              asking && "hidden"
+              (asking || granting) && "hidden"
             )}
           >
             <div className="relative">

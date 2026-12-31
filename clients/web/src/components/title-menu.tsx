@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import type { Conversation } from "@/lib/api"
+import { useChoices } from "@/lib/choices"
 import { nameOf } from "@/lib/conversations"
 import { useT } from "@/lib/i18n"
 import { projectHref } from "@/lib/route"
@@ -33,13 +34,30 @@ export function TitleMenu({
   edits: RefObject<ConversationEdits | null>
   onRename: (id: string, title: string) => Promise<{ title: string } | null>
 }) {
-  const title = (
+  const t = useT()
+  // Beside the name while steps are not asked about (Settings, Permissions): a step that does not pass is skipped in
+  // silence then, so the conversation says so where the work is.
+  const unattended = useChoices().approvals === "report"
+  const name = (
     <ConversationTitle
       conversation={conversation}
       running={running}
       edits={edits}
       onRename={onRename}
     />
+  )
+  const title = unattended ? (
+    <div className="flex min-w-0 items-center gap-1">
+      {name}
+      <span
+        data-chip="unattended"
+        className="shrink-0 rounded-full bg-muted px-2 text-xs/5 text-muted-foreground"
+      >
+        {t.settings.unattended}
+      </span>
+    </div>
+  ) : (
+    name
   )
   if (!conversation.project || !project) return title
   return (

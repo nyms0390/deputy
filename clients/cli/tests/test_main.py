@@ -8,8 +8,8 @@ from computer_use_cli.client import ApiError
 
 START = {"type": "start", "run": "r1", "thread": "r1", "goal": "open start"}
 NOTE = {"type": "note", "text": "Goal: open start\nRun: r1", "code": "goal"}
-ACTION = {"type": "action", "n": 1, "tool": "key", "args": {"text": "win", "needs_confirmation": False},
-          "status": "success", "result": "Pressed win."}
+ACTION = {"type": "action", "n": 1, "tool": "key", "args": {"text": "win"}, "status": "success",
+          "result": "Pressed win.", "gate": [{"how": "safe", "what": "Press win", "lookups": 0, "ms": 0.0}]}
 
 
 def quiet(api, run: str = "r1", thread: str = "r1", logs: list[dict] | None = None):
@@ -163,6 +163,92 @@ def test_approve_and_reject_answer_the_waiting_step_from_the_command_line(api, c
     assert f"{label}: 送出表單" in capsys.readouterr().out
 
 
+SITE = {"kind": "site", "site": "https://example.com"}
+
+
+FILL = "Fill textbox \"Coupon\" on https://example.com/cart with the browser"
+
+
+@pytest.mark.parametrize(("options", "always"), [(["--always"], "user"), (["--always", "project"], "project")])
+def test_approve_always_says_the_entry_was_kept_where_the_runtime_answers_that_it_was(api, client, capsys, options, always):
+    waiting = {"desktops": [desktop(approval={"id": "c1:9f", "consequence": FILL, "entry": SITE,
+                                              "keeps": ["user", "project"]})]}
+    api.on("GET", "/api/status", json_body=waiting)
+    api.on("POST", "/api/desktops/office/approval",
+           json_body={"id": "c1:9f", "decision": "approve", "always": always})
+
+    assert cli.main(["approve", *options], client) == 0
+
+    request, = api.sent("POST", "/api/desktops/office/approval")
+    assert request["body"] == {"id": "c1:9f", "decision": "approve", "message": "", "by": "cli", "always": always}
+    assert f"Kept in the {always}'s allow list: site site=https://example.com" in capsys.readouterr().out
+
+
+def test_approve_always_does_not_say_kept_when_the_runtime_does_not(api, client, capsys):
+    waiting = {"desktops": [desktop(approval={"id": "c1:9f", "consequence": FILL, "entry": SITE, "keeps": ["user"]})]}
+    api.on("GET", "/api/status", json_body=waiting)
+    api.on("POST", "/api/desktops/office/approval", json_body={"id": "c1:9f", "decision": "approve"})
+
+    assert cli.main(["approve", "--always"], client) == 0
+
+    told = capsys.readouterr()
+    assert "Approved: Fill textbox" in told.out and "Kept" not in told.out
+    assert "did not say that it kept the step" in told.err
+
+
+def test_approve_always_for_a_list_the_run_does_not_have_reports_the_refusal_and_approves_nothing(api, client, capsys):
+    # A run in no project: the runtime refuses to keep the entry in a project's list.
+    waiting = {"desktops": [desktop(approval={"id": "c1:9f", "consequence": FILL, "entry": SITE, "keeps": ["user"]})]}
+    api.on("GET", "/api/status", json_body=waiting)
+    api.on("POST", "/api/desktops/office/approval", 400,
+           {"error": 'this run cannot keep the entry in "project": it can in user'})
+
+    assert cli.main(["approve", "--always", "project"], client) == 2
+
+    told = capsys.readouterr()
+    assert "Approved" not in told.out and "Kept" not in told.out
+    assert 'Not approved, as the entry cannot be kept: this run cannot keep the entry in "project"' in told.err
+
+
+def test_approve_always_sends_nothing_for_a_step_no_entry_names(api, client, capsys):
+    waiting = {"desktops": [desktop(approval={"id": "c1", "consequence": "Left click at (3, 4)", "entry": None})]}
+    api.on("GET", "/api/status", json_body=waiting)
+
+    assert cli.main(["approve", "--always"], client) == 2
+
+    assert api.sent("POST", "/api/desktops/office/approval") == []
+    assert "it can only be approved once: Left click at (3, 4)" in capsys.readouterr().err
+
+
+def test_allow_lists_adds_and_removes_entries(api, client, capsys):
+    command = {"kind": "command", "names": ["git", "npm"], "folder": "C:\\work"}
+    api.on("GET", "/api/allow", json_body={
+        "entries": [{"id": "e1", "list": "allow", "project": None, "entry": SITE},
+                    {"id": "e2", "list": "ask", "project": None, "entry": command},
+                    {"id": "e3", "list": "allow", "project": "p1", "entry": command}],
+        "deployment": [SITE],
+    })
+    api.on("POST", "/api/allow", 201, {"id": "e4", "list": "ask", "project": None, "entry": SITE})
+    api.on("DELETE", "/api/allow/e1", json_body={"deleted": "e1"})
+
+    assert cli.main(["allow"], client) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "* e1  site site=https://example.com",
+        "? e2  command names=git npm, folder=C:\\work",
+        "* e3 (project p1)  command names=git npm, folder=C:\\work",
+        "* (deployment)  site site=https://example.com",
+    ]
+    assert cli.main(["allow", "--add", '{"kind": "site", "site": "https://example.com"}', "--ask"], client) == 0
+    (added,) = api.sent("POST", "/api/allow")
+    assert added["body"] == {"entry": SITE, "list": "ask"}
+    assert cli.main(["allow", "--add", '{"kind": "site", "site": "https://example.com"}', "--project", "p1"], client) == 0
+    assert api.sent("POST", "/api/allow")[1]["body"] == {"entry": SITE, "list": "allow", "project": "p1"}
+    assert cli.main(["allow", "--remove", "e1"], client) == 0
+    assert len(api.sent("DELETE", "/api/allow/e1")) == 1
+    assert cli.main(["allow", "--add", "not json"], client) == 2
+    assert len(api.sent("POST", "/api/allow")) == 2
+
+
 def desktop(active=None, owner="agent", approval=None, id="office") -> dict:
     """A connected desktop as /api/status lists it."""
     return {"id": id, "name": "Office PC", "computer": {"connected": True, "detail": "RDP session: connected"},
@@ -209,6 +295,44 @@ def test_status_idle_fails_while_a_run_is_going_or_the_user_has_control(api, cli
 def test_status_without_idle_only_reports(api, client):
     api.on("GET", "/api/status", json_body={"desktops": [desktop(active="r1", owner="user")], "running": []})
     assert cli.main(["status"], client) == 0
+
+
+def test_status_shows_the_step_that_waits_and_what_always_would_keep(api, client, capsys):
+    waiting = desktop(approval={"id": "c1", "consequence": FILL, "entry": SITE, "keeps": ["user", "project"]})
+    unnamed = desktop(approval={"id": "c2", "consequence": "Left click at (3, 4)", "entry": None, "keeps": []}, id="lab")
+    api.on("GET", "/api/status", json_body={"desktops": [waiting, unnamed], "running": []})
+
+    assert cli.main(["status"], client) == 0
+
+    out = capsys.readouterr().out
+    assert f"  Waiting for your approval: {FILL}" in out
+    assert out.count("`approve --always` would keep allowing") == 1
+    assert ("  `approve --always` would keep allowing: site site=https://example.com "
+            "(`--always project`: in the list of the run's project)") in out
+
+
+def test_status_shows_all_the_runtime_gathered_of_the_step_that_waits(api, client, capsys):
+    older = "It removes or replaces files that were there before this run and that the user's message does not name in full."
+    files = {"listed": True, "count": 2, "files": [
+        {"path": "C:\\work\\out\\report-old.txt", "older": True, "named": False},
+        {"path": "C:\\work\\out\\draft.txt", "older": False, "named": False}]}
+    command = desktop(approval={
+        "id": "c1:9f", "consequence": "Run remove-item in C:\\work\\out", "why": older, "said": "",
+        "text": "Remove-Item C:\\work\\out\\*.txt", "read": "it runs Remove-Item", "files": files, "entry": None})
+    typed = desktop(approval={
+        "id": "c2:1a", "consequence": 'Type 14 characters into edit "To"', "said": "Types the address.",
+        "why": "it reaches other people, which only the user approves", "text": "bob@example.com", "files": None,
+        "read": 'edit "To", in the window "Mail" of mail.exe', "entry": None}, id="lab")
+    api.on("GET", "/api/status", json_body={"desktops": [command, typed], "running": []})
+
+    assert cli.main(["status"], client) == 0
+
+    out = capsys.readouterr().out
+    assert f"    Why: {older}" in out and "    Its text: Remove-Item C:\\work\\out\\*.txt" in out
+    assert ("    Files it removes or replaces (2): C:\\work\\out\\report-old.txt (there before this run), "
+            "C:\\work\\out\\draft.txt (made during this run)") in out
+    assert "    Read off the computer: it runs Remove-Item" in out
+    assert "    The reviewer says: Types the address." in out and "    Its text: bob@example.com" in out
 
 
 def test_takeover_and_return_hand_the_desktop_over(api, client):
@@ -407,16 +531,76 @@ def test_a_skill_is_switched_off_switched_on_and_deleted_by_name(api, client, ca
     assert capsys.readouterr().out.splitlines() == ["Switched off expenses.", "Switched on expenses.", "Deleted expenses."]
 
 
-def test_a_step_held_back_in_a_run_nobody_watches_is_shown_as_not_run():
+def test_a_step_held_back_in_a_run_nobody_watches_is_shown_as_not_run_with_why():
     from computer_use_cli.render import line
 
     review = {"type": "review", "id": "c1", "allow": False, "reason": "No one asked for a second order"}
-    assert line(review) == "      Auto review does not let it through: No one asked for a second order"
+    assert line(review) == "      The reviewer does not let it through: No one asked for a second order"
     by_rule = line(review | {"rule": "reaches_others"})
-    assert by_rule == "      Auto review does not let it through (reaches others): No one asked for a second order"
+    assert by_rule == "      The reviewer does not let it through (reaches others): No one asked for a second order"
     held = {"type": "decision", "id": "c1", "outcome": "held", "by": "auto", "note": "No one asked for a second order"}
-    assert line(held) == "      Not run: nobody is watching this run to approve it."
+    assert line(held) == ("      Not run: nobody is watching this run to approve it. "
+                          "No one asked for a second order")
     assert line({"type": "decision", "id": "c1", "outcome": "approved", "by": "auto", "note": "asked for"}) is None
+
+
+def test_a_step_is_announced_as_waiting_only_once_the_user_is_asked():
+    from computer_use_cli.render import line
+
+    confirm = {"type": "confirm", "id": "c1", "consequence": 'Left click on button "Send"', "auto_review": True}
+    # Kept for the reviewer: nobody is asked yet. The step is said, so that the reviewer's words have their step.
+    kept_for_review = line(confirm | {"waits": False})
+    assert kept_for_review == '      The reviewer reads a step: Left click on button "Send"'
+    assert "waits for your approval" not in kept_for_review
+    # A step the runtime holds by its own rules, in a run nobody watches: no reviewer reads it.
+    held_by_code = line(confirm | {"auto_review": False, "waits": False})
+    assert held_by_code == '      The runtime holds a step: Left click on button "Send"'
+    asked = line(confirm | {"auto_review": False, "waits": True})
+    assert asked.startswith('A step waits for your approval: Left click on button "Send"\n')
+    assert "`computer-use approve`" in asked and "--always" in asked and "`computer-use reject" in asked
+    review = {"type": "review", "id": "c1", "allow": False, "reason": "It sends the report."}
+    passed_on = line(review | {"waits": True})
+    assert passed_on.startswith("      The reviewer does not let it through: It sends the report.\n")
+    assert "This step waits for your approval." in passed_on
+    assert "waits for your approval" not in line(review | {"waits": False})
+    kept = {"type": "decision", "id": "c1", "outcome": "approved", "by": "web", "always": "project"}
+    assert line(kept) == "      Approved. Kept in the project's allow list."
+
+
+def test_a_file_step_that_waits_is_shown_with_its_command_its_files_and_why():
+    from computer_use_cli.render import line
+
+    older = "It removes or replaces files that were there before this run and that the user's message does not name in full."
+    confirm = {
+        "type": "confirm", "id": "c1", "tool": "run_command", "args": {"command": "Remove-Item C:\\work\\out\\*.txt"},
+        "consequence": "Run remove-item in C:\\work\\out", "auto_review": False, "waits": True, "why": older,
+        "read": "it runs Remove-Item", "entry": None,
+        "files": {"listed": True, "count": 30, "files": [
+            {"path": f"C:\\work\\out\\{number}.txt", "older": True, "named": False} for number in range(25)]},
+    }
+
+    shown = line(confirm).splitlines()
+
+    assert shown[0] == "A step waits for your approval: Run remove-item in C:\\work\\out"
+    assert shown[1] == f"  Why: {older}"
+    assert shown[2] == '  The call: run_command {"command": "Remove-Item C:\\\\work\\\\out\\\\*.txt"}'
+    assert shown[3].startswith("  Files it removes or replaces (30): C:\\work\\out\\0.txt (there before this run), ")
+    assert shown[3].endswith("C:\\work\\out\\19.txt (there before this run) and 10 more")
+    assert shown[4] == "  Read off the computer: it runs Remove-Item" and "`computer-use approve`" in shown[5]
+    unlisted = line(confirm | {"files": {"listed": False, "count": None, "files": []}})
+    assert "  Files: it removes or replaces files, and which ones could not be listed." in unlisted.splitlines()
+    typed = line({"type": "confirm", "id": "c2", "tool": "type", "args": {"text": "bob@example.com"}, "waits": True,
+                  "consequence": 'Type 14 characters into edit "To"', "auto_review": False, "files": None, "read": ""})
+    assert '  The call: type {"text": "bob@example.com"}' in typed.splitlines()
+
+
+def test_the_help_says_the_computer_is_still_asked_about_each_step_with_commands_off(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--help"])
+
+    said = " ".join(capsys.readouterr().out.split())
+    assert "still asks the computer about each step before it runs" in said
+    assert "no commands run on the computer" not in said
 
 
 def test_run_passes_on_how_its_steps_are_approved(api, client):

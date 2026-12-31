@@ -19,7 +19,7 @@ import computer_use.middleware.chat as chat
 import computer_use.middleware.common as common
 import computer_use.tools.conversations as conversations
 from computer_use.desktop.executor import STOP_REPEATS
-from computer_use.middleware.approvals import MAX_DECLINES
+from computer_use.middleware.approvals import MAX_NOT_RUN, MAX_ROW
 from computer_use.middleware.common import KEEP_SCREENSHOTS, PRUNE_EVERY, raise_if_stopped
 from computer_use.prompts import notes
 from computer_use.prompts.computer import computers_named, limits, listed_computers
@@ -742,7 +742,7 @@ async def test_a_task_starts_with_the_plan_and_reports_each_step_it_finishes(set
 
     opening = next(m for m in computer_model.received[0] if isinstance(m, HumanMessage))
     assert "- A. [in progress: you] Do A." in opening.text
-    assert limits(STOP_REPEATS, MAX_DECLINES, KEEP_SCREENSHOTS, KEEP_SCREENSHOTS + PRUNE_EVERY - 1) in opening.text
+    assert limits(STOP_REPEATS, MAX_ROW, MAX_NOT_RUN, KEEP_SCREENSHOTS, KEEP_SCREENSHOTS + PRUNE_EVERY - 1) in opening.text
     assert {"read_blackboard", "finish_step", "ask"} <= {tool.name for tool in computer_model.bindings[0]["tools"]}
     seen = [shown(each) for each in snapshots(settings, result)]
     assert {"A": ("completed", ["t1"]), "B": ("in_progress", ["t1"])} in seen

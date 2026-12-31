@@ -49,7 +49,7 @@ def test_checkpoints_keep_pre_entry_full_screens_not_zoom_or_main_images():
 
 def test_the_main_agent_hears_all_a_user_said_declining_a_step_and_how_long_they_took_over():
     note = "不要寄給全部門，只寄給我主管 " * 20
-    declined = action(1, "key", {"text": "ctrl+enter", "needs_confirmation": True, "consequence": "寄出"},
+    declined = action(1, "key", {"text": "ctrl+enter"},
                       "Not executed: the user declined this step. " + "x" * 300, status="error") | {"id": "c1"}
     lines = action_lines([
         {"type": "decision", "id": "c1", "outcome": "declined", "note": note, "by": "web"},

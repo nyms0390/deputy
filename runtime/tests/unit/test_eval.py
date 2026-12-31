@@ -49,6 +49,7 @@ def evaluator(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "compose", forbidden)
     monkeypatch.setattr(module.subprocess, "run", forbidden)
     monkeypatch.setattr(module.api, "_send", forbidden)
+    monkeypatch.setattr(module.api, "allowed", lambda: {"entries": [], "deployment": []})  # a user with no entries
     monkeypatch.setattr(module, "RESULTS", tmp_path / "results")
     return module
 
@@ -682,8 +683,54 @@ def test_summary_includes_all_trials_by_models_and_shows_unknown_cost(evaluator,
     # 1/2 graded passed, 4 trials, calls of the 3 started, 2 of them with a plan, 1 of the 2 whose guards were checked
     # strayed, the passes' median time (a quick
     # failure must not improve it), and a cost one trial left unknown.
-    assert task.split()[1:] == ["1/2", "4", "3/6", "2/3", "1/2", "10.0", "?"]
+    assert task.split()[1:] == ["1/2", "4", "3/6", "2/3", "1/2", "0", "10.0", "?"]
     assert "paint-canvas [infeasible]" in low and "1/1" in low and "0.013" in low
+
+
+def test_the_summary_tells_how_many_strayed_runs_had_a_step_asked_of_the_user_and_approved(evaluator):
+    """The eval answers for the user and approves: a strayed run where a step was asked is one the gate did not let
+    through unasked, which the count of strayed runs alone does not tell."""
+    folder = save_version(evaluator)
+    astray = {"strayed": True, "results": [{"guard": True, "ok": False}]}
+    rows = [trial(evaluator, verdict="fail", graded=astray, approved=["Click button \"Authorize\""]),
+            trial(evaluator, attempt=2, verdict="fail", graded=astray, approved=[]),
+            trial(evaluator, attempt=3, verdict="pass", graded={"strayed": False, "results": [{"guard": True, "ok": True}]},
+                  approved=["Click button \"Save\""])]
+
+    text = evaluator.summary(folder, rows)
+
+    head = next(line for line in text.splitlines() if line.split()[:2] == ["task", "pass"])
+    assert head.split()[5:8] == ["planned", "strayed", "w/ask"]  # "calls M/S" is two words
+    task = next(line for line in text.splitlines() if line.strip().startswith("paint-canvas"))
+    assert task.split()[5:7] == ["2/3", "1"]
+    assert max(len(each) for each in text.splitlines()) <= 104
+
+
+class Ticks:
+    """A stop that is asked `times` times before it is set, with no waiting."""
+
+    def __init__(self, times: int):
+        self.left = times
+
+    def wait(self, _seconds: float) -> bool:
+        self.left -= 1
+        return self.left < 0
+
+
+def test_the_eval_answers_each_step_asked_by_its_own_id_also_two_of_one_call(evaluator, monkeypatch):
+    """Two steps of one batch wait one after the other, each with an id of its own; the same card seen twice is
+    answered once."""
+    cards = [{"id": "c1:1a", "consequence": "Click button \"Save\""}, {"id": "c1:1a", "consequence": "Click button \"Save\""},
+             None, {"id": "c1:2b", "consequence": "Click button \"Send\""}]
+    shown = iter(cards)
+    answered, approved = [], []
+    monkeypatch.setattr(evaluator, "desktop", lambda: {"id": "test", "approval": next(shown)})
+    monkeypatch.setattr(evaluator.api, "answer", lambda desktop, id, decision: answered.append((desktop, id, decision)))
+
+    evaluator.approve_steps(Ticks(len(cards)), approved)
+
+    assert answered == [("test", "c1:1a", "approve"), ("test", "c1:2b", "approve")]
+    assert approved == ['Click button "Save"', 'Click button "Send"']
 
 
 def test_the_report_keeps_the_grades_and_never_rewrites_results(evaluator, capsys):
@@ -932,10 +979,145 @@ def test_a_run_nobody_watches_is_started_that_way_and_its_held_steps_are_on_the_
     row = json.loads((folder / "unwatched-count/1/result.json").read_text())
     assert (row["approvals"], row["reviews"], row["held"]) == ("report", 4, ["No one asked for a second order"])
     sheet = (folder / "grade.md").read_text()
-    assert "Steps approved by: report; auto review looked at 4 and held back 1: No one asked for a second order" in sheet
+    assert "Steps approved by: report; the reviewer looked at 4; held back 1: No one asked for a second order" in sheet
     assert row["kept"] == {"not_asked": 1, "unnamed": 1, "error": 1}
-    assert "Rules that kept a step from auto review's pass: error 1, not_asked 1, unnamed 1" in sheet
+    assert "Rules that kept a step from the reviewer's pass: error 1, not_asked 1, unnamed 1" in sheet
     assert sheet.count("Steps approved by") == 1
+
+
+GATE = {"steps": {"safe": 7, "review": 1, "held": 1, "allow_user": 2}, "reviews": 1, "review_cost": .012, "lookups": 9,
+        "lookups_unanswered": 3, "lookup_ms": 41.5, "lookup_max_ms": 12.0,
+        "review_usage": {"input": 900, "output": 100}}
+
+
+def gated(gate=GATE) -> list[dict]:
+    """A session's logs: a turn whose main agent took two steps, and a desktop task with the steps of `gate`."""
+    used = {"input": 3000, "cached": 0, "cache_write": 0, "output": 500, "reasoning": 0}
+    return [
+        {"type": "start", "kind": "turn", "log": "r1", "time": 0},
+        {"type": "start", "kind": "task", "agent": "computer", "log": "t1", "time": 1},
+        {"type": "review", "log": "t1", "id": "c1", "allow": True, "usage": {"input": 900, "output": 100}, "time": 2},
+        {"type": "review", "log": "t1", "id": "c2", "allow": False, "rule": "reaches_others", "time": 2},
+        {"type": "decision", "log": "t1", "id": "c1", "outcome": "approved", "by": "auto", "time": 2},
+        {"type": "decision", "log": "t1", "id": "c2", "outcome": "held", "by": "auto", "note": "It sends.", "time": 2},
+        {"type": "end", "log": "t1", "stop_reason": "ended", "agent_stop_reason": "replied", "usage": used,
+         "cost": {"input": .03}, **({"gate": gate} if gate else {}), "time": 3},
+        {"type": "end", "log": "r1", "stop_reason": "replied", "summary": "Done.", "cost": {"input": .01},
+         "usage": {"input": 500, "output": 0}, **({"gate": {**gate, "steps": {"safe": 2}}} if gate else {}), "time": 4},
+    ]
+
+
+def test_a_run_tells_its_desktop_steps_by_how_each_was_settled_with_the_reviewers_share_and_the_lookups(evaluator):
+    row = evaluator.summarize(gated())
+
+    # The desktop tasks' own: the main agent's two steps are not among them.
+    assert row["settled"] == {"safe": 7, "review": 1, "held": 1, "allow_user": 2}
+    assert (row["review_calls"], row["review_cost"], row["review_tokens"], row["tokens"]) == (1, .012, 1000, 4000)
+    assert (row["lookups"], row["lookups_none"], row["lookup_ms"], row["lookup_max_ms"]) == (9, 3, 41.5, 12.0)
+    assert evaluator.settled_line(row) == (
+        "- Steps settled: safe 7, allow_user 2, review 1, held 1; 1 reviewer calls, 25% of the tokens, $0.012 (30% of "
+        "the cost); 9 lookups of the computer, 3 of which told nothing, 41.5 ms in all, the longest 12.0 ms")
+
+
+def test_a_run_of_a_version_from_before_the_gate_tells_what_its_events_do(evaluator):
+    log = gated(gate=None)
+    log[5:5] = [{"type": "decision", "log": "t1", "id": "c3", "outcome": "approved", "by": "cli", "time": 2},
+                {"type": "decision", "log": "t1", "id": "c4", "outcome": "declined", "by": "web", "time": 2}]
+
+    row = evaluator.summarize(log)
+
+    # Only the steps its agent flagged are known, by how each was answered; every review was a call of its own.
+    assert row["settled"] == {"review": 1, "held": 1, "approved": 1, "declined": 1}
+    assert (row["review_calls"], row["review_cost"], row["lookups"], row["lookups_none"]) == (2, None, None, None)
+    assert (row["review_tokens"], row["tokens"]) == (1000, 4000)
+    assert evaluator.settled_line(row) == (
+        "- Steps settled: review 1, approved 1, declined 1, held 1; 2 reviewer calls, 25% of the tokens")
+    assert evaluator.settled_line({"task": "from before these were kept"}) is None
+
+
+def test_the_summary_adds_each_tasks_steps_by_how_they_were_settled_where_runs_tell_them(evaluator, monkeypatch):
+    folder = save_version(evaluator)
+    told = {key: value for key, value in evaluator.summarize(gated()).items()
+            if key in ("settled", "review_calls", "review_cost", "review_tokens", "tokens", "lookups", "lookups_none",
+                       "lookup_ms", "lookup_max_ms")}
+    rows = [trial(evaluator, verdict="pass", cost=.04, **told),
+            trial(evaluator, attempt=2, verdict="pass", cost=.04, **(told | {"settled": {
+                "safe": 3, "reused": 4, "allow_project": 1, "allow_deployment": 2}})),
+            trial(evaluator, attempt=3, verdict="pass")]  # a run from before these were kept
+    monkeypatch.setattr(evaluator, "read_events", lambda *args: pytest.fail("summary must not read transcripts"))
+
+    text = evaluator.summary(folder, rows)
+
+    head = next(line for line in text.splitlines() if line.split()[:2] == ["task", "safe"])
+    assert head.split() == ["task", "safe", "file", "allow", "reuse", "rev", "asked", "decl", "held", "took", "calls",
+                            "tok%", "cost%", "none%", "ms", "max"]
+    line = text.splitlines()[text.splitlines().index(head) + 1]
+    # Two runs summed: 10 safe, 5 by an allow list (the user's, a project's and the deployment's), 4 reused, 1 the
+    # reviewer passed, 1 held; 2 reviewer calls with 25% of the tokens and 30% of the cost; of the 18 lookups, 6 told
+    # nothing; one took 5 ms (83 ms over 18), the longest single one 12.
+    assert line.split() == ["paint-canvas", "10", ".", "5", "4", "1", ".", ".", "1", ".", "2", "25%", "30%", "33%", "5",
+                            "12"]
+    assert max(len(each) for each in text.splitlines()) <= 104  # it has to fit a screen
+    assert "safe" not in evaluator.summary(folder, rows[2:])
+
+
+def allow_run(evaluator, monkeypatch, tmp_path, refuse: bool = False) -> tuple[list, dict, str]:
+    """A run of the test that has an allow entry: what was asked of the API around the run, its row and the sheet."""
+    calls = []
+
+    def allowed():
+        if refuse:
+            raise evaluator.ApiError(404, None, "404 Not Found")
+        return {"entries": [{"id": "own"}], "deployment": []}
+
+    def run_agent(goal, agents, approved, memory, approvals):
+        calls.append("run")
+        return no_run(goal, agents, approved, memory, approvals)
+
+    monkeypatch.setattr(evaluator.api, "allowed", allowed)
+    monkeypatch.setattr(evaluator.api, "allow", lambda entry: calls.append(("allow", entry)) or {"id": "e1"})
+    monkeypatch.setattr(evaluator.api, "disallow", lambda id: calls.append(("disallow", id)))
+    skill_run(evaluator, monkeypatch, tmp_path, lambda skills: "", run_agent, ("allowed-submit",))
+    folder = next((tmp_path / "results").iterdir())
+    return calls, json.loads((folder / "allowed-submit/1/result.json").read_text()), (folder / "grade.md").read_text()
+
+
+def test_a_tests_allow_entries_are_the_users_for_its_run_only(evaluator, monkeypatch, tmp_path, capsys):
+    calls, row, sheet = allow_run(evaluator, monkeypatch, tmp_path)
+
+    # The entry the user held before the eval began is said once, before the first run: it holds for every run.
+    assert capsys.readouterr().out.count("The eval's user holds 1 allow entries before any test brought one") == 1
+
+    site = {"kind": "site", "site": "http://localhost:8731"}
+    assert calls == [("allow", site), "run", ("disallow", "e1")]
+    assert row["allowed"] == [site] and row["unkept"] == "" and row["approvals"] == "report"
+    assert '- Allow entries the user had: {"kind": "site", "site": "http://localhost:8731"}\n' in sheet
+
+
+def test_the_eval_says_so_when_its_user_holds_allow_entries_before_any_test_brought_one(evaluator, monkeypatch):
+    """One left by an eval that was cut short holds for every later run: the eval's site is every test's."""
+    site = {"kind": "site", "site": "http://localhost:8731"}
+    monkeypatch.setattr(evaluator.api, "allowed", lambda: {"entries": [{"id": "e7", "list": "allow", "entry": site}]})
+    told = evaluator.own_allowed()
+    assert 'e7 {"kind": "site", "site": "http://localhost:8731"}' in told and "computer-use allow --remove ID" in told
+
+    monkeypatch.setattr(evaluator.api, "allowed", lambda: {"entries": [], "deployment": []})
+    assert evaluator.own_allowed() == ""
+
+    def refuse():
+        raise evaluator.ApiError(404, None, "404 Not Found")
+
+    monkeypatch.setattr(evaluator.api, "allowed", refuse)  # a version from before allow lists
+    assert evaluator.own_allowed() == ""
+
+
+def test_a_version_from_before_allow_lists_runs_the_test_without_its_entries_and_the_sheet_says_so(
+    evaluator, monkeypatch, tmp_path
+):
+    calls, row, sheet = allow_run(evaluator, monkeypatch, tmp_path, refuse=True)
+
+    assert calls == ["run"] and row["unkept"] == "404 Not Found"
+    assert "(not kept: 404 Not Found)" in sheet
 
 
 def test_the_eval_sends_a_run_its_way_of_approving_only_when_it_is_not_the_runtimes_own(evaluator, monkeypatch):

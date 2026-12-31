@@ -7,12 +7,13 @@ NoteCode = Literal[
     "unusable", "runnerUnusable", "takeoverRequested", "goal", "memoryUsed",
 ]
 ActionReason = Literal[
-    "userControl", "userActed", "screenChanged", "disconnected", "declined", "heldBack", "tookControl", "batched",
-    "unexplained", "earlierFailed", "desktopBusy", "taskLimit", "computerInUse", "tooManyTasks", "noTask",
-    "desktopNotReset",
+    "userControl", "userActed", "screenChanged", "disconnected", "declined", "heldBack", "tookControl",
+    "earlierFailed", "desktopBusy", "taskLimit", "computerInUse", "tooManyTasks", "noTask", "desktopNotReset",
 ]
-
-CONFIRM_FIELDS = ("needs_confirmation", "consequence")
+# How the gate settled a step (middleware.approvals): on the built-in safe list; by the file rule; by an allow entry;
+# by a pass reused from earlier in the run; by the reviewer's pass; asked of the user and approved, or declined; held
+# back in a run nobody watches; or answered by the user taking the desktop.
+Settled = Literal["safe", "file", "allow", "reused", "review", "approved", "declined", "held", "took_control"]
 
 
 class NoteData(TypedDict, total=False):
@@ -47,9 +48,9 @@ class PlanSnapshot(TypedDict):
 
 
 def shown_args(args: dict) -> dict:
-    """An action's arguments as people read them: without the approval fields or those left empty, which in a
-    batch's actions are most of them."""
-    shown = {key: value for key, value in args.items() if key not in CONFIRM_FIELDS and value is not None}
+    """An action's arguments as people read them: without those left empty, which in a batch's actions are most of
+    them."""
+    shown = {key: value for key, value in args.items() if value is not None}
     if isinstance(shown.get("actions"), list):
         shown["actions"] = [
             {key: value for key, value in step.items() if value is not None} if isinstance(step, dict) else step

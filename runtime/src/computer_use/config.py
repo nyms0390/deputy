@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     vm_password: SecretStr | None = None
     vm_domain: str = ""
 
+    # The deployment's allow list (allow): a JSON file listing steps that run with nobody looking, for every user's
+    # runs. None when unset.
+    allow_file: Path | None = None
+
     web_url: str = "http://localhost:5173"
     # A TURN server the browser relays the live view through when it cannot reach the runtime's own addresses,
     # as from the Mac into a Docker container, e.g. "turn:localhost:3478?transport=tcp".
@@ -138,9 +142,9 @@ def database_of(url: str) -> Database | None:
     return DATABASES[scheme]
 
 
-# How the steps of a run are approved (middleware.approvals): "ask" the user for each step the agent flags; "auto"
-# has auto review look at those first; "report" is for a run nobody watches: auto review looks at them too, and one it
-# does not let through is not run.
+# How the steps of a run are approved (middleware.approvals). "ask" and "auto" are one mode, for a run somebody
+# watches: a step neither code nor the reviewer lets through is asked of the user. "report" is for a run nobody
+# watches: such a step is not run, and the run's report lists it.
 Approvals = Literal["ask", "auto", "report"]
 APPROVALS: tuple[Approvals, ...] = ("ask", "auto", "report")
 

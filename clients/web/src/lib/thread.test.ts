@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import type { Pending, RunEvent } from "@/lib/api"
-import records from "../../../../runtime/tests/fixtures/events-v7.json"
+import records from "../../../../runtime/tests/fixtures/events-v8.json"
 import { mergeSession } from "@/lib/logs"
 import {
   actionShots,
@@ -653,6 +653,59 @@ describe("v4 event projection", () => {
       },
     ])
     expect(thread.items.at(-1)?.kind).toBe("task")
+  })
+
+  it("reads the gate's events of a task's log as the runtime writes them", () => {
+    // The fixture's fourth log: a step the reviewer kept and the user approved, then a batch whose second action the
+    // runtime held back for its files.
+    const [turn, , , gateLog] = (records as { records: RunEvent[][] }).records
+    const handed = turn.map((event) =>
+      event.type === "task" ? { ...event, id: "t2", record: "task-2" } : event
+    )
+    const events = mergeSession(
+      [
+        { id: "turn-1", events: handed },
+        { id: "task-2", events: gateLog },
+      ],
+      true
+    ).events.filter((event) => event.type !== "plan" && event.type !== "input")
+    const item = buildThread(events).items.find((each) => each.kind === "task")
+    if (item?.kind !== "task") throw new Error("Expected task")
+    const steps = item.task.entries.flatMap((entry) =>
+      entry.kind === "step" ? [entry.step] : []
+    )
+    expect(steps.map((step) => step.approval)).toMatchObject([
+      {
+        id: "send-1",
+        autoReview: true,
+        reviewed: true,
+        outcome: "approved",
+        by: "web",
+      },
+      { id: "batch-1", autoReview: false, outcome: "held", by: "auto" },
+    ])
+    // What the runtime settled of each step comes with its action, under the names the page's types give them.
+    const [sent, batch] = gateLog.filter((event) => event.type === "action")
+    expect(sent.gate).toEqual([
+      {
+        how: "approved",
+        what: 'Left click on button "Send" in "Weekly report - Mail"',
+        lookups: 1,
+        unanswered: 0,
+        ms: 12.5,
+        slowest: 12.5,
+      },
+    ])
+    expect(batch.gate?.map((each) => [each.part, each.how])).toEqual([
+      [1, "safe"],
+      [2, "held"],
+    ])
+    const held = gateLog.find(
+      (event) => event.type === "confirm" && event.part === 2
+    )
+    if (held?.type !== "confirm") throw new Error("Expected confirm")
+    expect(held.files?.files.map((file) => file.older)).toEqual([true, false])
+    expect(held.why).toContain("were there before this run")
   })
 
   it("waits for the user while a step is asked of them, and not while auto review looks at it first", () => {
@@ -1429,7 +1482,7 @@ describe("the computers a message names", () => {
     const thread = buildThread([
       {
         type: "start",
-        v: 7,
+        v: 8,
         goal: "@Linux 2 上開終端機",
         computers: ["lab"],
         time: 1,

@@ -2,17 +2,43 @@
 
 import json
 
-# The fields every input action carries for approval; a confirm event says what they asked.
-CONFIRM_FIELDS = ("needs_confirmation", "consequence")
 # How the user answered a step awaiting approval.
 DECIDED = {"approved": "Approved.", "declined": "Declined", "took_control": "You took the desktop to do it yourself.",
            "held": "Not run: nobody is watching this run to approve it."}
+# What a step that waits for the user says after itself.
+ANSWER = ("Answer on the web page, or run `computer-use approve` (with `--always` to keep allowing it) or "
+          "`computer-use reject --message \"…\"`.")
 MAIN = "main"
+# Files of a step that are listed by name; with more, the count says the rest.
+MOST_FILES = 20
+
+
+def step_lines(step: dict) -> list[str]:
+    """What the runtime gathered of a step someone is asked about, a line each: why it waits, what the reviewer said
+    of it, the text it carries (a command, what it types), the files it removes or replaces, and what was read off
+    the computer. `step` is an approval as the status lists it, or a run's confirm event."""
+    lines = [f"  Why: {step['why']}"] if step.get("why") else []
+    lines += [f"  The reviewer says: {step['said']}"] if step.get("said") else []
+    if step.get("text"):
+        lines.append(f"  Its text: {step['text']}")
+    elif step.get("args"):
+        lines.append(f"  The call: {step.get('tool', '')} {json.dumps(shown_args(step['args']), ensure_ascii=False)}")
+    files = step.get("files")
+    if files and not files.get("listed"):
+        lines.append("  Files: it removes or replaces files, and which ones could not be listed.")
+    elif files:
+        named = [f"{each['path']} ({'there before this run' if each['older'] else 'made during this run'})"
+                 for each in files["files"][:MOST_FILES]]
+        more = files["count"] - len(named)
+        lines.append(f"  Files it removes or replaces ({files['count']}): " + ", ".join(named)
+                     + (f" and {more} more" if more > 0 else ""))
+    lines += [f"  Read off the computer: {step['read']}"] if step.get("read") else []
+    return lines
 
 
 def shown_args(args: dict) -> dict:
-    """An action's arguments as people read them: without the approval fields and those left empty."""
-    shown = {key: value for key, value in args.items() if key not in CONFIRM_FIELDS and value is not None}
+    """An action's arguments as people read them: without those left empty."""
+    shown = {key: value for key, value in args.items() if value is not None}
     if isinstance(shown.get("actions"), list):
         shown["actions"] = [
             {key: value for key, value in step.items() if value is not None} if isinstance(step, dict) else step
@@ -56,18 +82,21 @@ def line(event: dict) -> str | None:
             outcome = "" if event["status"] == "success" else f"  -> {event['result']}"
             number = f"m{event['n']}" if main else str(event["n"])
             return f"[{number:>3}] {event['tool']} {args}{outcome}"
-        case "confirm":
-            return (
-                f"The agent asks you to approve: {event['consequence']}\n"
-                "Answer on the web page, or run `computer-use approve` or `computer-use reject --message \"…\"`."
-            )
+        case "confirm" if event.get("waits"):
+            return "\n".join([f"A step waits for your approval: {event['consequence']}", *step_lines(event), ANSWER])
+        case "confirm":  # nobody is asked: said now, so that what is said of it next has its step
+            # The reviewer reads only a step kept for it; the others, the runtime holds by its own rules.
+            kept = "The reviewer reads a step" if event.get("auto_review") else "The runtime holds a step"
+            return "\n".join([f"      {kept}: {event['consequence']}", *(f"      {each}" for each in step_lines(event))])
         case "review":
             verdict = "lets it through" if event["allow"] else "does not let it through"
             rule = f" ({event['rule'].replace('_', ' ')})" if event.get("rule") else ""
-            return f"      Auto review {verdict}{rule}: {event.get('reason') or event.get('error', '')}"
+            said = f"      The reviewer {verdict}{rule}: {event.get('reason') or event.get('error', '')}"
+            return f"{said}\nThis step waits for your approval. {ANSWER}" if event.get("waits") else said
         case "decision" if event.get("outcome") == "held":
-            return f"      {DECIDED['held']}"
+            return f"      {' '.join(filter(None, [DECIDED['held'], event.get('note')]))}"
         case "decision" if event.get("by") != "auto":
             said = f": {event['note']}" if event.get("note") else ""
-            return f"      {DECIDED.get(event['outcome'], event['outcome'])}{said}"
+            kept = f" Kept in the {event['always']}'s allow list." if event.get("always") else ""
+            return f"      {DECIDED.get(event['outcome'], event['outcome'])}{said}{kept}"
     return None

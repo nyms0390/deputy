@@ -1,5 +1,6 @@
-"""A desktop task's guard: it holds steps that need approval, stops a task that is stuck, declined or disconnected,
-waits while the user has control, re-observes after either, and prunes old screenshots."""
+"""A desktop task's guard: it has the gate settle each step before it runs, stops a task that is stuck, disconnected
+or whose steps keep not running, waits while the user has control, re-observes after either, and prunes old
+screenshots."""
 
 import asyncio
 from typing import Literal
@@ -12,18 +13,16 @@ from computer_use.agent.trajectory import Trajectory
 from computer_use.desktop.control import Control
 from computer_use.desktop.executor import Disconnected, Executor
 from computer_use.events import NoteCode
-from computer_use.middleware.approvals import Confirmations
+from computer_use.middleware.approvals import Gate
 from computer_use.middleware.subagent import SubagentMiddleware
 from computer_use.prompts import notes
-from computer_use.prompts.computer import (
-    BATCHED, DECIDE_AGAIN, EARLIER_FAILED, SCREEN_NOW, disconnected_for, user_had_control,
-)
+from computer_use.prompts.computer import DECIDE_AGAIN, EARLIER_FAILED, SCREEN_NOW, disconnected_for, user_had_control
 from computer_use.tools.common import not_executed
 from computer_use.tools.desktop import content
 
-# Why this guard ended a task: its actions kept leaving the screen as it was, the desktop did not reconnect, or the user
-# declined MAX_DECLINES of its steps, or auto review held back MAX_HELD of them with nobody to ask
-# (middleware.approvals).
+# Why this guard ended a task: its actions kept leaving the screen as it was, the desktop did not reconnect, or too
+# many of its steps were not run (middleware.approvals: MAX_ROW in a row, MAX_NOT_RUN in all), the latest of them
+# declined by the user, or held back with nobody to ask.
 Stop = Literal["stuck", "disconnected", "declined", "held"]
 
 
@@ -48,8 +47,8 @@ class Turn:
 
 class DesktopMiddleware(SubagentMiddleware):
     """A desktop task's guard. It extends the guard rather than running beside it: what the main agent told it is
-    folded into a fresh screen before plain steering would read it, and a held step's refusal is logged by the guard
-    like any result. Hooks before the model run in stack order but tool wrappers nest first-outermost, so no order of
+    folded into a fresh screen before plain steering would read it, and the refusal of a step that was not run is
+    logged by the guard like any result. Hooks before the model run in stack order but tool wrappers nest first-outermost, so no order of
     two separate middleware keeps both."""
 
     def __init__(
@@ -58,7 +57,7 @@ class DesktopMiddleware(SubagentMiddleware):
         control: Control,
         log: Trajectory,
         web_url: str,  # where the user watches and takes over
-        confirm: Confirmations,
+        gate: Gate,
         inbox: Inbox,
         desktop: str,  # its name, said when it drops
     ):
@@ -67,12 +66,12 @@ class DesktopMiddleware(SubagentMiddleware):
         self.desktop = desktop
         self.control = control
         self.web_url = web_url
-        self.confirm = confirm
+        self.gate = gate
         self.turn: Turn | None = None
 
     @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state, runtime) -> dict | None:
-        """End a task that is stuck or whose steps the user keeps declining. Wait for the desktop, then while the user
+        """End a task that is stuck or whose steps keep not running. Wait for the desktop, then while the user
         has control; after either, hand the model a fresh screen with what the main agent told it meanwhile. The
         desktop comes first: one that does not reconnect ends the task whoever has control. Once the user hands
         control back, wait for the desktop again: it may have gone meanwhile."""
@@ -81,12 +80,12 @@ class DesktopMiddleware(SubagentMiddleware):
         if self.executor.stuck:
             return await self.stop(f"Stopped: the last {self.executor.repeats} actions did not change the screen.", "stuck",
                              count=self.executor.repeats)
-        if self.confirm.unattended:
-            return await self.stop(f"Stopped: auto review held back {self.confirm.held} of its steps.", "held",
-                             count=self.confirm.held)
-        if self.confirm.exhausted:
-            return await self.stop(f"Stopped: the user declined {self.confirm.declined} of its steps.", "declined",
-                             count=self.confirm.declined)
+        if self.gate.exhausted:
+            row, count, last = self.gate.row, self.gate.not_run, self.gate.last
+            latest = "held back with nobody watching to approve it" if last == "held" else "declined by the user"
+            return await self.stop(
+                f"Stopped: {count} of its steps were not run, the last {row} with no approved step between them, the "
+                f"latest {latest}.", "held" if last == "held" else "declined", count=count)
         changes: list[str] = []
         try:
             lost = await self.reconnect(changes)
@@ -117,6 +116,8 @@ class DesktopMiddleware(SubagentMiddleware):
     async def aafter_model(self, state, runtime) -> dict | None:
         message = state["messages"][-1]
         self.turn = Turn(message.tool_calls) if isinstance(message, AIMessage) else None
+        if isinstance(message, AIMessage):
+            self.gate.begin(message.tool_calls)
         return await super().aafter_model(state, runtime)
 
     async def awrap_tool_call(self, request, handler):
@@ -124,13 +125,12 @@ class DesktopMiddleware(SubagentMiddleware):
         try:
             if not await turn.ready(call):
                 result = not_executed(call, EARLIER_FAILED, "earlierFailed")
-            elif len(turn.ok) > 1 and (call.get("args") or {}).get("needs_confirmation") is True:
-                result = not_executed(call, BATCHED, "batched")
-            else:
-                result = await super().awrap_tool_call(request, handler)
-                ok = getattr(result, "status", "success") != "error"
+                await self.log.action(call, result)
                 return result
-            await self.log.action(call, result)
+            result = await super().awrap_tool_call(request, handler)
+            ok = getattr(result, "status", "success") != "error"
+            if isinstance(result, ToolMessage):  # what a page showed is what a later browser step is read against
+                self.gate.reader.saw(call["name"], call.get("args") or {}, result.text)
             return result
         finally:  # one that was cancelled or failed lets the calls after it go, as not run
             turn.finish(call, ok)
@@ -160,6 +160,9 @@ class DesktopMiddleware(SubagentMiddleware):
         return {"messages": [message], "jump_to": "end"}
 
     async def held(self, request) -> ToolMessage | None:
-        """A step that needs the user's approval runs only once they give it; a refusal is its result, logged in its
-        place like any other."""
-        return await self.confirm.check(request)
+        """The gate settles the step: one it does not let through is not run, and the refusal is its result, logged in
+        its place like any other."""
+        return await self.gate.check(request)
+
+    def settled(self, call: dict) -> list[dict]:
+        return self.gate.taken(call["id"])
