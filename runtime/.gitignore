@@ -1,3 +1,6 @@
 # Local runtime output (logs and screenshots)
 data/
+
+# The projects' root folders (CU_PROJECTS_DIR) are the deployment's own
+/projects/
 .coverage

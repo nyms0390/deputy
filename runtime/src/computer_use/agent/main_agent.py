@@ -11,6 +11,7 @@ from functools import partial
 
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool
 
 from computer_use.agent import title
 from computer_use.agent.background import Background
@@ -39,7 +40,7 @@ from computer_use.tools.coding import Attached, coding_tools
 from computer_use.tools.ocr import file_ocr_tools
 from computer_use.tools.skills import propose_skill_tool
 from computer_use.tools.web_search import web_search_tool
-from computer_use.storage import Runs
+from computer_use.storage import ProjectStore, Runs
 from computer_use.streaming import Draft
 from computer_use.userskills import UserSkills
 from computer_use.vms import POOL_ID
@@ -84,6 +85,7 @@ async def run_turn(
     titles: title.Titles | None = None,
     approvals: Callable[[], Approvals] | None = None,
     project: str | None = None,
+    projects: ProjectStore | None = None,
     memory: MemoryStore | None = None,
     opened: Callable[[Session], None] | None = None,
     sent: float | None = None,
@@ -145,13 +147,26 @@ async def run_turn(
 
     # The main agent's code tools, in the conversation's folder on the code runner. Offered while the runner is down
     # too: a call then fails at once, saying so.
-    attached, own = None, []
+    attached = None
     if code_runner is not None:
         attached = Attached(code_runner, store, thread, earlier.logs,
                             [each for each in media if "filename" in each], log.run)
-        own = coding_tools(code_runner, thread, lambda: session.current().run, attached.place)
+
+    async def own() -> list[BaseTool]:
+        """The code tools for one turn, naming the reference texts the conversation's project has now."""
+        if code_runner is None:
+            return []
+        within = await projects.get(store.user, project) if projects is not None and project else None
+        reference = None
+        if within is not None:
+            with contextlib.suppress(CodeRunnerError):  # a code tool's call says the runner is down
+                reference = await code_runner.reference(within.name)
+        tools = coding_tools(code_runner, thread, lambda: session.current().run, attached.place,
+                             within.name if within is not None else "", reference)
         if ocr is not None:  # the runner has no network: the runtime reads its files for it
-            own += file_ocr_tools(code_runner, thread, ocr, attached.place)
+            tools += file_ocr_tools(code_runner, thread, ocr, attached.place)
+        return tools
+
     # A message that continues a conversation is in the conversation's project, as its first turn says.
     if earlier.logs:
         project = earlier.project
@@ -174,6 +189,9 @@ async def run_turn(
         found = web_search_tool(settings, main, lambda: session.current(), MAIN)
         searching = [found] if found is not None else []
 
+    async def extra_tools() -> list[BaseTool]:
+        return [*await own(), *searching, propose_skill_tool(skills, thread, lambda: session.current())]
+
     session = Session(
         partial(main_agent, build_chat_model(main, settings, stream=True), skills=skills.listed), first=log,
         thread=thread,
@@ -182,7 +200,7 @@ async def run_turn(
         inbox=inbox, draft=draft, choices=choices,
         models=(computer_model, main.model), memory=remembering, project=project,
         watch=settings.web_url, background=background, blackboard=blackboard,
-        extra_tools=[*own, *searching, propose_skill_tool(skills, thread, lambda: session.current())],
+        extra_tools=extra_tools,
         max_calls=max_steps,
     )
     if opened is not None:  # the caller's hold on it, to stop its turn or a task on its own

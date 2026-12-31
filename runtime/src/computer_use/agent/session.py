@@ -114,7 +114,7 @@ class Session:
         resources: dict[str, Pick], named: Named | None,
         inbox: Inbox, draft: Draft, choices: RunChoices, models: tuple[str, str], memory: SessionMemory | None,
         project: str | None, watch: str, background: Background, blackboard: Blackboard,
-        computers: Callable[[], Awaitable[str | None]] | None = None, extra_tools: Sequence = (), max_calls: int,
+        computers: Callable[[], Awaitable[str | None]] | None = None, extra_tools: Callable[[], Awaitable[Sequence]], max_calls: int,
     ):
         self.main_agent, self.thread, self.agents, self.watch = main_agent, thread, agents, watch
         self.resources, self.named, self.inbox, self.draft = resources, named, inbox, draft
@@ -135,7 +135,8 @@ class Session:
         self.calls: set[asyncio.Future] = set()  # task tools' calls under way, which a stopped turn lets finish
         self.computers = computers
         self.told_computers: str | None = None  # the list the main agent last heard, in this conversation
-        self.extra_tools = list(extra_tools)  # its own tools where the deployment has them: code, OCR, web_search
+        # Its own tools where the deployment has them, asked for each turn: code, OCR, web_search.
+        self.extra_tools = extra_tools
 
     def current(self) -> Trajectory:
         """The log of the turn under way; tasks are handed over only from one."""
@@ -208,7 +209,7 @@ class Session:
         self.tools = [*handover_tools(tasks, self.background, self.inbox, with_computers=naming),
                       plan_tool(self.blackboard.plan, self.plan_written), ask_user,
                       task_actions_tool(self.first.store, self.thread),
-                      *conversation_tools(self.first.store, self.thread), *self.extra_tools]
+                      *conversation_tools(self.first.store, self.thread)]
 
     async def open_turn(self) -> Trajectory:
         log = await Trajectory.open(self.first.store, self.first.listeners)
@@ -230,12 +231,13 @@ class Session:
             self.told_computers = listed
         if bool(listed) != self.naming:  # a computer saved or removed since: the list and the tools agree
             self.equip(bool(listed))
+        extra = await self.extra_tools()
         given = len(self.messages)
         chat = ChatMiddleware(log, self.inbox, self.background, given, self.draft, self.date, self.named, self.idle,
                               self.calls)
         remembering = self.memory.middleware(log.run) if self.memory is not None else []
         agent = self.main_agent(
-            self.tools,
+            [*self.tools, *extra],
             [*remembering, chat, ReplyAtLimit(self.max_calls, log), retrying_failed_streams(), RestartingDraft(self.draft)],
         )
         config = {

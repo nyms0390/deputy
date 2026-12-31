@@ -1,8 +1,9 @@
 """Run a command confined to its conversation's folder: it may read and run the system, and read and write only that
-folder, whose files it may not execute (Landlock). In /tmp it may make and remove sockets and nothing else. Where the kernel has Landlock ABI 6 (Linux 6.12), it may also
+folder, whose files it may not execute (Landlock); its project's reference texts it may read. In /tmp it may make and remove sockets and nothing else. Where the kernel has Landlock ABI 6 (Linux 6.12), it may also
 signal only its own processes. Each file it writes stops at FILE_LIMIT bytes.
 
-Usage: python3 sandbox.py FOLDER COMMAND [ARG ...]. A kernel without Landlock refuses the command rather than run it
+Usage: python3 sandbox.py FOLDER REFERENCE COMMAND [ARG ...], REFERENCE being the reference texts' folder, or empty for
+none. A kernel without Landlock refuses the command rather than run it
 unconfined."""
 
 import ctypes
@@ -43,12 +44,15 @@ def handled(abi: int) -> int:
     return (1 << (13 + (abi >= 2) + (abi >= 3) + (abi >= 5))) - 1
 
 
-def confine(folder: str) -> None:
+def confine(folder: str, reference: str) -> None:
     abi = call(CREATE, None, 0, VERSION)
     rights = handled(abi)
     attr = struct.pack("QQQ", rights, 0, SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL) if abi >= 6 else struct.pack("Q", rights)
     ruleset = call(CREATE, ctypes.c_char_p(attr), len(attr), 0)
-    for path, allowed in [*SYSTEM.items(), *SOCKETS.items(), (folder, rights & ~EXECUTE)]:
+    lent = {**SYSTEM, **SOCKETS, folder: rights & ~EXECUTE}
+    if reference:
+        lent[reference] = READ_FILE | READ_DIR
+    for path, allowed in lent.items():
         parent = os.open(path, os.O_PATH | os.O_CLOEXEC)
         try:
             call(ADD, ruleset, PATH_BENEATH, ctypes.c_char_p(struct.pack("=Qi", allowed & rights, parent)), 0)
@@ -61,7 +65,7 @@ def confine(folder: str) -> None:
 
 
 if __name__ == "__main__":
-    folder, *command = sys.argv[1:]
-    confine(folder)
+    folder, reference, *command = sys.argv[1:]
+    confine(folder, reference)
     resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_LIMIT, FILE_LIMIT))
     os.execvp(command[0], command)

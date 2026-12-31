@@ -599,9 +599,11 @@ def test_no_agent_reaches_the_record_of_who_has_a_shared_desktop_or_is_on_it():
     does not mount and has no network to reach, and behind no tool, which would let an agent read or change it."""
     runtime = Path(__file__).parents[2]
     runner = (runtime / "compose.yaml").read_text(encoding="utf-8").split("\n  code-runner:\n")[1].split("\n\n")[0]
-    mounted = [line.split("- ")[1].split(":")[0] for line in runner.split("volumes:\n")[1].splitlines()
+    mounted = [line.split("- ")[1] for line in runner.split("volumes:\n")[1].splitlines()
                if line.strip().startswith("- ")]
-    assert mounted == ["code-runner", "workspace"] and "network_mode: none" in runner
+    assert mounted == ["code-runner:/run/code-runner", "workspace:/workspace",
+                       "${CU_PROJECTS_DIR:-projects}:/projects:ro"]  # the deployment's choice of folder, never written
+    assert "network_mode: none" in runner
     source = runtime / "src" / "computer_use"
     for module in [*(source / "tools").glob("*.py"), *(source / "middleware").glob("*.py")]:
         text = module.read_text(encoding="utf-8")

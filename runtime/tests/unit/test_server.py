@@ -438,6 +438,25 @@ async def test_unsupported_logs_are_hidden_and_direct_access_is_rejected_without
         assert await runs.events(run) == original
 
 
+async def test_commands_of_a_projects_conversation_run_for_the_project_by_its_name(settings, computer, code_runner, monkeypatch):
+    monkeypatch.setattr(server, "build_code_runner", lambda settings: code_runner)
+    app = create_app(settings, max_steps=10, desktops=desktops_of(computer, settings))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+    ) as api:
+        for name in ("Draft", "Rules"):  # renamed between the conversation's messages
+            script = AIMessage(content="", tool_calls=[tool_call("b1", "bash", script="ls")])
+            use_script(monkeypatch, [], main=[script, AIMessage("Done.")])
+            if name == "Draft":
+                project = (await api.post("/api/projects", json={"name": name})).json()["id"]
+                thread = (await api.post("/api/runs", json={"goal": "look", "project": project})).json()["thread"]
+            else:
+                await api.patch(f"/api/projects/{project}", json={"name": name})
+                await api.post("/api/runs", json={"goal": "again", "thread": thread})
+            await until_idle(api)
+    assert code_runner.projects == ["Draft", "Rules"]
+
+
 async def test_a_conversation_begun_in_a_project_on_the_page_is_listed_under_it(client, monkeypatch):
     project = (await client.post("/api/projects", json={"name": "  客戶  報價 "})).json()
     assert project["name"] == "客戶 報價"

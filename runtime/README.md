@@ -23,6 +23,7 @@ The API server and the agents reach everything outside the runtime through six i
 - **Windows Tools** (optional). The desktop agent can also run PowerShell with `run_command`, and act on web pages in Chrome with `browser_*` tools when the host has them installed. A running command or browser call stops when the user takes the desktop; a stopped browser call closes that Chrome. The agent may send several calls in one reply: they run in the order it wrote them and stop at the first that fails. A browser call returns text; the screen follows once before the agent's next step.
 - **Input on a changed screen.** An action decided from an older screen is held back, and the agent shown the current one, when another window has come to the front, lies under the pointer's target or has taken the keyboard, or when the picture there has changed. Linux desktops tell which windows they show; on Windows the host does, from windows-tools' `screen.windows` on, and without it, or with commands turned off, only the picture is compared.
 - **OCR** (optional). With `CU_OCR_URL` naming a PaddleOCR inference server, the desktop agent and the main agent each get an `ocr` tool, reading exact text or layout (tables, reading order): the desktop agent's off the screen, the main agent's off PDF pages, images and the pictures in Word, Excel and PowerPoint files in its working folder (the runtime reads them for it, since the code runner has no network).
+- **Project folders** (optional). With `CU_PROJECTS_DIR` naming a folder on the host, a project can have a root folder there, by its name, whose `reference/` texts, such as rules or guidelines, the main agent's commands can read in that project's conversations and cannot change (see Setup).
 - **Screen elements.** On this stack's Linux desktops, and on Windows when its host has windows-tools' `screen.elements`, the desktop agent can read the buttons, fields and text of the window in front, as its program tells screen readers of them (`read_ui`).
 - **Web search** (optional). With `CU_WEB_SEARCH=true`, the main agent gets a `web_search` tool: a call to its own model, at its effort, with its provider's built-in web search (OpenAI's Responses API `web_search`, which Azure OpenAI's `/openai/v1/` endpoint serves too, or Anthropic's `web_search_20250305`), which answers with cited sources. The desktop agent does not get it; browser work and internal or signed-in pages stay with the computer. Users can turn it off in Settings > Permissions. A search's tokens count as the calling agent's, and the searches are priced into the run's cost at $10 per 1,000 (OpenAI's and Anthropic's list prices); on Azure OpenAI set `CU_WEB_SEARCH_PRICE` to the rate your invoice shows ($14 at Grounding with Bing rates, or $7 to $8 if it is billed as Web IQ). On Azure, queries may leave the Azure compliance boundary, and an admin can block the tool for a subscription.
 - **Keep awake** (optional). With `CU_KEEP_AWAKE_SECONDS` set below Windows' lock timeout, the runtime nudges the pointer one pixel and back that often on each connected Windows computer that no task is using and nobody has taken over, so an idle session does not lock (the agent never types the password back). Check that your IT policy allows it.
@@ -138,6 +139,40 @@ Also optional: Python with pypdf and openpyxl, for PDFs and spreadsheets. On Win
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File windows-setup.ps1
 ```
+
+### Project folders
+
+Optional: a root folder for a project, with the texts its conversations are worked against, such as rules, standards or
+guidelines. Set `CU_PROJECTS_DIR` in `.env` to a folder on the host (a full path, or one that starts with `./`) and run
+`docker compose up -d`. In it, a project's root folder has the project's name:
+
+```text
+projects/
+└── Contracts/               # the project "Contracts"
+    └── reference/
+        ├── standard-a/
+        │   ├── VERSION      # Standard A, 2020 edition
+        │   ├── article-01.md
+        │   └── article-02.md
+        └── guidelines/
+            ├── VERSION      # Internal guidelines, March 2026
+            └── 3.2.md
+```
+
+Capitals do not matter, and `-` stands for each character a folder's name cannot hold (`\ / : * ? " < > |`): the
+project "A/B" has the folder `A-B`, and so does a project "a-b". A folder whose name starts with `.` is passed over. In a conversation of that project, the main agent's commands can read `reference/` at
+`/projects/Contracts/reference` and not change it. They can read nothing else under `/projects`: not another project's
+folder, and not what else the root folder holds. A conversation in no project reads none of it.
+
+**Who can read the texts:** projects are each user's own, and the folder goes by the name alone. Every user who has a
+project by that name reads its texts, so put nothing there that a user of this deployment may not see. What commands
+print goes to the model's provider.
+
+Each text is a folder of its own. One file for each article, named by its number, lets a command open an article by its
+number, search a text, or check that an article exists. A file named `VERSION` (UTF-8) says on its first line which
+edition the text is. `bash`'s description names each folder with its edition; files outside a text's folder can be read
+but are not named. A text added, changed or removed needs no restart: commands see it at once and the description at the
+main agent's next turn. The code runner's user (id 1000) must be able to read the folders, or no texts are named.
 
 ### Sign-in
 

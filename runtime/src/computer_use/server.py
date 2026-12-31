@@ -102,6 +102,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
     ocr = build_text_reader(settings)
     start_turn = partial(
         run_turn, settings, desktops=desktops, code_runner=code_runner, memory=memory,
+        projects=projects,
         judge=build_screen_judge(settings), ocr=ocr,
     )
     runner = Runner(store, start_turn, Titles(settings))
