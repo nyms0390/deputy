@@ -6,7 +6,7 @@ what the main agent has said and heard stays in memory from turn to turn. A sess
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
@@ -107,7 +107,8 @@ class Session:
     log, begun by the caller; `resources` pick what an agent's tasks hold while they run, by the agent's name.
     `computers` lists the user's computers while there are several to name, which each turn tells when it changed.
     `max_calls`: the model calls one turn may make; the main agent is told the number, and a turn that uses them ends
-    with a reply in words (middleware.chat.ReplyAtLimit)."""
+    with a reply in words (middleware.chat.ReplyAtLimit). `standing`: why each of the main agent's tools runs with
+    nobody asked, by its name; one it does not name is not run."""
 
     def __init__(
         self, main_agent: MainAgent, *, first: Trajectory, thread: str, agents: dict[type[Subagent], MakeAgent],
@@ -115,6 +116,7 @@ class Session:
         inbox: Inbox, draft: Draft, choices: RunChoices, models: tuple[str, str], memory: SessionMemory | None,
         project: str | None, watch: str, background: Background, blackboard: Blackboard,
         computers: Callable[[], Awaitable[str | None]] | None = None, extra_tools: Sequence = (), max_calls: int,
+        standing: Mapping[str, str],
     ):
         self.main_agent, self.thread, self.agents, self.watch = main_agent, thread, agents, watch
         self.resources, self.named, self.inbox, self.draft = resources, named, inbox, draft
@@ -125,6 +127,7 @@ class Session:
         self.background, self.blackboard = background, blackboard
         background.on_task = self.task_changed
         self.max_calls = max_calls
+        self.standing = standing  # why each of the main agent's tools runs with nobody asked, by name
         # Fixed while the session works, appended after the rules: the date and the turn's limit.
         self.date = f"{notes.today(choices.timezone)}\n\n{notes.turn_limit(max_calls)}"
         self.idle: set[str] = set()  # replies the main agent wrote while no task ran, whose hand-overs count
@@ -232,7 +235,7 @@ class Session:
             self.equip(bool(listed))
         given = len(self.messages)
         chat = ChatMiddleware(log, self.inbox, self.background, given, self.draft, self.date, self.named, self.idle,
-                              self.calls)
+                              self.calls, self.standing)
         remembering = self.memory.middleware(log.run) if self.memory is not None else []
         agent = self.main_agent(
             self.tools,

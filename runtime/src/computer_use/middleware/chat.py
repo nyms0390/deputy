@@ -2,7 +2,7 @@
 on hand-overs and on a turn's model calls, and every message logged as it arrives."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence, Set
 
 from langchain.agents.middleware import AgentMiddleware, ModelResponse, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -118,7 +118,7 @@ class ChatMiddleware(AgentMiddleware):
 
     def __init__(
         self, log: Trajectory, inbox: Inbox, background: Background, given: int, draft: Draft, date: str,
-        named: Named | None, idle: set[str], calls: set[asyncio.Future],
+        named: Named | None, idle: set[str], calls: set[asyncio.Future], standing: Set[str],
     ):
         super().__init__()
         self.log = log
@@ -131,6 +131,8 @@ class ChatMiddleware(AgentMiddleware):
         self.idle = idle  # its replies written while none ran, whose hand-overs count (over_limit), across turns
         self.calls = calls  # its task tools' calls under way, each to finish even if the turn is stopped
         self.named = named  # what a message's named computers come with
+        # The gate for the main agent's steps: the tools that run with nobody asked. One not named is not run.
+        self.standing = standing
 
     @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state, runtime) -> dict | None:
@@ -192,6 +194,12 @@ class ChatMiddleware(AgentMiddleware):
         return await asyncio.shield(call)
 
     async def call(self, request, handler):
+        call = request.tool_call
+        if request.tool is not None and call["name"] not in self.standing:
+            result = ToolMessage(content=notes.NO_STANDING, tool_call_id=call["id"], name=call["name"], status="error")
+            await self.log.action(call, result, MAIN)
+            return result
         result = over_limit(request, self.idle) or await handler(request)
-        await self.log.action(request.tool_call, result, MAIN)
+        settled = {"how": "safe", "what": call["name"], "lookups": 0, "ms": 0.0}
+        await self.log.action(call, result, MAIN, [settled] if request.tool is not None else ())
         return result

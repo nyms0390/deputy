@@ -1,4 +1,5 @@
 import asyncio
+import fnmatch
 import io
 import itertools
 import json
@@ -25,6 +26,7 @@ from computer_use.agent.subagent import Subagent, TaskContext
 from computer_use.middleware.subagent import SubagentMiddleware
 from computer_use.prompts import notes
 from computer_use.tools.coding import coding_tools
+import computer_use.agent.review as review
 import computer_use.agent.title as title
 import computer_use.desktop.control
 import computer_use.desktop.executor
@@ -32,7 +34,6 @@ import computer_use.desktop.screen
 from computer_use.runner import Runner
 from computer_use.agent.background import Background
 from computer_use.tools.desktop import desktop_tools
-from computer_use.desktop.actions import CONFIRMABLE
 from computer_use.agent.trajectory import Trajectory
 from computer_use.agent.history import in_call_order, with_media
 from computer_use.middleware.common import without_screenshots
@@ -49,6 +50,7 @@ from computer_use.agent.catalog import LOW_TO_MAX, MODELS, Model
 from computer_use.agent.usage import Price
 from computer_use.desktop.control import ApprovalFile, ControlFile, RunLock
 from computer_use.desktop.executor import Executor
+from computer_use.native import HostError
 
 
 OBSERVE_CALL = {"type": "tool_call", "name": "screenshot", "args": {}, "id": "call_observe"}
@@ -463,9 +465,7 @@ class StreamingModel(ScriptedModel):
 
 
 def tool_call(call_id, name, **args):
-    """A model's tool call; an input action says it needs no approval unless the test says otherwise."""
-    if name in CONFIRMABLE:
-        args = {"needs_confirmation": False, **args}
+    """A model's tool call."""
     return {"id": call_id, "name": name, "args": args, "type": "tool_call"}
 
 
@@ -483,7 +483,38 @@ def use_script(monkeypatch, replies, main=None) -> tuple[ScriptedModel, Scripted
     )
     monkeypatch.setattr(computer_agent, "build_chat_model", lambda _spec, _settings: computer_model)
     monkeypatch.setattr(main_agent, "build_chat_model", lambda _spec, _settings, **_: main_model)
+    if getattr(computer_agent.review_steps, "scripted", None) is None:  # a reviewer the test scripted stays
+        use_reviewer(monkeypatch)
     return computer_model, main_model
+
+
+# What the reviewer reports of a step unless a test says otherwise: an easily undone part of the task the user asked
+# for, which passes when `asked` is in the user's messages.
+PASS = {"seen": True, "plain": True, "from_screen": False, "reaches_others": False, "secret": False,
+        "changes_files": False, "undo": "easy", "access": False, "outside": False, "personal": False, "asks": "task",
+        "asked": "", "reason": "A step of the task."}
+
+
+def reviews(*steps: dict) -> AIMessage:
+    """The reviewer's answer to one call: a report for each step in order, PASS but for what the test says of it."""
+    return AIMessage(json.dumps({"steps": [{**PASS, "step": number, **each} for number, each in enumerate(steps, 1)]}))
+
+
+def use_reviewer(monkeypatch, replies=None) -> ScriptedModel:
+    """The reviewer's model answers `replies` in turn, through the real review (agent.review), and records what it was
+    asked. Without replies the reviewer is stood in for whole: it lets every step it is shown through, so a test of
+    something else runs its steps, whatever the desktop of the test tells of them."""
+    model = ScriptedModel(messages=iter(replies or ()), received=[], bindings=[])
+    real = review.review_steps
+
+    async def review_steps(_model, context, steps, png, said=(), unwatched=False, files=()):
+        if replies is None:
+            return [review.Verdict(True, {"reason": "Passed by the test's reviewer."}, seen=True) for _ in steps]
+        return await real(model, context, steps, png, said, unwatched, files)
+
+    review_steps.scripted = replies
+    monkeypatch.setattr(computer_agent, "review_steps", review_steps)
+    return model
 
 
 def helper_script(monkeypatch, settings, replies, code_runner=None, max_steps: int = 10, model=None) -> ScriptedModel:
@@ -723,6 +754,126 @@ async def whole_record(data_dir: Path, finished) -> None:
 @pytest.fixture
 def computer() -> FakeComputer:
     return FakeComputer()
+
+
+HOST_TARGET = {"environmentGeneration": "g", "hostInstance": "h", "sessionId": 1, "controlEpoch": 1}
+
+
+def element(role: str, name: str = "", *states: str, inside=(), window="Untitled - Notepad", process="notepad.exe",
+            id: int = 1) -> dict:
+    """What a host's screen.at tells of one place: the element, what holds it (outermost first, each a role or a
+    (role, name)) and its window, numbered `id`, which is also the window a click there lands in."""
+    held = [{"role": each, "name": ""} if isinstance(each, str) else {"role": each[0], "name": each[1]} for each in inside]
+    return {
+        "element": {"role": role, "name": name, "value": None, "left": 0, "top": 0, "right": 10, "bottom": 10,
+                    "states": list(states)},
+        "inside": [{"role": "window", "name": window}, *held],
+        "window": {"id": id, "title": window, "process": process},
+        "lands": {"id": id, "title": window, "process": process},
+    }
+
+
+def command(name: str, *arguments, resolved: str | None = None, kind: str = "cmdlet") -> dict:
+    """One command of a host's exec.parse: each argument a constant text, or (parameter, text), with a text of None
+    for a switch and of ... for one that is no constant."""
+    told = []
+    for each in arguments:
+        parameter, text = (None, each) if isinstance(each, str) else each
+        told.append({"parameter": parameter, "text": None if text is ... else text, "constant": text is not ...})
+    return {"name": name, "resolved": resolved or name, "kind": kind, "arguments": told}
+
+
+REPORTS = ("member_call", "command_expression", "invoke_expression", "assignment_to_drive", "type_definition",
+           "assignment", "splat", "expression_input", "variable", "other")  # the kinds a host of today tells
+
+
+def parse(*commands: dict, redirects=(), dynamic=(), errors=()) -> dict:
+    return {"commands": list(commands), "dynamic": list(dynamic), "errors": list(errors), "reports": list(REPORTS),
+            "redirects": [{"to": to, "append": False, "constant": to is not None} for to in redirects]}
+
+
+def item(path: str, age: float, folder: bool = False, link: bool = False, made: float | None = None) -> dict:
+    """A file as a host's file.list tells it: last written `age` seconds ago, and made then too unless `made` says."""
+    return {"path": path, "folder": folder, "size": 12, "link": link,
+            "madeMsAgo": int((age if made is None else made) * 1000), "writtenMsAgo": int(age * 1000)}
+
+
+class FactHost:
+    """A Windows Tools host that has the calls the gate reads a step with, answering what the test set: the element
+    at each point and with the keyboard (`at`, by point, None for the keyboard), the selection, what each command text
+    parses to, and the files there are. It remembers every call."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, dict | None]] = []
+        self.capabilities = ["describe", "exec.run", "screen.at", "screen.selection", "exec.parse", "file.list"]
+        self.screen = {"width": 1280, "height": 800}
+        self.at: dict[tuple[int, int] | None, dict] = {}
+        self.selected: dict = {"window": None, "items": [], "files": False}
+        self.parses: dict[str, dict] = {}
+        self.files: list[dict] = []
+        self.told = True  # whether the files' ages can be trusted
+        self.home = "C:\\work"
+        self.fail: set[str] = set()  # the methods that fail
+        self.cut: dict[str, str] = {}  # the methods whose answer is cut short, and how
+        self.listed: list[dict] = []  # the tools the host lists
+        self.windows: dict | None = None  # what screen.windows tells, for a test that adds the capability
+        self.pages: dict[str, str] = {}  # what each of the host's tools answers, by its name
+        self.ran = {"state": "succeeded", "exitCode": 0, "error": None, "durationMs": 3, "output": "ok\r\n",
+                    "outputTruncated": False}
+
+    async def call(self, method, target=None, args=None, *, timeout=5):
+        self.calls.append((method, args))
+        if method in self.fail:
+            raise HostError("internal_error", "The host failed.")
+        cut = {"cut": self.cut.get(method)}
+        if method == "exec.run":
+            return {**self.ran, "output": self.home + "\r\n"} if args["command"] == "(Get-Location).Path" else self.ran
+        if method == "screen.at":
+            told = self.at.get((args["x"], args["y"]) if args else None)
+            return {"screen": self.screen, "element": None, "inside": [], "window": None, **(told or {}), **cut}
+        if method == "screen.selection":
+            return {**self.selected, **cut}
+        if method == "exec.parse":
+            if args["command"] not in self.parses:
+                raise HostError("internal_error", "No parse was set for this text.")
+            return {**self.parses[args["command"]], **cut}
+        if method == "file.list":
+            return self._list(args) | cut
+        if method == "screen.windows":
+            return self.windows
+        return {"target": HOST_TARGET, "controlOwner": "human" if method == "control.takeover" else "agent",
+                "capabilities": self.capabilities}
+
+    def _list(self, args: dict) -> dict:
+        found, missing = {}, []
+        for path in args["paths"]:
+            wanted = path.casefold().rstrip("\\")
+            named = [each for each in self.files if fnmatch.fnmatchcase(each["path"].casefold(), wanted)]
+            if not named and not set("*?[") & set(path):
+                missing.append(path)
+            for each in named:
+                found[each["path"]] = each
+                if args.get("deep") and each["folder"]:
+                    beneath = each["path"].casefold() + "\\"
+                    found.update({other["path"]: other for other in self.files
+                                  if other["path"].casefold().startswith(beneath)})
+        return {"items": list(found.values()), "missing": missing, "told": self.told}
+
+    async def call_tool(self, name, target, args, *, timeout):
+        self.calls.append((name, args))
+        return {"content": [{"type": "text", "text": self.pages.get(name, "Done.")}]}
+
+    async def tools(self, *, timeout=5):
+        return self.listed
+
+    def asked(self, method: str) -> list[dict | None]:
+        """The arguments of each call of one method, in order."""
+        return [args for called, args in self.calls if called == method]
+
+
+@pytest.fixture
+def host() -> FactHost:
+    return FactHost()
 
 
 @pytest.fixture

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 
+import { keptIds, noticeAllowed } from "@/components/composer/allow-notice"
 import { showError } from "@/components/notice"
 import {
   ApiError,
@@ -17,6 +18,7 @@ import {
   type Started,
   type Status,
 } from "@/lib/api"
+import { answerOf, type Holder } from "@/lib/approval-card"
 import { sentWith, type Attachment } from "@/lib/attachments"
 import { currentChoices } from "@/lib/choices"
 import { t, useT } from "@/lib/i18n"
@@ -289,15 +291,24 @@ export function useConversationActions({
   }
 
   // A step answered elsewhere disappears on refresh without reporting a conflict as an error.
-  async function answer(decision: Decision, note: string) {
+  // `always` approves it and keeps its allow entry in that holder's list, which a notice then offers to undo.
+  async function answer(decision: Decision, note: string, always?: Holder) {
     if (!approval) return false
-    const { id, desktop } = approval
+    const { desktop, entry } = approval
+    const sent = answerOf(approval, decision, note, always)
+    // What the lists held before the answer, so that Undo takes back the entry this answer added and no other.
+    const before = sent.always ? await keptIds() : null
     const done = await act(
-      () => api.approval(desktop, id, decision, note).then(() => true),
+      () =>
+        api
+          .approval(desktop, sent.id, sent.decision, sent.note, sent.always)
+          .then(() => true),
       {
         ignore: (error) => error instanceof ApiError && error.status === 409,
       }
     )
+    if (done && sent.always && entry)
+      void noticeAllowed(sent.always, entry, before)
     return done !== null
   }
 

@@ -25,6 +25,7 @@ from starlette.routing import Route
 
 from computer_use.agent.background import LIMIT, OWNER
 from computer_use.agent.main_agent import SUBAGENTS, run_turn
+from computer_use.allow import deployment_entries
 from computer_use.auth import Authenticate, build_authenticator
 from computer_use.agent.models import MAIN_AGENT, efforts, named, offered, starting, unavailable
 from computer_use.agent.title import MAX_CHARS, Titles, title_model
@@ -94,7 +95,8 @@ AGENTS = (MAIN_AGENT, *(each.agent for each in SUBAGENTS))
 
 def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = None) -> Starlette:
     """The server; `desktops` stands in for the saved desktops in tests."""
-    store, projects, memory, saved = build_stores(settings)
+    store, projects, memory, saved, allow = build_stores(settings)
+    deployment = deployment_entries(settings.allow_file)  # read as the server starts, so a bad file is said then
     uploads = Uploads(store.files)
     authenticator = build_authenticator(settings)
     desktops = desktops if desktops is not None else build_desktops(settings, saved)
@@ -102,7 +104,7 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
     ocr = build_text_reader(settings)
     start_turn = partial(
         run_turn, settings, desktops=desktops, code_runner=code_runner, memory=memory,
-        judge=build_screen_judge(settings), ocr=ocr,
+        judge=build_screen_judge(settings), ocr=ocr, allow=allow, deployment=deployment,
     )
     runner = Runner(store, start_turn, Titles(settings))
     share = ScreenShare()
@@ -522,7 +524,32 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             except ConversationBusy as error:
                 return busy(error.run)
         await projects.delete(user, project)
+        await allow.drop_project(user, project)
         return JSONResponse({"deleted": project, "conversations": threads})
+
+    async def list_allowed(request: Request) -> JSONResponse:
+        """The asker's allow entries and "always ask" entries, a project's among them, and the deployment's."""
+        return JSONResponse({
+            "entries": [asdict(each) for each in await allow.list(me(request))],
+            "deployment": list(deployment),
+        })
+
+    async def add_allowed(request: Request) -> JSONResponse:
+        """Keeps an entry in the asker's allow list, in a project's with "project", or in their "always ask" list
+        with "list": "ask"."""
+        data = await body(request)
+        project, name = await project_of(request, {"project": data.get("project")}), data.get("list", "allow")
+        if name not in ("allow", "ask"):
+            raise HTTPException(400, 'list must be "allow" or "ask"')
+        try:
+            return JSONResponse(asdict(await allow.add(me(request), data.get("entry"), name, project)), 201)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+
+    async def remove_allowed(request: Request) -> JSONResponse:
+        if not await allow.remove(me(request), request.path_params["entry"]):
+            raise HTTPException(404, "no such entry")
+        return JSONResponse({"deleted": request.path_params["entry"]})
 
     async def stop_run(request: Request) -> JSONResponse:
         """Stops one log: a turn (its tasks go on) or a task (the others go on)."""
@@ -688,6 +715,9 @@ def create_app(settings: Settings, max_steps: int, desktops: Desktops | None = N
             Route("/api/projects", new_project, methods=["POST"]),
             Route("/api/projects/{project}", rename_project, methods=["PATCH"]),
             Route("/api/projects/{project}", delete_project, methods=["DELETE"]),
+            Route("/api/allow", list_allowed),
+            Route("/api/allow", add_allowed, methods=["POST"]),
+            Route("/api/allow/{entry}", remove_allowed, methods=["DELETE"]),
         ],
         middleware=[Middleware(Authenticate, authenticator=authenticator)],
         exception_handlers={HTTPException: http_error},

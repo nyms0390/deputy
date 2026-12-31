@@ -414,11 +414,11 @@ export function describeActions(calls: { tool: string; args: Args }[]) {
   return say.kindList([...kinds])
 }
 
-// A browser call: a script as it is, of another the arguments, without the tab's number and what it asked approval with.
+// A browser call: a script as it is, of another the arguments, without the tab's number.
 function browserCall(tool: string, args: Args): string {
   if (tool === "browser_evaluate_script") return String(args.function ?? "")
   const own = Object.entries(args).filter(
-    ([name]) => !["pageId", "needs_confirmation", "consequence"].includes(name)
+    ([name]) => name !== "pageId"
   )
   return callLines(Object.fromEntries(own))
 }

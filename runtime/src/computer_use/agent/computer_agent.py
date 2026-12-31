@@ -1,7 +1,7 @@
 """The computer-use agent, and how each of its tasks picks and holds one of the user's desktops."""
 
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -12,25 +12,29 @@ from computer_use.agent.background import Refusal
 from computer_use.agent.blackboard import Board
 from computer_use.agent.inbox import SUBAGENT, Inbox
 from computer_use.agent.models import MAIN_AGENT, build_chat_model, chosen
-from computer_use.agent.review import Verdict, action_records, review_step
+from computer_use.agent.review import Files, Verdict, review_lines, review_steps
 from computer_use.agent.subagent import Result, Subagent, TaskContext
 from computer_use.agent.trajectory import Trajectory
+from computer_use.allow import Lists
 from computer_use.computers import ComputerError
 from computer_use.computers.linux_browser import LinuxBrowser
-from computer_use.computers.linux_desktop import DesktopSocket, LinuxCommands, LinuxElements, LinuxFiles
+from computer_use.computers.linux_desktop import DesktopSocket, LinuxCommands, LinuxElements, LinuxFacts, LinuxFiles
 from computer_use.config import Approvals
 from computer_use.desktop.control import HOLD_IDLE_SECONDS, RELEASING, DesktopBusy, RunLock, release_input
 from computer_use.desktop.executor import STOP_REPEATS, ActionResult, Executor
+from computer_use.desktop.facts import ComputerFacts, NoFacts
 from computer_use.desktop.files import ComputerFiles
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
+from computer_use.desktop.reading import Reader
 from computer_use.desktops import Desktop, Desktops, wait_connected
-from computer_use.middleware.approvals import MAX_DECLINES, MAX_HELD, Confirmations
+from computer_use.middleware.approvals import MAX_NOT_RUN, MAX_ROW, Gate, Review
 from computer_use.middleware.common import KEEP_SCREENSHOTS, PRUNE_EVERY
 from computer_use.middleware.desktop import DesktopMiddleware
 from computer_use.middleware.skills import SkillsMiddleware
 from computer_use.native import HostError
 from computer_use.native.execution import Commands, WindowsElements
+from computer_use.native.facts import WindowsFacts
 from computer_use.native.files import WindowsFiles
 from computer_use.native.screen import layout as host_layout
 from computer_use.prompts import notes
@@ -48,7 +52,7 @@ from computer_use.tools.desktop import content, desktop_tools, takeover_tool
 from computer_use.sandbox import CodeRunner
 from computer_use.tools.browser import browser_tools
 from computer_use.tools.elements import element_tools
-from computer_use.tools.files import file_tools
+from computer_use.tools.files import copy_targets, file_tools
 from computer_use.tools.ocr import ocr_tools
 
 
@@ -108,6 +112,9 @@ class ComputerAgent(Subagent):
         judge: ScreenJudge | None = None,
         ocr: TextReader | None = None,
         runner: CodeRunner | None = None,  # where the conversation's working folder is, for copies to and from it
+        lists: Callable[[], Awaitable[Lists]] | None = None,  # the allow lists that hold for a step, read for each
+        always: Callable[[dict, str], Awaitable[str]] | None = None,  # keeps an entry the user answered "always" for
+        keeps: Sequence[str] = (),  # the lists `always` can keep an entry in: "user", "project"
     ):
         super().__init__(context, log, remembered)
         self.runner = runner
@@ -116,12 +123,18 @@ class ComputerAgent(Subagent):
         self.os = desktop.os
         self.control = desktop.control
         self.judge = judge
-        self.windows = desktop.tools if context.choices.commands else None
+        # The Windows host: the runtime reads its own facts of each step through it whatever the user chose, and the
+        # agent gets its tools only where the user left commands on.
+        self.host = desktop.tools
+        self.windows = self.host if context.choices.commands else None
         linux = DesktopSocket(desktop.spec.address) if desktop.spec.kind == "x11" else None
         self.linux = linux if linux is not None and linux.served() else None
         self.ocr = ocr
         # Read per step, so a change the user makes mid-run applies.
         self.approvals = approvals
+        self.lists = lists if lists is not None else _no_lists
+        self.always = always
+        self.keeps = keeps
 
     async def run(self, task: str, told: Inbox) -> Result:
         """Run a task and capture a final screen for the main agent to check; a desktop failure ends the task with an
@@ -146,19 +159,17 @@ class ComputerAgent(Subagent):
 
     def opening(self, task: str, board: Board) -> str:
         return f"{super().opening(task, board)} " + limits(
-            STOP_REPEATS, MAX_DECLINES, KEEP_SCREENSHOTS, KEEP_SCREENSHOTS + PRUNE_EVERY - 1,
+            STOP_REPEATS, MAX_ROW, MAX_NOT_RUN, KEEP_SCREENSHOTS, KEEP_SCREENSHOTS + PRUNE_EVERY - 1,
         )
 
     def how(self) -> str:
-        return stopped(self.stop_reason, self.context.max_steps, MAX_DECLINES, MAX_HELD)
+        return stopped(self.stop_reason, self.context.max_steps, MAX_ROW, MAX_NOT_RUN)
 
-    async def records(self) -> list[str]:
-        """Every action whose input an agent sent in this conversation, this task's included."""
-        runs = await self.log.store.runs(self.context.thread)
-        return [
-            record for each in runs
-            for record in action_records(await self.log.store.events(each.id, messages=False))
-        ]
+    async def began(self) -> float:
+        """When the work under way began: the user's message that began the session, or, where that is later, when the
+        user last gave the desktop back, as what is there then may be theirs."""
+        runs = {each.id: each for each in await self.log.store.runs(self.context.thread)}
+        return max(runs[runs[self.log.run].session].started, self.control.read().since)
 
     async def _run(self, task: str, told: Inbox) -> tuple[str, ActionResult]:
         board = await self.context.blackboard.read(self.task_id)
@@ -167,30 +178,36 @@ class ComputerAgent(Subagent):
         settings, agents = self.context.settings, self.context.choices.agents
         reviewer = chosen(settings, MAIN_AGENT, agents)
 
-        async def review(step: str, png: bytes | None) -> Verdict:
-            """Auto review by the main agent's model; the words it quotes as the user's must be in the user's messages,
-            and a target it names in them or in the input the agent sent."""
+        def said() -> list[str]:
+            """The user's own words: this run's messages and the conversation's earlier requests. Not what the main
+            agent sent the task, which opens with its own words."""
+            return [*self.words(), *board.requests]
+
+        async def review(
+            steps: Sequence[str], files: Sequence[Files], png: bytes | None, unwatched: bool,
+        ) -> list[Verdict]:
+            """The reviewer, on the main agent's model; the words it quotes as the user's must be in their messages.
+            Of the task so far it reads the runtime's record of each step, with nothing the agent said of it."""
             sent = [message.text for message in told.read(SUBAGENT)]
-            context = review_context(text, sent, await self.steps())
-            # Not `sent`: it opens with the main agent's own words. What the user said since is in words() too.
-            said = [*self.words(), *board.requests]
-            return await review_step(build_chat_model(reviewer, settings), context, step, png, said, await self.records())
+            context = review_context(text, sent, review_lines(await self.log.store.events(self.log.run)))
+            return await review_steps(build_chat_model(reviewer, settings), context, steps, png, said(), unwatched,
+                                      files)
 
         layout = partial(host_layout, self.windows) if self.windows is not None else None
         executor = Executor(self.computer, self.control, self.judge, layout)  # fresh for each task, so nothing carries over
         commands = self.context.choices.commands
         browser = LinuxBrowser(self.linux, executor) if self.linux is not None and commands else None
         try:
-            if self.windows is not None:
-                await self.windows.start()
+            if self.host is not None:
+                await self.host.start()
             # After the lease is taken: the host lists its browser tools only to the lease's holder.
             listed = await (self._host_tools() if browser is None else browser.listed())
-            tools, guard = self._equipped(executor, told, review, listed, browser)
+            tools, guard = self._equipped(executor, told, review, said, listed, browser)
             start = HumanMessage(content=content(await executor.observe(f"{text}\n\n{FIRST_SCREEN}")))
             await self.log.input(start, "observe")
             choice = chosen(settings, self.agent, agents)
             self.log.uses(choice.model, name=self.agent)
-            self.log.uses(reviewer.model, MAIN)  # auto review's tokens are priced as the main agent's
+            self.log.uses(reviewer.model, MAIN)  # the reviewer's tokens are priced as the main agent's
             reply = await self.invoke(
                 build_chat_model(choice, settings),
                 tools,
@@ -202,8 +219,8 @@ class ComputerAgent(Subagent):
             await release_input(self.control, self.computer, "agent")
             if browser is not None:
                 browser.close()
-            if self.windows is not None:
-                await self.windows.close()
+            if self.host is not None:
+                await self.host.close()
 
     async def _host_tools(self) -> list[dict]:
         """The tools the Windows host lists; none when it does not answer, and the task goes on without them."""
@@ -215,23 +232,35 @@ class ComputerAgent(Subagent):
             return []
 
     def _equipped(
-        self, executor: Executor, told: Inbox, review: Callable[[str, bytes | None], Awaitable[Verdict]],
-        listed: list[dict], browser: LinuxBrowser | None,
+        self, executor: Executor, told: Inbox, review: Review, said: Callable[[], Sequence[str]], listed: list[dict],
+        browser: LinuxBrowser | None,
     ) -> tuple[list[BaseTool], DesktopMiddleware]:
-        """A task's tools, and the guard that holds, stops and re-observes around them."""
+        """A task's tools, and the guard that settles each step, stops and re-observes around them."""
         settings = self.context.settings
-        confirm = Confirmations(self.desktop.approvals, self.control, executor, self.log, review, self.approvals)
         native, files = self._on_the_computer(executor, listed, browser)
+        targets = None
         if self.runner is not None and files is not None:
             native += file_tools(files, executor, self.runner, self.context.thread, self.log.run)
+            targets = partial(copy_targets, files, self.runner, self.context.thread)
+        reader = Reader(self._facts(), executor, said, lambda: self.context.request, self.began, targets)
+        gate = Gate(self.desktop.approvals, self.control, executor, self.log, reader, review, self.approvals,
+                    self.lists, self.always, self.keeps)
+        executor.before = gate.part
         reading = ocr_tools(executor, self.ocr) if self.ocr else []
 
         def announce(reason: str) -> None:
             self.log.note(f"Agent requests a takeover: {reason}\nOpen {settings.web_url}", "takeoverRequested")
 
         tools = [*desktop_tools(executor), *native, *reading, takeover_tool(self.control, self.computer, announce)]
-        return tools, DesktopMiddleware(executor, self.control, self.log, settings.web_url, confirm, told,
+        return tools, DesktopMiddleware(executor, self.control, self.log, settings.web_url, gate, told,
                                         self.desktop.spec.name)
+
+    def _facts(self) -> ComputerFacts:
+        """What this computer tells the runtime of a step: read through the Windows host or the Linux desktop's
+        socket, whatever the user chose to offer the agent; nothing on a computer with neither."""
+        if self.host is not None:
+            return WindowsFacts(self.host)
+        return LinuxFacts(self.linux) if self.linux is not None else NoFacts()
 
     def _on_the_computer(
         self, executor: Executor, listed: list[dict], browser: LinuxBrowser | None,
@@ -256,6 +285,10 @@ class ComputerAgent(Subagent):
             return await executor.observe(LAST_SCREEN)
         except ComputerError as error:
             return ActionResult(False, f"No screenshot: {error}")
+
+
+async def _no_lists() -> Lists:
+    return Lists()
 
 
 @dataclass

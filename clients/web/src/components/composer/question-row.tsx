@@ -1,14 +1,18 @@
 import { cn } from "cn"
 
+import { StepDetail } from "@/components/composer/approval-card"
 import { HandIcon } from "@/components/icons"
 import { ScreenshotPeek } from "@/components/screenshot-viewer"
-import { screenshotUrl } from "@/lib/api"
+import { screenshotUrl, type Approval } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 
 /** What was asked last, kept while its row folds away so it does not go blank as it closes. */
 export type Asked = {
   question: string | null
+  detail?: string | null // what code read of a step, under the question in the muted colour
   shot: { run: string; name: string } | null // the screen the step was decided from
+  approval?: Approval | null // the step asked about, for what stands under its lines
+  granting?: boolean // the entry an "always" answer would save is open
 }
 
 /** The row over the composer's text that says what it asks, with a small copy of the screen a step was decided from,
@@ -46,7 +50,9 @@ export function QuestionRow({
       <div className="flex min-h-0 flex-col justify-end overflow-hidden">
         <div
           className={cn(
-            "flex shrink-0 items-center gap-2.5 pt-3.5 pr-4 pl-4.5 transition-[opacity,translate] duration-300 ease-(--ease-drawer) motion-reduce:transition-none",
+            "flex shrink-0 gap-2.5 pt-3.5 pr-4 pl-4.5 transition-[opacity,translate] duration-300 ease-(--ease-drawer) motion-reduce:transition-none",
+            // One line sits level with the hand; two start at its top, the hand by the first.
+            asked.detail ? "items-start" : "items-center",
             // Closing, its words fade in half the fold, so the shrinking row never cuts through them.
             !question &&
               "translate-y-2 opacity-0 [transition-duration:150ms,300ms]"
@@ -54,8 +60,20 @@ export function QuestionRow({
         >
           {/* A hand held up, as the conversation shows a step waiting or a takeover asked. In the column of the plus
             button's icon. */}
-          <HandIcon className="size-5 shrink-0 text-warning" />
-          <p className="min-w-0 py-0.5 text-sm text-pretty">{asked.question}</p>
+          <HandIcon
+            className={cn(
+              "size-5 shrink-0 text-warning",
+              asked.detail && "mt-0.5"
+            )}
+          />
+          <div className="min-w-0 flex-1 py-0.5 text-sm text-pretty">
+            <p data-card="sentence">{asked.question}</p>
+            {asked.detail && (
+              <p data-card="fact" className="mt-0.5 text-muted-foreground">
+                {asked.detail}
+              </p>
+            )}
+          </div>
           {asked.shot && (
             <ScreenshotPeek run={asked.shot.run} name={asked.shot.name}>
               <button
@@ -75,6 +93,19 @@ export function QuestionRow({
             </ScreenshotPeek>
           )}
         </div>
+        {asked.approval && (
+          <div
+            className={cn(
+              "shrink-0 transition-opacity duration-300 ease-(--ease-drawer) motion-reduce:transition-none",
+              !question && "opacity-0 duration-150"
+            )}
+          >
+            <StepDetail
+              approval={asked.approval}
+              granting={asked.granting ?? false}
+            />
+          </div>
+        )}
       </div>
     </div>
   )

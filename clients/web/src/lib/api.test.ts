@@ -24,7 +24,7 @@ it("sends the dispatcher's choices and keeps a queued message in its thread", as
   onTestFinished(() => send.mockRestore())
   const choices = {
     agents: { main: { effort: "high" } },
-    approvals: "auto",
+    approvals: "report",
     commands: false,
     web_search: false,
     memory: { learn: false, use: true },
@@ -226,4 +226,71 @@ describe("waitingsOf", () => {
       ["b", "takeover"],
     ])
   })
+})
+
+it("answers a step under its own id, and names the list an always answer keeps its entry in", async ({
+  onTestFinished,
+}) => {
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () =>
+      Response.json({ id: "a1", decision: "approve" })
+    )
+  onTestFinished(() => send.mockRestore())
+  const sent = () => {
+    const [path, init] = send.mock.calls
+      .filter(([path]) => String(path).endsWith("/approval"))
+      .at(-1)!
+    expect(String(path)).toContain("pc")
+    return JSON.parse(String(init?.body))
+  }
+
+  await api.approval("pc", "a1", "approve")
+  expect(sent()).toEqual({ id: "a1", decision: "approve", message: "" })
+  await api.approval("pc", "a2", "approve", "", "project")
+  expect(sent()).toEqual({
+    id: "a2",
+    decision: "approve",
+    message: "",
+    always: "project",
+  })
+  await api.approval("pc", "a3", "reject", "use the other form")
+  expect(sent()).toEqual({
+    id: "a3",
+    decision: "reject",
+    message: "use the other form",
+  })
+})
+
+it("keeps an entry in the list it is added to, a project's with its id, and removes one by its id", async ({
+  onTestFinished,
+}) => {
+  const send = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => Response.json({ id: "e1" }))
+  onTestFinished(() => send.mockRestore())
+  const last = () => {
+    const [path, init] = send.mock.calls
+      .filter(([path]) => String(path).startsWith("/api/allow"))
+      .at(-1)!
+    return [
+      String(path),
+      init?.method ?? "GET",
+      init?.body ? JSON.parse(String(init.body)) : null,
+    ]
+  }
+  const entry = { kind: "site", site: "https://pay.example" }
+
+  await api.addAllowed(entry, "ask")
+  expect(last()).toEqual(["/api/allow", "POST", { entry, list: "ask" }])
+  await api.addAllowed(entry, "allow", "p1")
+  expect(last()).toEqual([
+    "/api/allow",
+    "POST",
+    { entry, list: "allow", project: "p1" },
+  ])
+  await api.removeAllowed("e1")
+  expect(last()).toEqual(["/api/allow/e1", "DELETE", null])
+  await api.allowed()
+  expect(last()).toEqual(["/api/allow", "GET", null])
 })

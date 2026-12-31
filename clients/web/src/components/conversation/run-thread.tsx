@@ -31,6 +31,7 @@ import {
   type Task,
   type Thread,
 } from "@/lib/thread"
+import { tally } from "@/lib/unattended"
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -45,6 +46,7 @@ import {
   UserMessage,
 } from "@/components/conversation/messages"
 import { TaskGroup } from "@/components/conversation/task-group"
+import { UnattendedReport } from "@/components/conversation/unattended-report"
 import { AgentsGroup } from "@/components/conversation/agents-group"
 import { QuestionCard } from "@/components/conversation/question-card"
 import {
@@ -582,6 +584,17 @@ export function RunThread({
     items.some((item) => item.kind === "question") &&
     work.every((item) => item.kind === "commentary")
   const proposed = (index: number) => items[index].kind === "skill"
+  // What a run nobody watched did not run, and how its steps were settled: above its final reply once it has ended,
+  // or last of all when it ended without one.
+  const report = end ? (
+    <UnattendedReport
+      key="unattended"
+      held={thread.held}
+      counts={
+        thread.unattended || thread.held.length > 0 ? tally(end.gate) : null
+      }
+    />
+  ) : null
   // In one list with the rows, so a reply keeps its key from draft to logged.
   const all = [
     thread.started !== null && work.length > 0 && !onlyAsked ? (
@@ -601,9 +614,12 @@ export function RunThread({
             {rows.slice(0, final).filter((_, index) => !proposed(index))}
           </WorkFold>,
           ...rows.slice(0, final).filter((_, index) => proposed(index)),
+          report,
           ...rows.slice(final),
         ]
-      : rows),
+      : final >= 0
+        ? [...rows.slice(0, final), report, ...rows.slice(final)]
+        : [...rows, report]),
     // What the main agent is writing, where it will stay once written. Without the line break a model ends its words
     // with, which its logged reply drops (lib/thread.ts) and which would be a blank line until then.
     words ? (

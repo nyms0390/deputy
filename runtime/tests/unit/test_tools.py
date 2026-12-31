@@ -447,8 +447,7 @@ def test_a_batch_step_offers_only_its_own_actions_arguments(tools):
     offered = {name: set(kind["properties"]) - {"action"} for kind in kinds for name in kind["properties"]["action"]["enum"]}
     assert set(offered) == set(BATCHABLE)
     for name, arguments in offered.items():
-        own = set(tools[name].tool_call_schema.model_fields) - {"needs_confirmation", "consequence"}
-        assert arguments == own, name  # a batch says once whether it needs approval
+        assert arguments == set(tools[name].tool_call_schema.model_fields), name
     assert all(kind["additionalProperties"] is False for kind in kinds)
 
 

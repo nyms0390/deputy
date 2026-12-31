@@ -33,6 +33,7 @@ from computer_use.storage.mongo import MongoRuns
 from computer_use.server import create_app
 from computer_use.computers import ComputerClosed, ComputerError
 from computer_use.config import Choice, Settings
+from computer_use.native.lease import Lease
 from computer_use.adapters import build_stores
 from computer_use.runner import Runner
 from computer_use.sandbox import CodeRunnerError
@@ -44,8 +45,8 @@ from conftest import run_lock
 from conftest import BIG, OTHER, SMALL, desktops_of
 from conftest import (
     runner_of,
-    DATABASES, SCRIPTED_TITLE, ScriptedModel, StreamingModel, delegate, listed_runs, listed_sessions, settings_for, tool_call,
-    use_script,
+    DATABASES, SCRIPTED_TITLE, ScriptedModel, StreamingModel, control_file, delegate, element, listed_runs,
+    listed_sessions, reviews, settings_for, tool_call, use_reviewer, use_script,
 )
 
 
@@ -200,6 +201,9 @@ async def test_a_run_streams_its_events_and_shows_in_the_list(client, monkeypatc
     assert end | {"time": 0, "usage": {}, "cost": {}, "agents": []} == {
         "type": "end", "stop_reason": "replied", "summary": "", "time": 0, "usage": {},
         "cost": {}, "agents": [],
+        # The gate's work in the turn: the hand-over is a step of the main agent's, on its safe list.
+        "gate": {"steps": {"safe": 1}, "reviews": 0, "review_cost": None, "lookups": 0, "lookups_unanswered": 0,
+                 "lookup_ms": 0.0, "lookup_max_ms": 0.0, "review_usage": {"input": 0, "cached": 0, "cache_write": 0, "output": 0, "reasoning": 0}},
     }
     assert events[-1][0] == "done"
     assert not any("message" in data for _, data in events)
@@ -1208,10 +1212,9 @@ async def test_control_and_bad_requests(client, computer):
 async def test_a_step_awaiting_approval_shows_in_the_status_and_is_answered_from_the_page(
     client, monkeypatch, fast_polls
 ):
+    use_reviewer(monkeypatch, [reviews({"reaches_others": True, "reason": "送出表單"})])
     use_script(monkeypatch, [
-        AIMessage(content="", tool_calls=[
-            tool_call("c1", "key", text="ctrl+enter", needs_confirmation=True, consequence="送出表單"),
-        ]),
+        AIMessage(content="", tool_calls=[tool_call("c1", "key", text="ctrl+enter")]),
         AIMessage(content="Submitted."),
     ])
     await client.post("/api/runs", json={"goal": "submit the form", "computers": [TEST_DESKTOP]})
@@ -1221,21 +1224,137 @@ async def test_a_step_awaiting_approval_shows_in_the_status_and_is_answered_from
         await asyncio.sleep(0.01)
 
     (task,) = (await client.get("/api/status")).json()["running"][0]["tasks"]  # it asks from the task's log
-    assert (approval["id"], approval["run"], approval["tool"], approval["consequence"]) == ("c1", task, "key", "送出表單")
+    # The card says the step in the runtime's words, the reviewer's sentence and why it waits, each a field of its
+    # own for the page to word: none of it is the agent's.
+    id = approval["id"]
+    assert (approval["call"], approval["part"], approval["run"], approval["tool"]) == ("c1", None, task, "key")
+    assert id != "c1" and id.startswith("c1:")  # this asking's own, not the call's
+    assert (approval["consequence"], approval["said"]) == ("Press ctrl+enter", "送出表單")
+    assert approval["why"] == "it reaches other people, which only the user approves"
+    assert (approval["entry"], approval["files"], approval["keeps"], approval["text"]) == (None, None, [], "")
     assert approval["decision"] is None and approval["screenshot"].endswith("-confirm.png")
-    bad = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "maybe"})
+    bad = await client.post("/api/desktops/test/approval", json={"id": id, "decision": "maybe"})
     other = await client.post("/api/desktops/test/approval", json={"id": "c9", "decision": "approve"})
-    assert (bad.status_code, other.status_code) == (400, 409)
-    nowhere = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "approve", "by": "phone"})
+    call = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "approve"})
+    assert (bad.status_code, other.status_code, call.status_code) == (400, 409, 409)
+    nowhere = await client.post("/api/desktops/test/approval", json={"id": id, "decision": "approve", "by": "phone"})
     assert nowhere.status_code == 400
-    answered = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "approve", "by": "cli"})
-    again = await client.post("/api/desktops/test/approval", json={"id": "c1", "decision": "reject"})
+    # "Always" goes with an approval, of a step that has an entry to keep: this key has none.
+    for wrong in ({"decision": "reject", "always": True}, {"decision": "approve", "always": "everyone"},
+                  {"decision": "approve", "always": True}, {"decision": "approve", "always": "project"}):
+        assert (await client.post("/api/desktops/test/approval", json={"id": id, **wrong})).status_code == 400
+    answered = await client.post("/api/desktops/test/approval", json={"id": id, "decision": "approve", "by": "cli"})
+    again = await client.post("/api/desktops/test/approval", json={"id": id, "decision": "reject"})
     assert (answered.status_code, again.status_code) == (200, 409)
 
     assert (await until_idle(client))["desktops"][0]["approval"] is None
     events = [data for _, data in sse((await client.get(f"/api/runs/{task}/events")).text)]
     decision = next(event for event in events if event.get("type") == "decision")
-    assert (decision["outcome"], decision["by"]) == ("approved", "cli")
+    assert (decision["outcome"], decision["by"]) == ("approved", "cli") and "always" not in decision
+
+
+SEND_ENTRY = {"kind": "click", "program": "mail.exe", "window": "Weekly report - Mail", "role": "button",
+              "name": "Send"}
+
+
+async def test_an_approval_answered_always_keeps_the_steps_entry_in_the_users_allow_list(
+    settings, computer, host, monkeypatch, fast_polls
+):
+    host.at[(1180, 92)] = element("button", "Send", window="Weekly report - Mail", process="mail.exe")
+    use_reviewer(monkeypatch, [reviews({"reaches_others": True, "reason": "寄出週報"})])
+    use_script(monkeypatch, [
+        AIMessage(content="", tool_calls=[tool_call("c1", "left_click", coordinate=[1180, 92])]),
+        AIMessage(content="", tool_calls=[tool_call("c2", "left_click", coordinate=[1180, 92])]),
+        AIMessage(content="Sent two."),
+    ])
+    desktops = desktops_of(computer, settings, Lease(host, control_file(settings)))
+    app = create_app(settings, max_steps=10, desktops=desktops)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+    ) as client:
+        await client.post("/api/runs", json={"goal": "寄出週報", "computers": [TEST_DESKTOP]})
+        for _ in range(500):
+            if approval := (await client.get("/api/status")).json()["desktops"][0]["approval"]:
+                break
+            await asyncio.sleep(0.01)
+        assert approval["entry"] == SEND_ENTRY and approval["keeps"] == ["user"]
+        # The run is in no project: there is no project's list to keep the entry in, and the answer says so
+        # instead of answering that it was kept.
+        nowhere = await client.post("/api/desktops/test/approval",
+                                    json={"id": approval["id"], "decision": "approve", "always": "project"})
+        assert nowhere.status_code == 400 and "project" in nowhere.json()["error"]
+        assert (await client.get("/api/allow")).json()["entries"] == [] and computer.calls == []
+        answered = await client.post("/api/desktops/test/approval",
+                                     json={"id": approval["id"], "decision": "approve", "always": True})
+        assert answered.json() == {"id": approval["id"], "decision": "approve", "always": "user"}
+
+        # The second click of the same button runs unasked: the run ends with nobody answering again.
+        (task,) = (await client.get("/api/status")).json()["running"][0]["tasks"]
+        assert (await until_idle(client))["desktops"][0]["approval"] is None
+        assert computer.calls == [("click", (1180, 92), "left", 1, [])] * 2
+        (kept,) = (await client.get("/api/allow")).json()["entries"]
+        assert (kept["list"], kept["project"], kept["entry"]) == ("allow", None, SEND_ENTRY)
+        events = [data for _, data in sse((await client.get(f"/api/runs/{task}/events")).text)]
+        (decision,) = [event for event in events if event.get("type") == "decision"]
+        assert (decision["outcome"], decision["always"]) == ("approved", "user")
+        assert [each["how"] for event in events if event.get("type") == "action" for each in event["gate"]] == [
+            "approved", "allow"]
+
+
+async def test_allow_entries_are_listed_added_and_removed_over_the_api_each_users_own(client):
+    site = {"kind": "site", "site": "https://example.com"}
+    project = (await client.post("/api/projects", json={"name": "Reports"})).json()
+
+    added = await client.post("/api/allow", json={"entry": site})
+    asked = await client.post("/api/allow", json={"entry": SEND_ENTRY, "list": "ask"})
+    scoped = await client.post("/api/allow", json={"entry": site, "project": project["id"]})
+    assert [each.status_code for each in (added, asked, scoped)] == [201, 201, 201]
+    assert (added.json()["list"], added.json()["project"], added.json()["entry"]) == ("allow", None, site)
+    listed = (await client.get("/api/allow")).json()
+    assert [(each["list"], each["project"]) for each in listed["entries"]] == [
+        ("allow", None), ("ask", None), ("allow", project["id"])]
+    assert listed["deployment"] == []
+
+    for wrong, status in (({"entry": {"kind": "site"}}, 400), ({"entry": site, "list": "never"}, 400),
+                          ({"entry": site, "project": "nope"}, 404), ({"entry": site, "list": "ask",
+                                                                      "project": project["id"]}, 400), ({}, 400)):
+        assert (await client.post("/api/allow", json=wrong)).status_code == status
+    assert len((await client.get("/api/allow")).json()["entries"]) == 3
+
+    assert (await client.delete(f"/api/allow/{added.json()['id']}")).status_code == 200
+    assert (await client.delete(f"/api/allow/{added.json()['id']}")).status_code == 404
+    # A deleted project takes its entries along; the user's own stay.
+    assert (await client.delete(f"/api/projects/{project['id']}")).status_code == 200
+    assert [each["id"] for each in (await client.get("/api/allow")).json()["entries"]] == [asked.json()["id"]]
+
+
+async def test_the_deployments_allow_entries_come_from_its_file_and_a_run_goes_by_them(
+    settings, computer, host, monkeypatch, tmp_path
+):
+    host.at[(1180, 92)] = element("button", "Send", window="Weekly report - Mail", process="mail.exe")
+    path = tmp_path / "allow.json"
+    path.write_text(json.dumps([SEND_ENTRY]), encoding="utf-8")
+    reviewer = use_reviewer(monkeypatch, [])
+    use_script(monkeypatch, [AIMessage(content="", tool_calls=[tool_call("c1", "left_click", coordinate=[1180, 92])]),
+                             AIMessage(content="Sent it.")])
+    desktops = desktops_of(computer, settings, Lease(host, control_file(settings)))
+    app = create_app(settings.model_copy(update={"allow_file": path}), max_steps=10, desktops=desktops)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+    ) as client:
+        assert (await client.get("/api/allow")).json() == {"entries": [], "deployment": [SEND_ENTRY]}
+        await client.post("/api/runs", json={"goal": "寄出週報", "computers": [TEST_DESKTOP], "approvals": "report"})
+        await until_idle(client)
+
+    assert computer.calls == [("click", (1180, 92), "left", 1, [])] and reviewer.received == []
+
+
+def test_a_deployment_whose_allow_file_cannot_be_used_does_not_start(settings, computer, tmp_path):
+    path = tmp_path / "allow.json"
+    path.write_text(json.dumps([{"kind": "site"}]), encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot be used"):
+        create_app(settings.model_copy(update={"allow_file": path}), max_steps=10,
+                   desktops=desktops_of(computer, settings))
 
 
 async def test_the_status_keeps_no_users_choices_and_says_how_the_settings_start_them(client, settings):

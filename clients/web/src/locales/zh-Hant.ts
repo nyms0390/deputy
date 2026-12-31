@@ -223,9 +223,60 @@ export const zhHant = {
         on
           ? `允許 Agent 在 ${on}：${consequence}？`
           : `允許 Agent：${consequence}？`,
-      approve: "允許",
+      approve: "允許這一次",
       decline: "拒絕",
       placeholder: "或告訴 Agent 該怎麼改",
+      // The card's second line: what code read of the step, as the runtime worded it.
+      fact: (consequence: string, on?: string | null) =>
+        on ? `在 ${on}：${consequence}` : consequence,
+      // Its first line, in plain words: the reviewer's sentence, the files' ages, or that they could not be listed.
+      reviewed: (said: string) => `自動審查：${said}`,
+      plain: "這個步驟需要你同意才會執行。",
+      olderFiles: (older: number, count: number) =>
+        `這 ${count} 個檔案中有 ${older} 個在這項工作開始前就存在，而你的訊息沒有提到它們。`,
+      unlisted: "電腦無法列出這個步驟會刪除或取代哪些檔案。",
+      always: "一律允許…",
+      alwaysConfirm: "一律允許",
+      back: "返回",
+      saveTo: "儲存到",
+      holder: { user: "你的允許清單", project: "這個專案的允許清單" },
+      saved: {
+        user: "已加入你的允許清單",
+        project: "已加入這個專案的允許清單",
+      },
+      already: {
+        user: "已經在你的允許清單上",
+        project: "已經在這個專案的允許清單上",
+      },
+      undo: "復原",
+      undoFailed: "無法從允許清單移除這個項目",
+      files: {
+        older: (count: number) => `早於這項工作 · ${count}`,
+        made: (count: number) => `這項工作建立的 · ${count}`,
+        olderAtLeast: (count: number) => `早於這項工作 · 至少 ${count}`,
+        madeAtLeast: (count: number) => `這項工作建立的 · 至少 ${count}`,
+        more: (count: number) => `另有 ${count} 個檔案未列出名稱`,
+        listedFor: "電腦依這個指令列出：",
+      },
+      entry: {
+        title: "一律允許，不再詢問",
+        clickOn: "點擊",
+        element: (role: string, name: string) => `${role}「${name}」`,
+        window: "視窗",
+        program: "程式",
+        commands: (count: number) =>
+          count === 1 ? "指令" : `指令（共 ${count} 個）`,
+        runIn: "執行位置",
+        site: "網站",
+        copyInto: "複製到",
+        clickNote: "三項都符合的點擊，在你的每項工作中都不再詢問。",
+        commandNote: (count: number): string =>
+          count === 1
+            ? "在這個資料夾執行的這個指令都不再詢問，不論它指定哪些檔案與目標：之後的執行不會先列出檔案，較舊的檔案也一樣。"
+            : "只由這些指令組成、在這個資料夾執行的指令都不再詢問，不論它指定哪些檔案與目標。",
+        siteNote: "瀏覽器在這個網站上的每個步驟都不再詢問。",
+        copyNote: "複製到這個資料夾的檔案都不再詢問。",
+      },
     },
     // The agent asking the user to take over, for something only they can do (a password, a code); skipping hands the
     // desktop straight back, for it to carry on without.
@@ -431,9 +482,8 @@ export const zhHant = {
       screenChanged: "沒有執行：畫面已經變了，agent 看新畫面重新判斷",
       disconnected: "沒有執行：桌面沒有連線",
       declined: "沒有執行：你拒絕了這一步",
+      heldBack: "沒有執行：沒有人在場核准",
       tookControl: "沒有執行：你接管了桌面",
-      batched: "沒有執行：需要確認的步驟要單獨送出",
-      unexplained: "沒有執行：沒有說明這一步會做什麼",
       desktopBusy: "沒有執行：另一段對話正在使用桌面",
       // A third task for one step of the plan, or for one message without a plan (middleware/chat.py).
       taskLimit: "沒有執行：同一件事最多交給電腦兩次",
@@ -460,6 +510,46 @@ export const zhHant = {
       output: "輸出",
     },
     // A step the agent asks the user to approve before it is sent: the card, its choices and how it was answered.
+    // How the runtime let a step through, on its line once opened (an action's `gate`).
+    settled: {
+      user: (what: string) =>
+        what ? `你一律允許這一步：${what}` : "在你的允許清單上",
+      project: "這個專案的允許清單允許了這一步",
+      deployment: "這個部署的允許清單允許了這一步",
+      file: "只更動這項工作建立的檔案，或你指名的檔案",
+      reused: "與這項工作稍早由自動審查允許的步驟相同",
+      held: "沒有執行：沒有人在場核准",
+      heldReviewed: "沒有執行：自動審查沒有放行，而且沒有人在場",
+    },
+    // The report of a run nobody watched, above its reply (lib/unattended.ts).
+    unattended: {
+      title: (count: number) => `有 ${count} 個步驟沒有執行`,
+      nobody: "沒有人在場，所以沒有詢問任何人",
+      reviewed: (said: string) => `自動審查：${said}`,
+      always: "一律允許…",
+      addTo: "你的允許清單",
+      files: (count: number) => `${count} 個檔案`,
+      ran: (ran: number, looked: number, acted: number, approved: number) =>
+        `執行了 ${ran} 個步驟，${
+          approved === 0 ? "沒有人看過" : `其中 ${approved} 個經人核准`
+        }：${looked} 個只查看或讀取，${acted} 個有動作`,
+      rows: {
+        safe: "只查看、選取或讀取",
+        safeNote: "內建安全清單",
+        file: "更動這項工作建立的檔案，或你指名的檔案",
+        allow: "在允許清單上",
+        allowBy: {
+          user: (count: number) => `你的 ${count}`,
+          project: (count: number) => `這個專案 ${count}`,
+          deployment: (count: number) => `這個部署 ${count}`,
+        },
+        join: "、",
+        review: "自動審查放行",
+        reused: "與自動審查稍早放行的步驟相同",
+        asked: "詢問過人",
+        held: "沒有執行",
+      },
+    },
     confirm: {
       approved: "你允許了這一步",
       // Auto review let it through (agent/review.py), with its reason, in the user's language.
@@ -736,15 +826,103 @@ export const zhHant = {
     // How a step the agent flags for approval is answered (agent/review.py), each with one general line and no
     // examples. Both name the same steps, the risky ones the agent flags
     // (computer_agent.py), so the lines differ only in who decides.
-    approvals: "有風險的操作",
+    approvals: "核准",
     approvalModes: {
       ask: {
-        label: "每次問我",
-        description: "每一次都等你核准",
+        label: "問我",
+        description:
+          "安全的步驟與允許清單上的步驟會直接執行。其餘由 AI 審查，必要時才問你",
       },
-      auto: {
-        label: "自動審查",
-        description: "AI 先審查，必要時才問你",
+      report: {
+        label: "不問我，事後回報",
+        description:
+          "給沒有人看著的工作。未通過的步驟不會執行，並在工作結束時列出",
+      },
+    },
+    // Beside a conversation's name while steps are not asked about: what does not pass is skipped in silence.
+    unattended: "無人看管",
+    // The user's allow list and "always ask" list, and a project's allow list (allow.py).
+    allow: {
+      title: "允許清單",
+      note: "符合其中一項的步驟不再詢問，你的每項工作都適用。在核准時選「一律允許」會加入一項。",
+      askTitle: "一律詢問",
+      askNote:
+        "符合的步驟一定會先讓你看到，不論允許清單怎麼寫。在沒有人看著的工作中，它不會執行。",
+      add: "新增",
+      addEntry: "新增項目",
+      remove: "移除",
+      empty: "還沒有項目",
+      loadFailed: "無法載入清單",
+      saveFailed: "無法儲存這個項目",
+      removeFailed: "無法移除這個項目",
+      deployment: (count: number) =>
+        `另有 ${count} 個項目由這個部署為所有人設定`,
+      addTo: {
+        allow: "加入你的允許清單",
+        ask: "加入你的「一律詢問」清單",
+        project: (name: string) => `加入「${name}」的允許清單`,
+      },
+      removed: {
+        allow: "已從你的允許清單移除",
+        ask: "已從你的「一律詢問」清單移除",
+        project: "已從這個專案的允許清單移除",
+      },
+      undo: "復原",
+      projectTitle: (name: string) => `「${name}」的允許清單`,
+      projectNote:
+        "只有這個專案的工作會使用。沒有人看著的工作，使用它開始時的清單。",
+      projectItem: "允許清單",
+      added: (when: string) => `加入於 ${when}`,
+      kind: "種類",
+      kinds: { command: "指令", click: "點擊", site: "網站", copy: "複製" },
+      line: {
+        click: (role: string, name: string, window: string) =>
+          `點擊「${window}」中的${role}「${name}」`,
+        command: (names: string, folder: string) =>
+          `在「${folder}」執行 ${names}`,
+        site: (site: string) => `送出到 ${site}`,
+        copy: (folder: string) => `複製檔案到「${folder}」`,
+      },
+      under: {
+        command: "不論指令指定什麼",
+        site: "瀏覽器在這個網站上的按鈕與表單",
+        copy: "那裡已有的檔案可能被取代",
+        siteDead: "不是網站的網址，所以不會符合任何步驟",
+      },
+      // Why the form cannot be saved yet.
+      problems: {
+        missing: (field: string) => `請填寫「${field}」`,
+        site: "請輸入網站的網址，例如 https://example.com",
+      },
+      fields: {
+        names: "指令",
+        namesHint: "PowerShell 解析後的名稱，以逗號分隔",
+        folder: "執行位置",
+        folderHint: "指令工作的資料夾",
+        program: "程式",
+        window: "視窗標題",
+        role: "元件",
+        name: "名稱",
+        site: "網站",
+        siteHint: "含 https:// 的網址：協定、主機與連接埠",
+        copyFolder: "複製到",
+      },
+      notes: {
+        allow: {
+          command:
+            "只由這些名稱組成、在這個資料夾執行的指令都不再詢問，不論它指定哪些檔案與目標。",
+          click:
+            "每個欄位都必須完全相符。從核准卡片加入點擊比較容易，它會填好這些欄位。",
+          site: "瀏覽器在這個網站上的每個步驟都不再詢問。",
+          copy: "複製到這個資料夾的檔案都不再詢問。",
+        },
+        ask: {
+          command:
+            "在這個資料夾或其下執行其中任一名稱的指令都會先問你，在那裡執行的程式或指令碼也一樣。",
+          click: "每個欄位都必須完全相符。",
+          site: "瀏覽器在這個網站上的每個步驟都會先問你。",
+          copy: "複製到這個資料夾的檔案都會先問你。",
+        },
       },
     },
   },

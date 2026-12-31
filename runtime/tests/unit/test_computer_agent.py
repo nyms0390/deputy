@@ -16,7 +16,7 @@ from computer_use.agent.inbox import Inbox
 from computer_use.middleware.subagent import SubagentMiddleware
 from computer_use.agent.history import tasks
 from conftest import TEST_DESKTOP
-from conftest import control_file, run_lock
+from conftest import approval_file, control_file, reviews, run_lock, use_reviewer
 from conftest import SMALL
 from conftest import desktop_ended, run_turn, runs_dir
 from conftest import events_of, first_run, read_events, run_file, session_folders, task_folder
@@ -97,19 +97,43 @@ async def test_a_desktop_task_lets_the_model_send_several_calls_and_stops_after_
     assert sorted(event["n"] for event in actions.values()) == [1, 2, 3]
 
 
-async def test_a_step_needing_approval_is_not_sent_with_other_calls(settings, computer, monkeypatch):
+async def test_steps_that_wait_for_the_user_can_come_with_other_calls_in_one_reply(settings, computer, monkeypatch):
+    # The clicks are ones code cannot place on this desktop, and the reviewer passes neither: the user is asked about
+    # each in its turn, on a card of its own.
+    use_reviewer(monkeypatch, [reviews({"reaches_others": True}, {"reaches_others": True}),
+                               reviews({"reaches_others": True})])
     use_script(monkeypatch, [
         AIMessage(content="", tool_calls=[
             tool_call("c1", "key", text="win"),
-            tool_call("c2", "left_click", coordinate=[10, 10], needs_confirmation=True, consequence="送出"),
+            tool_call("c2", "left_click", coordinate=[10, 10]),
+            tool_call("c3", "left_click", coordinate=[20, 20]),
         ]),
         AIMessage(content="Stopped."),
     ])
+    approvals, cards = approval_file(settings), []
 
+    async def user():
+        while len(cards) < 2:
+            pending = approvals.read()
+            if pending is not None and pending.decision is None and pending.id not in [card.id for card, _ in cards]:
+                cards.append((pending, list(computer.calls)))
+                assert approvals.decide(pending.id, "approve", "", "web")
+            await asyncio.sleep(0.01)
+
+    answering = asyncio.create_task(user())
     result = await run_turn(settings, "send it", max_steps=10, computer=computer)
+    await asyncio.wait_for(answering, 5)
 
+    (first, before_first), (second, before_second) = cards
+    assert (first.call, second.call) == ("c2", "c3") and first.id != second.id
+    # Nothing the user is asked about ran before they answered.
+    assert before_first == [("press", [["win"]])]
+    assert before_second == [("press", [["win"]]), ("click", (10, 10), "left", 1, [])]
     actions = {event["id"]: event for event in logged(result, "action")}
-    assert actions["c2"]["reason"] == "batched" and computer.calls == [("press", [["win"]])]
+    assert [actions[id]["status"] for id in ("c1", "c2", "c3")] == ["success", "success", "success"]
+    assert computer.calls == [("press", [["win"]]), ("click", (10, 10), "left", 1, []),
+                              ("click", (20, 20), "left", 1, [])]
+    assert [each["how"] for id in ("c1", "c2", "c3") for each in actions[id]["gate"]] == ["safe", "approved", "approved"]
 
 
 async def test_loop_runs_a_batch_as_one_tool_call(settings, computer, monkeypatch):

@@ -89,7 +89,7 @@ FINISHED_STEPS = "The ids of the steps you have finished."
 FINAL_REPLY = "Your final reply: your task ends with it, and you need no further reply. Otherwise omit."
 ASK_TOOL = (
     "Ask the main agent something, such as about the plan or your task. It stops your work until the main agent "
-    "answers, which can take long if the user must decide. Approval of a step goes through needs_confirmation, not here."
+    "answers, which can take long if the user must decide."
 )
 ASK_QUESTION_TO_MAIN = "The question, with what you found and what you would do, so it can be answered at once."
 

@@ -1,6 +1,6 @@
 """Subagent turn handling: steering, message logging, and the hand-over at the model call limit.
 
-Desktop tasks also handle approvals, takeover and reconnection
+Desktop tasks also handle the gate on each step, takeover and reconnection
 (middleware.desktop). Input validation and dispatch belong to desktop.executor."""
 
 import asyncio
@@ -78,12 +78,16 @@ class SubagentMiddleware(AgentMiddleware):
 
     async def awrap_tool_call(self, request, handler):
         result = await self.held(request) or await handler(request)
-        await self.log.action(request.tool_call, result)
+        await self.log.action(request.tool_call, result, gate=self.settled(request.tool_call))
         return result
 
     async def held(self, request) -> ToolMessage | None:
-        """Why the call must not run yet, as its result, or None once it may: no call is held here."""
+        """Why the call must not run, as its result, or None once it may: no call is held here."""
         return None
+
+    def settled(self, call: dict) -> list[dict]:
+        """How the gate settled the call's steps, for its action in the log: nothing here."""
+        return []
 
 
 def in_words(message: BaseMessage) -> BaseMessage:

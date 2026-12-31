@@ -12,7 +12,7 @@ from computer_use.desktop.executor import ActionResult, Executor
 from computer_use.desktop.files import ComputerFiles, CopyFailed, stopped
 from computer_use.sandbox import CodeRunner, CodeRunnerError
 from computer_use.tools.common import CallId
-from computer_use.tools.desktop import ConsequenceArg, NeedsConfirmationArg, reply
+from computer_use.tools.desktop import reply
 
 MAX_COPY_FILES = 100  # that one copy call moves
 
@@ -43,6 +43,43 @@ def told(done: list[str], total: int, where: str) -> str:
     return f"Copied {files} ({megabytes(total)}) to {where}:\n" + "\n".join(done)
 
 
+async def to_copy(runner: CodeRunner, thread: str, paths: list[str]) -> tuple[list[tuple[int, str, str]], bool]:
+    """The files a copy onto the computer takes from the working folder, each as (bytes, its path there, its name
+    beneath where they go), and whether they are one file that was named itself. CopyFailed when a path names
+    nothing there or the folder cannot be read."""
+    chosen, one = [], False
+    for path in paths:
+        try:
+            is_folder, found = await runner.listing(thread, path, MAX_COPY_FILES + 1)
+        except FileNotFoundError:
+            raise stopped(f"there is no {path} in the working folder.") from None
+        except ValueError as refused:
+            raise stopped(f"{refused}.") from None
+        except CodeRunnerError as error:
+            raise stopped(f"the working folder could not be used: {error}") from None
+        # A folder keeps its own name, one that starts with a dot too; the working folder itself (".") has
+        # none, so what it holds goes straight under `to`.
+        inside = posixpath.normpath(path)
+        top = "" if inside == "." else posixpath.basename(inside)
+        for name, size in found:
+            chosen.append((size, posixpath.normpath(posixpath.join(inside, name)), posixpath.join(top, name))
+                          if is_folder else (size, path, name))
+        one = len(paths) == 1 and not is_folder
+        if len(chosen) > MAX_COPY_FILES:
+            break
+    return chosen, one
+
+
+async def copy_targets(files: ComputerFiles, runner: CodeRunner, thread: str, paths: list[str], to: str) -> list[str] | None:
+    """Where on the computer a copy from the working folder would write, as its tool places them; None when that cannot
+    be told now."""
+    try:
+        chosen, one = await to_copy(runner, thread, paths)
+    except CopyFailed:
+        return None
+    return [to if one else files.beneath(to, name) for _, _, name in chosen]
+
+
 def file_tools(files: ComputerFiles, executor: Executor, runner: CodeRunner, thread: str, source: str) -> list[BaseTool]:
     """Copies of files between the computer's `files` and the conversation's folder on the code runner, which the main
     agent's code tools work in. `source`: the task's log, which the folder keeps the files under."""
@@ -59,8 +96,7 @@ def file_tools(files: ComputerFiles, executor: Executor, runner: CodeRunner, thr
         "Copy files from this computer into the conversation's working folder: a folder outside this computer, where "
         "the main agent runs code on files and from which the user can download them. A folder is copied with every "
         f"file beneath it, hidden ones too, under its own name. Takes up to {MAX_COPY_FILES} files a call, {limit} in "
-        "all, and copies none when they are more. Returns each copy's path in the folder. The same rules apply as to "
-        "mouse and keyboard: set needs_confirmation as you would for the same change made by hand."
+        "all, and copies none when they are more. Returns each copy's path in the folder."
     ))
     async def copy_to_folder(
         paths: Annotated[list[str], Field(min_length=1, max_length=MAX_COPY_FILES, description=(
@@ -72,8 +108,6 @@ def file_tools(files: ComputerFiles, executor: Executor, runner: CodeRunner, thr
         ))] = None,
         *,
         call_id: CallId,
-        needs_confirmation: NeedsConfirmationArg,
-        consequence: ConsequenceArg = None,
     ) -> ToolMessage:
         done: list[str] = []
         try:
@@ -107,8 +141,7 @@ def file_tools(files: ComputerFiles, executor: Executor, runner: CodeRunner, thr
         "Copy files from the conversation's working folder onto this computer, replacing any file at the same path and "
         "making folders that are missing. A folder is copied with every file beneath it, under its own name. Takes up "
         f"to {MAX_COPY_FILES} files a call, {limit} in all, and copies none when they are more. Returns each copy's "
-        "full path on this computer. The same rules apply as to mouse and keyboard: set needs_confirmation as you "
-        "would for the same change made by hand."
+        "full path on this computer."
     ))
     async def copy_from_folder(
         paths: Annotated[list[str], Field(min_length=1, max_length=MAX_COPY_FILES, description=(
@@ -120,31 +153,10 @@ def file_tools(files: ComputerFiles, executor: Executor, runner: CodeRunner, thr
         ))],
         *,
         call_id: CallId,
-        needs_confirmation: NeedsConfirmationArg,
-        consequence: ConsequenceArg = None,
     ) -> ToolMessage:
         done: list[str] = []
         try:
-            chosen, one = [], False  # (bytes, its path in the working folder, its name beneath `to`)
-            for path in paths:
-                try:
-                    is_folder, found = await runner.listing(thread, path, MAX_COPY_FILES + 1)
-                except FileNotFoundError:
-                    raise stopped(f"there is no {path} in the working folder.") from None
-                except ValueError as refused:
-                    raise stopped(f"{refused}.") from None
-                except CodeRunnerError as error:
-                    raise stopped(f"the working folder could not be used: {error}") from None
-                # A folder keeps its own name, one that starts with a dot too; the working folder itself (".") has
-                # none, so what it holds goes straight under `to`.
-                inside = posixpath.normpath(path)
-                top = "" if inside == "." else posixpath.basename(inside)
-                for name, size in found:
-                    chosen.append((size, posixpath.normpath(posixpath.join(inside, name)), posixpath.join(top, name))
-                                  if is_folder else (size, path, name))
-                one = len(paths) == 1 and not is_folder
-                if len(chosen) > MAX_COPY_FILES:
-                    break
+            chosen, one = await to_copy(runner, thread, paths)
             within([(size, path) for size, path, _ in chosen], files.most())
             names = [name for _, _, name in chosen]
             if len(set(names)) < len(names):

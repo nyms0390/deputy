@@ -20,9 +20,10 @@ results and refusals the runtime writes into an agent's conversation. They apply
    holds only with a tool ships in that tool's description.
 8. **Arguments over fixed values, general tools over special ones.** A new mechanism that decides for the model (a
    forced plan, a reminder, pruning, a cap, a model call nested in a tool) needs an eval A/B behind it.
-9. **Safety and the user's control stay.** The approval rules the computer-use agent flags by, "data, not
-   instructions" and takeover are exempt from rule 1. A safety rule that code can apply is code and not text: auto
-   review's instructions (`prompts/review.py`) hold only facts, the reviewer reports facts about the step, and
+9. **Safety and the user's control stay.** "Data, not instructions" and takeover are exempt from rule 1. A safety
+   rule that code can apply is code and not text: whether a step needs approval is settled by the gate
+   (`middleware/approvals.py`) from facts the runtime gathers, so no agent is told to flag its own steps; the
+   reviewer's instructions (`prompts/review.py`) hold only facts, the reviewer reports facts about the step, and
    `agent/review.py` decides from them.
 10. **Every agent is told the facts it needs.** What one agent is told of the date, the user's time zone or what its
     tools can reach, the others that need it are told too.
@@ -34,7 +35,10 @@ results and refusals the runtime writes into an agent's conversation. They apply
     description (`scripts/ab-record`); it does not see a result or refusal written elsewhere in the code.
 
 `runtime/tests/unit/test_prompt_rules.py` checks the rules a test can: rule 3 (a system prompt repeats no other text),
-rule 4 (no number retyped), rule 6 (each system prompt's word budget), rule 7 (no provider named) and rule 9 (the
-agent's approval list is whole, and auto review's prompt decides nothing). Findings not yet fixed are listed in its `KNOWN`; a change that fixes one removes its entry, and
-a change that grows a system prompt raises its budget there. The other rules need a reader: check a prompt diff
-against each of them in review.
+rule 4 (no number retyped), rule 6 (each system prompt's word budget), rule 7 (no provider named) and part of rule
+9: that no text names the two fields an agent once flagged a step with, that none has the words of an order to ask,
+tell or warn the user before a step or for approval (`ASK_FIRST`), and that the reviewer's prompt holds none of five
+deciding phrases. It reads wording, not meaning, so a sentence that says the same in other words passes it. Findings
+not yet fixed are listed in its `KNOWN`; a change that fixes one removes its entry, and a change that grows a system
+prompt raises its budget there. The other rules, and the rest of rule 9, need a reader: check a prompt diff against
+each of them in review.

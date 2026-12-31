@@ -6,7 +6,7 @@ user returns control to the agent.
 
 Each desktop has its own (desktops.py). Its RunLock allows one task on it across
 all processes, such as the web page's server and the eval's (eval/README.md). Its
-ApprovalFile holds one pending call for the user to answer, from the web page or
+ApprovalFile holds one pending step for the user to answer, from the web page or
 the command line. A desktop shared between users also has a HoldFile: the user who
 has it between their tasks, until they leave it idle."""
 
@@ -19,7 +19,7 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Protocol, TextIO
 
@@ -101,18 +101,31 @@ class ControlFile:
 
 @dataclass(frozen=True)
 class Approval:
-    """A step the agent asked the user to approve, and their answer once they give it. `id` is the tool call's, so an
-    answer can only ever approve the call it was asked for."""
+    """A step the gate asks the user to approve (middleware.approvals), and their answer once they give it. `id` is
+    this one asking's own, so an answer can only ever approve the step it was given for, not another step of the same
+    call nor a later one. Nothing in it is the working agent's account of the step, and each thing it tells is a
+    field of its own, for a client to word."""
 
     id: str
     run: str
     tool: str
-    consequence: str  # what the step will do, in the agent's words
-    screenshot: str | None  # the screen it decided from, its target marked: a file in the run's folder
+    consequence: str  # what the step is, in words, from what code gathered
+    screenshot: str | None  # the screen as the agent was last given it, the step's target marked: a file of the run
     since: float
     decision: Decision | None = None
     note: str = ""
     by: str = ""  # where they answered: "web" or "cli"
+    call: str = ""  # the tool call it is a step of
+    part: int | None = None  # its number among a batch's actions
+    why: str = ""  # why it waits for them: code's reason, the rule that kept it from the reviewer's pass, or the review's error
+    said: str = ""  # the reviewer's sentence on what the step does, when the reviewer read it
+    read: str = ""  # what the runtime read off the computer about it
+    text: str = ""  # the text the step carries: a command, or what it types or fills in
+    entry: dict | None = None  # the allow entry an answer of "always" saves (allow.FIELDS); None when it has none
+    keeps: list[str] = field(default_factory=list)  # where "always" can keep `entry`: "user", "project"
+    # For a step that removes or replaces files: {"listed", "count", "files": [{"path", "older", "named"}]}.
+    files: dict | None = None
+    always: str = ""  # with an approval: keep `entry` in the "user"'s allow list or the "project"'s
 
 
 class ApprovalFile:
@@ -139,7 +152,7 @@ class ApprovalFile:
             return None
         return approval
 
-    def decide(self, id: str, decision: Decision, note: str = "", by: str = "") -> bool:
+    def decide(self, id: str, decision: Decision, note: str = "", by: str = "", always: str = "") -> bool:
         """Answer the step `id` once; False when it is not the one awaiting an answer, or already has one."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.with_suffix(".lock").open("a") as file:  # the web page and the command line may answer at once
@@ -147,7 +160,7 @@ class ApprovalFile:
             approval = self.read()
             if approval is None or approval.id != id or approval.decision is not None:
                 return False
-            self.ask(replace(approval, decision=decision, note=note, by=by))
+            self.ask(replace(approval, decision=decision, note=note, by=by, always=always))
             return True
 
     def clear(self, id: str) -> None:

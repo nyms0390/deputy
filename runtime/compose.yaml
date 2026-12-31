@@ -39,6 +39,7 @@ services:
       - CU_KEEP_AWAKE_SECONDS
       - CU_HOLD_LIMIT_MINUTES
       - CU_RESET_SCRIPT
+      - CU_ALLOW_FILE
       - CU_VM_COUNT
       - CU_VM_COMMAND
       - CU_VM_USERNAME

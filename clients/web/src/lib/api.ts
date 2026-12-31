@@ -163,22 +163,45 @@ export type Running = {
 }
 export type Pending = { id: string; text: string }
 
-/** A step the computer-use agent asks the user to approve before it is sent (middleware/approvals.py). */
+/** A step the runtime asks the user to approve before it is sent (middleware/approvals.py). */
 export type Approval = {
-  id: string // the tool call's: an answer approves only this step
+  id: string // this one asking's own: an answer approves only the step it was given for
   run: string
   tool: string
-  consequence: string // what the step will do, in the agent's words
+  consequence: string // the step in the runtime's words, from what it read off the computer: a verb phrase
   screenshot: string | null // the screen it decided from, its target marked
   since: number
   decision: Decision | null
+  call?: string // the tool call it is a step of
+  part?: number | null // its number among a batch's actions
+  why?: string // why it waits: the runtime's reason, or the rule that kept it from the reviewer's pass
+  said?: string // the reviewer's sentence on what the step does
+  read?: string // what the runtime read off the computer about it
+  text?: string // the text the step carries: a command, or what it types
+  entry?: Record<string, unknown> | null // the allow entry an "always" answer keeps
+  keeps?: string[] // where "always" can keep it: "user", "project"
+  files?: StepFiles | null // the files it removes or replaces
   on?: string | null // the computer it is on, by name, while several are connected (approvalFor)
 }
+/** The files a step removes or replaces, as the runtime listed them; `listed` false when it could not. */
+export type StepFiles = {
+  listed: boolean
+  count: number | null
+  files: { path: string; older: boolean; named: boolean }[]
+}
+/** An entry of an allow list or of the "always ask" list, as the server keeps it. */
+export type AllowEntry = {
+  id: string
+  list: "allow" | "ask"
+  project: string | null // the project whose runs it holds for; null for all of the user's
+  entry: Record<string, unknown>
+  added: number
+}
 export type Decision = "approve" | "reject"
-// The user is asked every flagged step, or auto review first lets through those its rules pass, from what its
-// reviewer reports of the step (agent/review.py).
-// What the page offers; a run nobody watches ("report") is started from the command line or the API.
-export type Approvals = "ask" | "auto"
+// How a run's steps are approved (middleware/approvals.py): the runtime settles each step itself, a reviewer reads
+// those it leaves open, and with "ask" the user is asked about a step neither lets through; with "report", for a run
+// nobody watches, such a step is not run and the run's end lists it. An older log may say "auto", which is "ask" now.
+export type Approvals = "ask" | "report"
 // How the user answered a step awaiting approval, as the run's log records it.
 // "held": auto review held it back in a run nobody watches.
 export type Outcome = "approved" | "declined" | "took_control" | "held"
@@ -241,6 +264,18 @@ type NoteCode =
   | "goal"
   | "memoryUsed"
 
+/** How the runtime settled one step before it ran, and what it looked up for that (events.py Settled). */
+export type Settled = {
+  how: string
+  what: string
+  lookups: number // the lookups of the computer made for it
+  unanswered: number // those that told nothing: the computer gave no answer, or had none to give
+  ms: number // how long the lookups took in all
+  slowest: number // how long the longest of them took
+  part?: number
+  holder?: string
+}
+
 /** Why an action was held back; an error without a reason is an execution failure. */
 export type ActionReason =
   | "userControl"
@@ -250,8 +285,6 @@ export type ActionReason =
   | "declined"
   | "heldBack"
   | "tookControl"
-  | "batched"
-  | "unexplained"
   | "earlierFailed"
   | "desktopBusy"
   | "taskLimit"
@@ -265,7 +298,7 @@ export type ActionReason =
 export type RunEvent = { time: number; task?: string } & (
   | {
       type: "start"
-      v: 7 // only the current log format is served
+      v: 8 // only the current log format is served
       sent?: number // when a message that waited for this run came
       kind?: "turn" | "task"
       run?: string
@@ -277,7 +310,7 @@ export type RunEvent = { time: number; task?: string } & (
       title?: string // a task's title
       goal: string // a turn's user message, a task's brief
       computers?: string[] // the saved computers the message names, by id
-      approvals?: Approvals | "report" // how the user chose, when they sent it, to have its steps approved; each confirm says
+      approvals?: Approvals | "auto" // how the user chose, when they sent it, to have its steps approved; each confirm says
       // how it was as that step came up
     }
   | {
@@ -338,33 +371,44 @@ export type RunEvent = { time: number; task?: string } & (
       status: "success" | "error"
       result: string
       reason?: ActionReason | null
+      gate?: Settled[] // how the runtime settled each of its steps before it ran (middleware/approvals.py)
       answer?: string // of a question to the main agent: its words alone (tools/plan.py)
       screenshot: string | null // its first image: the screen it left
       screenshots?: string[] // every image of a result that has several, such as view_image's files and pages
     }
   | {
-      type: "confirm" // the agent asked the user to approve a step
+      type: "confirm" // a step the runtime's own rules left open: kept for the reviewer or the user
       id: string
       tool: string
       args: Record<string, unknown>
-      consequence: string
+      consequence: string // the step in the runtime's words
       screenshot: string | null
-      auto_review: boolean // auto review looks at it first, as the user had it then
+      auto_review: boolean // the reviewer looks at it first
+      waits?: boolean // the user is asked from this event on
+      part?: number // the action of a batch it is, from 1
+      why?: string // the runtime's own reason, where it kept the step for the user without the reviewer
+      read?: string // what the runtime read off the computer about it
+      entry?: Record<string, unknown> | null // the allow entry an "always" answer would keep
+      files?: StepFiles | null // the files it removes or replaces
     }
   | {
-      type: "review" // what auto review made of it, before the user was asked
+      type: "review" // what the reviewer made of it, before the user was asked
       id: string
       allow: boolean
       reason?: string
       rule?: string | null // the rule that kept it from passing (agent/review.py Rule); none when it passed
       error?: string // the review failed or took too long, so the user was asked
+      waits?: boolean // the user is asked from this event on
+      part?: number
     }
   | {
       type: "decision" // how it was answered
       id: string
       outcome: Outcome
-      note: string // what the user said with a rejection, or auto review's reason
-      by: string // "web" or "cli", or "auto": auto review; empty when the user took the desktop
+      note: string // what the user said with a rejection, the reviewer's reason, or why the runtime held it
+      by: string // "web" or "cli", or "auto": the reviewer or the runtime; empty when the user took the desktop
+      part?: number
+      always?: string // the allow list the user had the step kept in: "user" or "project"
     }
   | {
       type: "end"
@@ -374,6 +418,7 @@ export type RunEvent = { time: number; task?: string } & (
       cost: Cost | null // null when a model's price is unknown, or a call a stop cut off left its usage unknown
       agents: AgentUsage[] // the same by agent and model, in the order first used
       searches?: number // web searches the providers ran, billed per search on top of tokens (cost.search)
+      gate?: Record<string, unknown> // a log's steps by how the runtime settled them, its reviews and its lookups
       error?: string // why a run that ended in "error" failed: the exception, for the report
       error_code?: ErrorCode // the same, as a code
       by?: string // who stopped a task: "user", "owner" when the user who saved its computer took it back, or "limit" when its user's time with it ran out
@@ -559,12 +604,38 @@ export const api = {
   control: (desktop: string, owner: Owner) =>
     post<DesktopStatus["control"]>(onDesktop(desktop, "control"), { owner }),
   // Answers a computer's step awaiting approval; doing it oneself is a takeover (control(desktop, "user")).
-  approval: (desktop: string, id: string, decision: Decision, message = "") =>
+  // `always` also keeps the step's allow entry, in the user's own list or the run's project's.
+  approval: (
+    desktop: string,
+    id: string,
+    decision: Decision,
+    message = "",
+    always?: "user" | "project"
+  ) =>
     post<{ id: string; decision: Decision }>(onDesktop(desktop, "approval"), {
       id,
       decision,
       message,
+      ...(always && { always }),
     }),
+  // The user's allow entries and "always ask" entries, their projects' among them (allow.py).
+  allowed: () =>
+    request<{ entries: AllowEntry[]; deployment?: Record<string, unknown>[] }>(
+      "/api/allow"
+    ),
+  // Keeps an entry in the user's allow list, in a project's with `project`, or in their "always ask" list.
+  addAllowed: (
+    entry: Record<string, unknown>,
+    list: "allow" | "ask" = "allow",
+    project: string | null = null
+  ) =>
+    post<AllowEntry>("/api/allow", {
+      entry,
+      list,
+      ...(project && { project }),
+    }),
+  removeAllowed: (id: string) =>
+    request<{ deleted: string }>(`/api/allow/${id}`, { method: "DELETE" }),
   // How a run in progress answers its next step that needs approval, as the user just chose (lib/choices.ts).
   setApprovals: (run: string, approvals: Approvals) =>
     post<{ run: string; approvals: Approvals }>(`/api/runs/${run}/approvals`, {

@@ -27,6 +27,7 @@ from pymongo import ASCENDING, DESCENDING, AsyncMongoClient, MongoClient, Replac
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
 
+from computer_use.allow import ListName, Saved, mark as entry_mark, new as new_entry
 from computer_use.users import user_id
 from computer_use.files import FileStore
 from computer_use.storage.desktops import DesktopNameTaken, DesktopSpec, Sealer, Secrets, record, secrets_of, spec_of
@@ -57,6 +58,7 @@ INDEXES = {
     "revisions": [(["user"], UNIQUE)],
     "projects": [(["user", "id"], UNIQUE), (["user", "name"], UNIQUE)],
     "desktops": [(["user", "id"], UNIQUE), (["user", "name"], UNIQUE), (["user", "saved"], {})],
+    "allow": [(["user", "id"], UNIQUE), (["user", "mark"], UNIQUE), (["user", "added"], {})],
 }
 NO_ID = {"_id": 0}
 # What the row is made from: not the model messages, most of the bytes.
@@ -381,6 +383,40 @@ class MongoProjectStore:
 
     async def delete(self, user: str, id: str) -> bool:
         return (await self.projects.delete_one(_of(user, id=id))).deleted_count == 1
+
+
+ENTRY = {**PROJECT, "mark": 0}
+
+
+class MongoAllowStore:
+    """A user's allow entries, one document each, with the mark that keeps two of the same step apart."""
+
+    def __init__(self, database: AsyncDatabase):
+        self.entries = database.allow
+
+    async def list(self, user: str) -> list[Saved]:
+        return [Saved(**doc) async for doc in self.entries.find(_of(user), ENTRY).sort("added")]
+
+    async def add(self, user: str, entry: dict, list: ListName = "allow", project: str | None = None) -> Saved:
+        """In one write: the entry is kept unless the user has one with its mark (allow.mark) already, and that one
+        is returned. Two adds at once of the same entry keep one; the index on the mark refuses the other, which
+        then reads the first."""
+        added = new_entry(entry, list, project)
+        mark = entry_mark(added.entry, list, project)
+        try:
+            found = await self.entries.find_one_and_update(
+                _of(user, mark=mark), {"$setOnInsert": asdict(added)}, ENTRY, upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:  # added concurrently
+            found = await self.entries.find_one(_of(user, mark=mark), ENTRY)
+        return Saved(**found)
+
+    async def remove(self, user: str, id: str) -> bool:
+        return (await self.entries.delete_one(_of(user, id=id))).deleted_count == 1
+
+    async def drop_project(self, user: str, project: str) -> None:
+        await self.entries.delete_many(_of(user, project=project))
 
 
 class MongoDesktopStore:

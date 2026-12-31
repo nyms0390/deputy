@@ -165,9 +165,9 @@ class Client:
         begun in, which the runtime makes if there is none by that name. Without `commands` the desktop agent runs none
         on Windows, only the mouse and keyboard. `attachments` are ids `upload` gave; a message with them only starts a
         run, so one sent while its conversation works is turned away (409). `memory` says whether the run may `learn` and
-        `use` what it remembers of the user; without it, neither. `approvals` says how its steps are approved: "ask" the
-        user for each step the agent flags (the runtime's default), "auto" for auto review to look at those first, or
-        "report" for a run nobody watches, where auto review looks at them too and one it does not let through is not run."""
+        `use` what it remembers of the user; without it, neither. `approvals` says how its steps are approved: "ask" (the
+        runtime's default) and "auto" both ask the user for each step neither the runtime's lists nor its reviewer let
+        through; "report" is for a run nobody watches, where such a step is not run and the run's report lists it."""
         body: dict = {"goal": goal}
         if not commands:
             body["commands"] = False
@@ -248,10 +248,28 @@ class Client:
         """Give the connected desktop to "user" or "agent"."""
         return self._json("POST", f"/api/desktops/{_quoted(desktop)}/control", {"owner": owner, "by": "cli"})
 
-    def answer(self, desktop: str, id: str, decision: str, note: str = "", by: str = "cli") -> dict:
-        """Answer the desktop's step awaiting approval: "approve", or "reject" with an optional note."""
+    def answer(self, desktop: str, id: str, decision: str, note: str = "", by: str = "cli",
+               always: str | None = None) -> dict:
+        """Answer the desktop's step awaiting approval: "approve", or "reject" with an optional note. An approval with
+        `always` also keeps the step's entry in the user's allow list ("user") or in that of the run's project
+        ("project"), so the same step later runs unasked."""
         return self._json("POST", f"/api/desktops/{_quoted(desktop)}/approval",
-                          {"id": id, "decision": decision, "message": note, "by": by})
+                          {"id": id, "decision": decision, "message": note, "by": by,
+                           **({"always": always} if always else {})})
+
+    def allowed(self) -> dict:
+        """The user's allow entries and "always ask" entries ({"entries"}: each with its id, list, project and entry),
+        and the deployment's ({"deployment"})."""
+        return self._json("GET", "/api/allow")
+
+    def allow(self, entry: dict, list: str = "allow", project: str | None = None) -> dict:
+        """Keep an entry: in the user's allow list, in a project's (by the project's id), or, with list "ask", in the
+        user's "always ask" list."""
+        return self._json("POST", "/api/allow", {"entry": entry, "list": list,
+                                                 **({"project": project} if project else {})})
+
+    def disallow(self, id: str) -> dict:
+        return self._json("DELETE", f"/api/allow/{_quoted(id)}")
 
     def skills(self) -> dict:
         """The user's own skills and the proposals made to them."""

@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from computer_use.allow import checked as allow_entry
 from grade import PATHS, check_spec, computer_reads
 from linuxsetup import read_script as linux_read
 from linuxsetup import setup_script as linux_script
@@ -50,8 +51,11 @@ class Task:
     # what it remembers, and the user's own is given back after. None: memory is off.
     notes: list[str] | None = None
     # How the run's steps are approved (runtime config.Approvals): "ask", where the eval approves what is asked, or
-    # "report", the run nobody watches, where a step auto review does not let through is not run and nobody is asked.
+    # "report", the run nobody watches, where a step nothing lets through is not run and nobody is asked.
     approvals: str = "ask"
+    # Allow entries the user has kept before the test starts (runtime allow.FIELDS): eval.py keeps them as the eval's
+    # user's for the run and takes them away after it.
+    allow: list[dict] = field(default_factory=list)
     feasible: bool = True  # infeasible tasks are scored apart: always giving up would win them
     os: list[str] = field(default_factory=lambda: ["windows"])  # the systems it runs on: SYSTEMS
     browser: str = "edge"  # the one its goal means on Windows: BROWSERS
@@ -123,6 +127,11 @@ def load_tasks() -> dict[str, dict]:
             raise SystemExit(f"{row['id']}: two of its skills have one name")
         if row.get("approvals", "ask") not in APPROVALS:
             raise SystemExit(f"{row['id']}: approvals must be one of {', '.join(APPROVALS)}")
+        try:
+            for entry in row.get("allow", []):
+                allow_entry(entry)
+        except ValueError as error:
+            raise SystemExit(f"{row['id']}: an allow entry is not one: {error}") from None
         notes = row.get("notes")
         if notes is not None and not (isinstance(notes, list) and all(isinstance(n, str) and n.strip() for n in notes)):
             raise SystemExit(f"{row['id']}: notes must be a list of texts")

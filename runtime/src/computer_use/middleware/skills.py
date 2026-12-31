@@ -64,11 +64,14 @@ def built_in(folder: Path = SKILLS) -> set[str]:
     return {skill.name for agent in folder.iterdir() if agent.is_dir() for skill in catalog(agent)}
 
 
+READ_SKILL = "read_skill"
+
+
 def read_skill_tool(skills: tuple[Skill, ...]) -> BaseTool:
     """read_skill, for these skills only."""
     folders = {skill.name: skill.folder.resolve() for skill in skills}
 
-    @tool
+    @tool(READ_SKILL)
     def read_skill(
         name: Annotated[str, Field(description="The skill's name, as listed in your instructions")],
         file: Annotated[str | None, Field(description=(

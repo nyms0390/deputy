@@ -6,7 +6,7 @@ message waits."""
 
 import contextlib
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 from langchain.agents import create_agent
@@ -25,20 +25,27 @@ from computer_use.agent.subagent import MakeAgent, Subagent, TaskContext
 from computer_use.agent.tracing import configure_tracing
 from computer_use.agent.trajectory import MAIN, Listener, Trajectory
 from computer_use.desktops import Desktops, system_of
+from computer_use.allow import AllowStore, Lists, lists_of
 from computer_use.config import Approvals, RunChoices, Settings
 from computer_use.desktop.control import HOLD_IDLE_SECONDS
 from computer_use.desktop.judge import ScreenJudge
 from computer_use.desktop.ocr import TextReader
 from computer_use.memory import MemoryStore
+from computer_use.memory.tools import FORGET, REMEMBER
 from computer_use.middleware.memory import UserMemory
-from computer_use.middleware.skills import SkillsMiddleware
+from computer_use.middleware.skills import READ_SKILL, SkillsMiddleware
 from computer_use.prompts.computer import computers_named, listed_computers
 from computer_use.prompts.main import MAIN_PROMPT
 from computer_use.sandbox import CodeRunner, CodeRunnerError
+from computer_use.tools.ask_user import ASK_USER
 from computer_use.tools.coding import Attached, coding_tools
+from computer_use.tools.conversations import READ_CONVERSATION, SEARCH_CONVERSATIONS
 from computer_use.tools.ocr import file_ocr_tools
-from computer_use.tools.skills import propose_skill_tool
-from computer_use.tools.web_search import web_search_tool
+from computer_use.tools.plan import WRITE_PLAN
+from computer_use.tools.skills import PROPOSE, propose_skill_tool
+from computer_use.tools.task_actions import VIEW_TASK_ACTIONS
+from computer_use.tools.tasks import START_TASK, STOP_TASK, TELL_TASK
+from computer_use.tools.web_search import WEB_SEARCH, web_search_tool
 from computer_use.storage import Runs
 from computer_use.streaming import Draft
 from computer_use.userskills import UserSkills
@@ -46,6 +53,25 @@ from computer_use.vms import POOL_ID
 
 # The agents the main agent may hand work to with start_task.
 SUBAGENTS: tuple[type[Subagent], ...] = (ComputerAgent,)
+# The gate for the main agent's own steps: the tools that run with nobody asked, each with why. None of them reaches a
+# computer: work there goes through an agent, whose steps are settled one by one (middleware.approvals). A tool not
+# named here is not run.
+STANDING: frozenset[str] = frozenset({
+    START_TASK,  # hands work to an agent, whose own steps are each settled before they run
+    TELL_TASK,  # tells a task of this conversation something; the task's steps are settled as before
+    STOP_TASK,  # stops a task of this conversation
+    WRITE_PLAN,  # writes the conversation's plan, which the user sees
+    ASK_USER,  # asks the user a question
+    VIEW_TASK_ACTIONS,  # reads the log of a task of this conversation
+    SEARCH_CONVERSATIONS, READ_CONVERSATION,  # read the user's own conversations
+    "bash", "write_file", "view_image",  # run in the sandbox, which cannot reach the computers or the network
+    "ocr",  # reads a file of the sandbox through the deployment's own text reader
+    WEB_SEARCH,  # searches the web through the model provider, where the deployment and the user left it on
+    PROPOSE,  # proposes a skill, which is kept only once the user accepts it
+    READ_SKILL,  # reads a skill's text
+    REMEMBER,  # keeps a note in the user's own memory, which they read and edit
+    FORGET,  # drops a note from the user's own memory
+})
 
 
 def main_agent(model: BaseChatModel, tools: Sequence, middleware: Sequence, skills: Callable[[], tuple] = tuple):
@@ -89,6 +115,8 @@ async def run_turn(
     sent: float | None = None,
     media: Sequence[dict] = (),
     kept: Callable[[], Awaitable[None]] | None = None,
+    allow: AllowStore | None = None,
+    deployment: Sequence[dict] = (),
 ) -> TurnResult:
     """Answer a message, continuing `thread` when given; the run belongs to the store's user, in `project` when it
     begins a conversation there.
@@ -97,7 +125,8 @@ async def run_turn(
     the main agent is told of; whether the work needs a computer, and which, is its call. Failure or cancellation stops the tasks and closes the log with usage, then
     raises.
 
-    `max_steps` limits the model calls of each task, and of each turn of the main agent. `choices` fixes the models for the session; `approvals` is read for each step."""
+    `max_steps` limits the model calls of each task, and of each turn of the main agent. `choices` fixes the models for the session; `approvals` is read for each step.
+    `allow` holds the user's allow lists and their projects'; `deployment`, the entries the deployment allows."""
     configure_tracing()
     earlier = await take_up(store, thread) if thread is not None else Earlier()
     main = chosen(settings, MAIN_AGENT, choices.agents)  # the main agent's, for the whole session
@@ -124,7 +153,7 @@ async def run_turn(
     picker = DesktopPicker(desktops, store.user)
     agents: dict[type[Subagent], MakeAgent] = {
         ComputerAgent: lambda task, remembered, held: ComputerAgent(
-            context, task, remembered, held.desktop, approvals, judge, ocr, code_runner,
+            context, task, remembered, held.desktop, approvals, judge, ocr, code_runner, lists, always, keeps,
         ),
     }
 
@@ -159,6 +188,29 @@ async def run_turn(
         UserMemory(memory, store.user, project, thread, learn=choices.learn, use=choices.recall)
         if memory is not None else None
     )
+    at_start = (
+        await lists_of(allow, store.user, project, deployment) if allow is not None
+        else Lists(deployment=tuple(deployment))
+    )
+
+    async def lists() -> Lists:
+        """The lists a step is checked against, as they are now. In a run nobody watches the allow lists are those
+        of when it began, so that nothing during the run adds to them; what the user always wants to be asked about
+        holds from the moment they say so."""
+        if allow is None:
+            return at_start
+        now = await lists_of(allow, store.user, project, deployment)
+        return replace(at_start, ask=now.ask) if approvals() == "report" else now
+
+    keeps = () if allow is None else ("user", "project") if project is not None else ("user",)
+
+    async def always(entry: dict, where: str) -> str:
+        """Keep an entry the user answered "always" for: in their own list, or in the project's when the run is in
+        one. Where it now is; "" when there is nowhere to keep it."""
+        if allow is None or (where == "project" and project is None):
+            return ""
+        await allow.add(store.user, entry, "allow", project if where == "project" else None)
+        return where
 
     async def stored() -> None:
         """The message and its files are in the run's store: its uploads can go, and its files to the folder."""
@@ -183,6 +235,7 @@ async def run_turn(
         models=(computer_model, main.model), memory=remembering, project=project,
         watch=settings.web_url, background=background, blackboard=blackboard,
         extra_tools=[*own, *searching, propose_skill_tool(skills, thread, lambda: session.current())],
+        standing=STANDING,
         max_calls=max_steps,
     )
     if opened is not None:  # the caller's hold on it, to stop its turn or a task on its own

@@ -10,6 +10,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+import pytest
+
 from computer_use.prompts import computer, review
 from prompt_text import skills, texts
 
@@ -19,7 +21,7 @@ SOURCE = Path(__file__).parents[2] / "src" / "computer_use"
 # adding, so a change that grows one raises its number here, where review sees it.
 SYSTEM_PROMPTS = {
     "prompts/main.py MAIN_PROMPT": 310,
-    "prompts/computer.py RULES": 520,
+    "prompts/computer.py RULES": 218,
     "prompts/memory.py RECALLED": 51,
     "prompts/review.py REVIEW_PROMPT": 404,
     "prompts/title.py TITLE_PROMPT": 133,
@@ -43,26 +45,16 @@ SPELLED = {
 # Rule 7: names of model providers and their models, which no model-facing text names.
 PROVIDERS = re.compile(r"\b(openai|anthropic|claude|gpt|gemini|azure|foundry|mistral|llama|codex|chatgpt)\b", re.I)
 
-# Rule 9: the steps that need the user's approval, which computer.RULES lists for the agent that flags them. Each
-# phrase names one item, and every item of the list holds one of them. Auto review has no such list: its rules are
-# code (agent/review.py held_by), over the facts the reviewer reports.
-APPROVAL_STEPS = [
-    "acting as the user toward others",
-    "buying or paying",
-    "deleting",
-    "overwriting",
-    "moving",
-    "renaming",
-    "uploading files",
-    "signing in to a site",
-    "downloading files or software",
-    "installing or running downloaded software or scripts",
-    "changing permissions, sharing, accounts",
-    "subscribing or unsubscribing",
-    "medical-care actions",
-    "personal or sensitive data",
-    "opening a url that carries it",
-]
+# Rule 9: whether a step needs approval is settled by code (middleware/approvals.py), so no text the working agents
+# read names the fields an agent once flagged a step with, and none tells an agent to ask, tell or warn the user before
+# a step or for approval. A lint reads wording, not meaning: a sentence that says so in other words passes it, and
+# needs a reader.
+FLAGS = re.compile(r"\b(needs_confirmation|consequence)\b")
+ASK_FIRST = re.compile(
+    r"\b(?:ask|tell|warn|check with|confirm with)\s+(?:the user|them|me)\b[^.\n]{0,80}"
+    r"\b(?:before|first|approv\w*|permission|confirm\w*)\b|\bask (?:right before|for these)\b",
+    re.I,
+)
 
 # Rule 3: this many words in a row, written in a system prompt and again elsewhere, say the same thing twice.
 REPEAT_WORDS = 8
@@ -70,12 +62,7 @@ REPEAT_WORDS = 8
 # Findings recorded and not yet fixed, by rule: where the rule is broken.
 KNOWN = {
     # Rule 3: the same words in a system prompt and in a tool's description, a note or another prompt.
-    "repeated": {
-        "prompts/computer.py RULES + tools/desktop.py ConsequenceArg",  # how to word consequence
-        "prompts/computer.py RULES + prompts/computer.py BATCHED",  # an approval step goes in a call of its own
-    },
-    # Rule 9: an approval step computer.RULES leaves out, or an item of its list that is none of them.
-    "approval": set(),
+    "repeated": set(),
 }
 
 
@@ -141,30 +128,36 @@ def test_no_provider_is_named():
     assert not named
 
 
-def approval_items() -> list[str]:
-    """The items of the approval list in computer.RULES: the text between its anchors, split at semicolons."""
-    anchors = [("since they have not seen this exact step: ", ".\n"), ("does not ask for that very step: ", ". Saving")]
-    items = []
-    for start, end in anchors:
-        assert start in computer.RULES and end in computer.RULES, f"the anchors of the list moved: {start!r}, {end!r}"
-        part = computer.RULES.split(start, 1)[1].split(end, 1)[0]
-        items += [item.strip(" -.\n") for item in part.split(";") if item.strip(" -.\n")]
-    return items
+def test_no_text_an_agent_reads_has_it_flag_its_own_steps():
+    """Rule 9: the gate settles each step from facts the runtime gathers, so no prompt, tool description or note
+    tells an agent to say that a step of its own needs approval, or to ask the user before one."""
+    working = [text for text in TEXTS if not text.where.startswith("prompts/review.py")]
+    assert not [text.where for text in TEXTS if FLAGS.search(text.text)]
+    assert not [(text.where, found.group()) for text in working for found in ASK_FIRST.finditer(text.text)]
+    lowered = computer.RULES.lower()
+    assert not [word for word in ("approv", "confirm") if word in lowered]
 
 
-def test_the_agent_is_told_every_step_that_needs_approval():
-    """Rule 9: the computer-use agent's list of the steps it flags holds each of them, and nothing else."""
-    items = approval_items()
-    joined = " ".join(" ".join(items).lower().split())
-    found = {f"computer.RULES: missing {phrase}" for phrase in APPROVAL_STEPS if phrase not in joined}
-    found |= {
-        f"computer.RULES: {item}" for item in items
-        if not any(phrase in " ".join(item.lower().split()) for phrase in APPROVAL_STEPS)
-    }
-    assert_known("approval", found)
+@pytest.mark.parametrize("told", [
+    "Ask the user before you send anything.",
+    "If a step cannot be undone, tell the user first.",
+    "Check with the user for approval when a step deletes files.",
+    "Ask right before the step.",
+])
+def test_the_lint_for_flagging_finds_a_sentence_that_has_an_agent_ask_first(told):
+    assert ASK_FIRST.search(told)
 
 
-def test_auto_reviews_prompt_decides_nothing():
+@pytest.mark.parametrize("told", [
+    "The runtime settles each step before it runs: it runs it, asks the user first, or does not run it.",
+    "Asks the user a question and waits for the answer.",
+    "Results are unsure, so check them before relying on them.",
+])
+def test_the_lint_for_flagging_leaves_a_fact_about_the_runtime_alone(told):
+    assert not ASK_FIRST.search(told)
+
+
+def test_the_reviewers_prompt_decides_nothing():
     """The reviewer reports facts and code applies the rules, so its prompt holds no list of what to allow or ask."""
     lowered = review.REVIEW_PROMPT.lower()
     assert not [word for word in ("allow only", "always ask", "decide whether", "you must", "never") if word in lowered]
