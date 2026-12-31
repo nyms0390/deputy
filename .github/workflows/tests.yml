@@ -24,6 +24,8 @@ jobs:
         working-directory: runtime
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0  # the A/B record check compares with the base
       # The store contract tests also run on each database (tests marked mongo); every other test blocks network
       # sockets (tests/conftest.py). A service container cannot take --replSet, so the replica set is started here.
       - name: Start MongoDB
@@ -47,6 +49,10 @@ jobs:
       - run: uv run --frozen pytest tests/unit -q -m "not model"
         env:
           CU_TEST_MONGO_URL: mongodb://localhost:27017/?replicaSet=rs0
+      # HEAD is the pull request merged into its base, which is the first parent.
+      - name: Check that changed model-facing text has its A/B result or waiver
+        if: github.event_name == 'pull_request'
+        run: uv run --frozen python ../.agents/skills/computer-use-dev/scripts/ab-record HEAD^1
 
   cli-unit:
     name: cli unit tests
